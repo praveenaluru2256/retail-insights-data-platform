@@ -1,0 +1,138 @@
+# Retail Insights Data Platform
+
+An end-to-end, enterprise-style retail data engineering and analytics platform built on
+**AWS S3**, **Databricks (Unity Catalog, Delta Lake, PySpark, Databricks SQL, Workflows)**,
+**GitHub**, and **Power BI**.
+
+It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gold) and is driven by a
+**metadata-driven framework**: one set of reusable PySpark functions processes every table based on
+rows in control tables, instead of one hardcoded pipeline per table.
+
+> Status: **Phase 1 – Project Foundation** (in progress)
+
+---
+
+## Architecture
+
+```
+ ┌──────────────────────┐     ┌──────────────────────────┐
+ │ Python data generator│────▶│ AWS S3  (system of record)│  raw CSV / JSON / Parquet
+ │ (historical + daily) │     │ raw/<source>/<entity>/... │  full + incremental files
+ └──────────────────────┘     └────────────┬─────────────┘
+                                           │ upload / mirror
+                                           ▼
+ ┌─────────────────────────────────────────────────────────────────────────┐
+ │ Databricks  ·  Unity Catalog: retail_insights                            │
+ │                                                                           │
+ │  landing.raw_files (Volume) ─▶ bronze ─▶ silver ─▶ gold ─▶ views/aggs     │
+ │                                                                           │
+ │  control: object_config · object_state · execution_log · error_log ·     │
+ │           notification_log                                                │
+ │                                                                           │
+ │  Orchestration: Databricks Workflows (Jobs)                               │
+ └───────────────────────────────────────────────┬───────────────────────────┘
+                                                 ▼
+                                      Power BI semantic model + dashboards
+```
+
+| Layer | Schema | Purpose |
+|---|---|---|
+| Landing | `retail_insights.landing` | Raw source files (Volume `raw_files`), mirrored from S3 |
+| Bronze | `retail_insights.bronze` | Raw data as Delta tables + ingestion metadata, CDC captured |
+| Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
+| Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
+| Control | `retail_insights.control` | Metadata framework tables |
+
+See [`docs/architecture.md`](docs/architecture.md) and [`docs/decisions.md`](docs/decisions.md).
+
+---
+
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Data lake storage | AWS S3 |
+| Processing | Databricks (serverless), PySpark, Databricks SQL |
+| Storage format | Delta Lake |
+| Governance | Unity Catalog |
+| Orchestration | Databricks Workflows |
+| Version control | GitHub |
+| BI | Power BI |
+
+---
+
+## Retail datasets
+
+Customers · Products · Stores · Orders · Order Items · Payments · Inventory · Returns · Suppliers · Promotions
+
+---
+
+## Repository structure
+
+```
+retail-insights-data-platform/
+├── config/
+│   ├── environments/        # per-environment settings (dev.yaml) – no secrets
+│   └── objects/             # per-table ingestion config (seeds control.object_config)
+├── data_generator/          # Python scripts that generate realistic retail source files
+├── docs/                    # architecture, decisions log, design document
+├── jobs/                    # Databricks Workflows job definitions (JSON/YAML)
+├── notebooks/               # thin Databricks entry-point notebooks
+├── powerbi/                 # semantic model notes, DAX measures, report screenshots
+├── sql/
+│   ├── setup/               # catalog, schema, volume creation
+│   ├── control/             # control table DDL + seed data
+│   ├── bronze/ silver/ gold/
+│   └── validation/          # data validation queries
+├── src/
+│   └── retail_insights/
+│       ├── framework/       # reusable functions: config, watermark, CDC, logging
+│       ├── bronze/ silver/ gold/
+├── tests/                   # unit tests for framework functions
+├── .env.example             # placeholder environment variables
+└── .gitignore
+```
+
+---
+
+## Setup
+
+### Prerequisites
+- Databricks workspace with Unity Catalog (this project uses Databricks Free Edition on AWS)
+- AWS account with access to S3 (console access is enough)
+- GitHub account
+- Power BI Desktop (later phases)
+
+### Step 1 – Create the Unity Catalog structure
+1. Open Databricks → **SQL Editor**.
+2. Select the **Serverless Starter Warehouse**.
+3. Run [`sql/setup/01_create_catalog_schemas.sql`](sql/setup/01_create_catalog_schemas.sql).
+4. The validation query at the end should return the `bronze`, `control`, `default`, `gold`,
+   `landing`, `silver` schemas and the `raw_files` volume.
+
+### Step 2 – Create the S3 bucket
+Documented in Phase 1 (see `docs/architecture.md` → S3 design).
+
+---
+
+## Security
+
+- No credentials, tokens, account keys or `.databrickscfg` are ever committed.
+- Secrets live in local environment variables or Databricks secret scopes only.
+- `.env.example` contains placeholders; copy it to `.env` (git-ignored) for local use.
+
+---
+
+## Project phases
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | In progress |
+| 2 | Source data generation (historical + incremental) | Planned |
+| 3 | Metadata-driven control framework | Planned |
+| 4 | Bronze ingestion: full, incremental, CDC | Planned |
+| 5 | Silver: cleansing, data quality, business rules | Planned |
+| 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |
+| 7 | Orchestration: Databricks Workflows, retries, notifications | Planned |
+| 8 | Power BI semantic model and dashboards | Planned |
+| 9 | Design document and portfolio write-up | Planned |
