@@ -1,0 +1,120 @@
+"""Phase 4.1: stage design (LH columns, delivery modes, stage DDL, column discovery)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from data_generator.generate import generate
+from data_generator.settings import ENTITY_FORMATS, GeneratorSettings
+from retail_insights.framework import FrameworkConfig, ObjectConfig, ensure_columns, resolve_delivery_mode
+from retail_insights.framework.schema_evolution import OBJECT_CONFIG_V2_COLUMNS, ColumnSpec, missing_columns
+from retail_insights.framework.stage import (
+    LH_STAGE_COLUMN_NAMES, DeliveryMode, discover_business_columns, stage_table_spec,
+)
+
+EXPECTED_LH = ["lh_row_id", "lh_batch_id", "lh_source_system", "lh_source_file_name", "lh_src_change_dts",
+               "lh_source_row_num", "lh_delete_flag", "lh_loaded_dts", "lh_delivery_mode"]
+
+
+def obj(name: str, **kw) -> ObjectConfig:
+    fmt = ENTITY_FORMATS[name]
+    base = dict(object_id=1, object_name=name, source_system="retail_pos", source_format=fmt,
+                landing_subpath=f"raw/retail_pos/{name}", file_name_regex=rf"^{name}_(\d{{8}})\.{fmt}$",
+                primary_keys=["id"], bronze_table=f"bronze.{name}", silver_table=f"silver.{name}",
+                load_order=10, is_active=True, max_retries=0, retry_delay_seconds=0,
+                notify_on_failure=False, dq_enabled=True)
+    base.update(kw)
+    return ObjectConfig(**base)
+
+
+@pytest.fixture(scope="module")
+def landing(tmp_path_factory) -> FrameworkConfig:
+    root = tmp_path_factory.mktemp("landing")
+    s = GeneratorSettings(n_customers=150, n_products=40, n_stores=5, n_suppliers=8, n_promotions=6,
+                          n_history_orders=300, incremental_days=3)
+    generate(s, root)
+    return FrameworkConfig(landing_root=str(root))
+
+
+def test_lh_columns_are_exactly_the_agreed_set_in_order():
+    assert LH_STAGE_COLUMN_NAMES == EXPECTED_LH
+
+
+@pytest.mark.parametrize("load_type,mode,expected", [
+    ("full", "CDC", "FULL"), ("incremental", "CDC", "CDC"),
+    ("incremental", "INCREMENTAL", "INCREMENTAL"), ("incremental", "full", "FULL"),
+])
+def test_delivery_mode_resolution(load_type, mode, expected):
+    assert resolve_delivery_mode(obj("customers", delivery_mode=mode), load_type) == expected
+
+
+def test_unknown_delivery_mode_is_rejected():
+    with pytest.raises(ValueError):
+        resolve_delivery_mode(obj("customers", delivery_mode="STREAMING"), "incremental")
+
+
+def test_object_config_defaults_for_rows_written_before_phase_4():
+    row = dict(obj("orders").__dict__, delivery_mode=None, stage_table=None, change_ts_columns=None)
+    o = ObjectConfig.from_row(row)
+    assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == ("CDC", "stage.orders", ["cdc_ts", "updated_at"])
+
+
+@pytest.mark.parametrize("name", sorted(ENTITY_FORMATS))
+def test_business_columns_discovered_in_source_order_including_cdc_columns(landing, name):
+    cols = discover_business_columns(landing, obj(name))
+    assert cols[0].endswith("_id") or name == "inventory"
+    assert "created_at" in cols and "updated_at" in cols
+    assert cols[-2:] == ["cdc_op", "cdc_ts"]          # only in incremental files -> appended after full-load columns
+    assert len(cols) == len(set(cols))
+    assert not any(c.startswith("lh_") for c in cols)
+
+
+def test_misnamed_csv_in_orders_folder_does_not_change_parquet_schema(landing):
+    cols = discover_business_columns(landing, obj("orders"))
+    assert cols[:3] == ["order_id", "customer_id", "store_id"]
+
+
+def test_stage_ddl_has_business_columns_then_lh_columns(landing):
+    spec = stage_table_spec(landing, obj("customers"))
+    assert spec.table == "retail_insights.stage.customers"
+    assert spec.all_columns[-9:] == EXPECTED_LH
+    ddl = spec.create_ddl(obj("customers"))
+    assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage.customers (")
+    assert "`customer_id` STRING" in ddl and "`zip_code` STRING" in ddl
+    assert "`lh_src_change_dts` TIMESTAMP" in ddl and "`lh_delete_flag` BOOLEAN" in ddl
+    assert "'retail_insights.layer' = 'stage'" in ddl
+
+
+def test_missing_columns_is_case_insensitive():
+    wanted = [ColumnSpec("Delivery_Mode", "STRING"), ColumnSpec("stage_table", "STRING")]
+    assert [c.name for c in missing_columns(["delivery_mode"], wanted)] == ["stage_table"]
+
+
+class _FakeTable:
+    def __init__(self, columns): self.columns = columns
+
+
+class _FakeSpark:
+    def __init__(self, columns):
+        self._cols, self.sqls = columns, []
+
+    def table(self, name): return _FakeTable(self._cols)
+
+    def sql(self, s, args=None): self.sqls.append(s)
+
+
+def test_ensure_columns_adds_only_missing_columns_once():
+    spark = _FakeSpark(["object_id", "object_name"])
+    assert ensure_columns(spark, "t", OBJECT_CONFIG_V2_COLUMNS) == ["delivery_mode", "stage_table", "change_ts_columns"]
+    assert spark.sqls[0].startswith("ALTER TABLE t ADD COLUMNS (`delivery_mode` STRING COMMENT")
+    spark2 = _FakeSpark(["delivery_mode", "stage_table", "change_ts_columns"])
+    assert ensure_columns(spark2, "t", OBJECT_CONFIG_V2_COLUMNS) == [] and spark2.sqls == []
+
+
+def test_ddl_and_migration_define_the_same_new_columns():
+    ddl = (Path(__file__).resolve().parents[1] / "sql/metadata/01_create_metadata_tables.sql").read_text()
+    for c in OBJECT_CONFIG_V2_COLUMNS:
+        assert f"{c.name}" in ddl and c.data_type in ddl

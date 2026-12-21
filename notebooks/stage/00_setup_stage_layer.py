@@ -1,0 +1,93 @@
+# Databricks notebook source
+# MAGIC %md
+# MAGIC # Phase 4.1 – Set up the Stage layer
+# MAGIC
+# MAGIC 1. Create schema `retail_insights.stage`.
+# MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
+# MAGIC 3. Create one stage table per active object: **business columns as delivered (STRING)** in source order,
+# MAGIC    followed by the 9 **LH columns**.
+# MAGIC
+# MAGIC Business columns are read from the landing files themselves (CSV header, first JSON line, Parquet schema),
+# MAGIC so the stage table always matches what the source sends. **Safe to re-run.**
+
+# COMMAND ----------
+
+import os
+import sys
+
+
+def find_repo_root(start: str | None = None) -> str:
+    path = os.path.abspath(start or os.getcwd())
+    while path != os.path.dirname(path):
+        if os.path.isdir(os.path.join(path, "src", "retail_insights")):
+            return path
+        path = os.path.dirname(path)
+    raise FileNotFoundError("Repo root not found. Run this notebook from the Git folder.")
+
+
+REPO_ROOT = find_repo_root()
+if os.path.join(REPO_ROOT, "src") not in sys.path:
+    sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
+
+from retail_insights.framework import (  # noqa: E402
+    LH_STAGE_COLUMNS, FrameworkConfig, ensure_columns, load_object_configs, run_sql_file, stage_table_spec,
+)
+from retail_insights.framework.schema_evolution import OBJECT_CONFIG_V2_COLUMNS  # noqa: E402
+
+cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
+print("repo root:", REPO_ROOT)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 1–2. Stage schema and metadata upgrade
+
+# COMMAND ----------
+
+spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.stage "
+          "COMMENT 'Current delivery per object: business columns as delivered (STRING) + LH columns'")
+
+added = ensure_columns(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
+print("object_config columns added:", added or "none (already up to date)")
+run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 3. Create stage tables
+
+# COMMAND ----------
+
+summary = []
+for obj in load_object_configs(spark, cfg):
+    spec = stage_table_spec(cfg, obj)
+    spark.sql(spec.create_ddl(obj))
+    # Existing table + new source column (schema drift) -> add it, never drop anything
+    drift = ensure_columns(spark, spec.table, spec.business_column_specs())
+    summary.append((obj.object_name, spec.table, len(spec.business_columns), len(LH_STAGE_COLUMNS),
+                    ", ".join(drift) if drift else ""))
+    print(f"{spec.table:<38} business={len(spec.business_columns):>2}  lh={len(LH_STAGE_COLUMNS)}"
+          + (f"  added={drift}" if drift else ""))
+
+display(spark.createDataFrame(summary, "object string, stage_table string, business_cols int, lh_cols int, columns_added string"))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Validate
+
+# COMMAND ----------
+
+display(spark.sql(f"""
+    SELECT object_id, object_name, delivery_mode, stage_table, change_ts_columns
+    FROM {cfg.table('object_config')} ORDER BY load_order, object_id
+"""))
+
+# COMMAND ----------
+
+display(spark.sql(f"""
+    SELECT ordinal_position, column_name, data_type, comment
+    FROM {cfg.catalog}.information_schema.columns
+    WHERE table_schema = 'stage' AND table_name = 'customers'
+    ORDER BY ordinal_position
+"""))

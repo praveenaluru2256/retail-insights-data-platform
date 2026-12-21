@@ -57,6 +57,29 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-011 – Stage layer between landing and Bronze
+**Date:** 2026-12-21 · **Phase:** 4.1 · **Status:** Accepted
+
+**Decision.** Add schema `retail_insights.stage` with one table per object holding only the
+current delivery. Business columns are stored as delivered (`STRING`, source order) followed by
+nine LH columns: `lh_row_id`, `lh_batch_id`, `lh_source_system`, `lh_source_file_name`,
+`lh_src_change_dts`, `lh_source_row_num`, `lh_delete_flag`, `lh_loaded_dts`, `lh_delivery_mode`.
+`object_config` gains `delivery_mode` (FULL / INCREMENTAL / CDC), `stage_table` and
+`change_ts_columns`. Remaining LH columns are deferred to later layers.
+
+**Key choices.**
+- `lh_row_id` is deterministic (hash of source system, file name and row number) so a reloaded
+  file produces identical ids; reruns are idempotent and detectable.
+- Stage columns are generated from the landing files, not hand-written DDL, and evolve additively.
+- Folder `load_type=full` always means `FULL`; otherwise the object's `delivery_mode` applies.
+- `object_config` is upgraded in place with `ensure_columns` (additive `ALTER TABLE`), so existing
+  state is preserved.
+
+**Why.** Stage gives a queryable, auditable copy of each delivery before any business logic, so
+Bronze can be rebuilt from Stage/archive and every row traces back to its file and line.
+
+---
+
 ## ADR-010 – Metadata-driven framework
 **Date:** 2026-12-21 · **Phase:** 3 · **Status:** Accepted
 

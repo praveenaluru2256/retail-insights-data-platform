@@ -12,6 +12,8 @@ per-table logic:
     retry         run_with_retry
     sql_runner    run_sql_file (execute repo SQL scripts)
     pipeline      run_object_load (ties all of the above together)
+    schema_evolution ensure_columns (additive ALTER TABLE)
+    stage         LH columns, delivery modes, stage table DDL
 """
 
 from .config import FrameworkConfig, ObjectConfig, load_object_configs
@@ -21,6 +23,8 @@ from .notifications import notify
 from .pipeline import LoadOutcome, run_object_load
 from .retry import RetryExhausted, run_with_retry
 from .run_context import RunContext
+from .schema_evolution import ColumnSpec, ensure_columns
+from .stage import LH_STAGE_COLUMNS, DeliveryMode, resolve_delivery_mode, stage_table_spec
 from .sql_runner import run_sql_file, split_sql_statements
 from .state import get_state, mark_failure, mark_success
 
@@ -32,6 +36,8 @@ __all__ = [
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",
     "RunContext",
+    "ColumnSpec", "ensure_columns",
+    "LH_STAGE_COLUMNS", "DeliveryMode", "resolve_delivery_mode", "stage_table_spec",
     "run_sql_file", "split_sql_statements",
     "get_state", "mark_failure", "mark_success",
 ]

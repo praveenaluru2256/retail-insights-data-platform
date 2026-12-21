@@ -29,19 +29,23 @@ WHEN MATCHED THEN UPDATE SET
   t.primary_keys = s.primary_keys, t.watermark_column = s.watermark_column,
   t.bronze_table = s.bronze_table, t.silver_table = s.silver_table, t.gold_table = s.gold_table,
   t.gold_scd_type = s.gold_scd_type, t.load_order = s.load_order, t.description = s.description,
+  t.delivery_mode = 'CDC', t.stage_table = concat('stage.', s.object_name),
+  t.change_ts_columns = array('cdc_ts', 'updated_at'),
   t.updated_at = current_timestamp()
 WHEN NOT MATCHED THEN INSERT (
   object_id, object_name, source_system, source_format, source_options, landing_subpath, file_name_regex,
   primary_keys, watermark_column, cdc_op_column, cdc_delete_value, bronze_table, silver_table, gold_table,
   gold_scd_type, load_order, is_active, max_retries, retry_delay_seconds, notify_on_failure,
-  notification_recipients, dq_enabled, description, created_at, updated_at
+  notification_recipients, dq_enabled, description, created_at, updated_at,
+  delivery_mode, stage_table, change_ts_columns
 ) VALUES (
   s.object_id, s.object_name, 'retail_pos', s.source_format, s.source_options,
   concat('raw/retail_pos/', s.object_name),
   concat('^', s.object_name, '_(\\d{8})\\.', s.source_format, '$'),
   s.primary_keys, s.watermark_column, 'cdc_op', 'D', s.bronze_table, s.silver_table, s.gold_table,
   s.gold_scd_type, s.load_order, true, 2, 30, true,
-  array('data-team@example.com'), true, s.description, current_timestamp(), current_timestamp()
+  array('data-team@example.com'), true, s.description, current_timestamp(), current_timestamp(),
+  'CDC', concat('stage.', s.object_name), array('cdc_ts', 'updated_at')
 );
 
 -- Initialise state for any object that has none yet (never overwrites progress)
