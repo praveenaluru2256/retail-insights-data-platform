@@ -57,13 +57,21 @@ print("run_id:", ctx.run_id)
 spark.sql(f"DELETE FROM {cfg.table('object_state')} WHERE object_id = {TEST_ID}")
 spark.sql(f"DELETE FROM {cfg.table('object_config')} WHERE object_id = {TEST_ID}")
 spark.sql(f"""
-INSERT INTO {cfg.table('object_config')} VALUES (
+INSERT INTO {cfg.table('object_config')} (
+  object_id, object_name, source_system, source_format, source_options, landing_subpath, file_name_regex,
+  primary_keys, watermark_column, cdc_op_column, cdc_delete_value, bronze_table, silver_table, gold_table,
+  gold_scd_type, load_order, is_active, max_retries, retry_delay_seconds, notify_on_failure,
+  notification_recipients, dq_enabled, description, created_at, updated_at,
+  delivery_mode, stage_table, change_ts_columns
+) VALUES (
   {TEST_ID}, 'framework_smoke_test', 'retail_pos', 'csv', map('header','true'),
   'raw/retail_pos/framework_smoke_test', '^framework_smoke_test_(\\\\d{{8}})\\\\.csv$',
   array('id'), 'cdc_ts', 'cdc_op', 'D', 'bronze.framework_smoke_test', 'silver.framework_smoke_test',
   NULL, 'NONE', 99, false, 2, 1, true, array('data-team@example.com'), false,
-  'Temporary object used by the framework smoke test', current_timestamp(), current_timestamp())
+  'Temporary object used by the framework smoke test', current_timestamp(), current_timestamp(),
+  'CDC', 'stage.framework_smoke_test', array('cdc_ts', 'updated_at'))
 """)
+
 
 # load_object_configs only returns active objects by default; the test object is inactive on purpose.
 obj = next(o for o in load_object_configs(spark, cfg, ["framework_smoke_test"], only_active=False))

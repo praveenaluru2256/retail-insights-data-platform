@@ -76,6 +76,9 @@ class ObjectConfig:
     gold_scd_type: str | None = None
     notification_recipients: list[str] = field(default_factory=list)
     description: str | None = None
+    delivery_mode: str = "CDC"
+    stage_table: str | None = None
+    change_ts_columns: list[str] = field(default_factory=lambda: ["cdc_ts", "updated_at"])
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ObjectConfig":
@@ -84,6 +87,14 @@ class ObjectConfig:
         data["primary_keys"] = list(data.get("primary_keys") or [])
         data["source_options"] = dict(data.get("source_options") or {})
         data["notification_recipients"] = list(data.get("notification_recipients") or [])
+        if data.get("delivery_mode") is None:
+            data.pop("delivery_mode", None)
+        if data.get("change_ts_columns") is None:
+            data.pop("change_ts_columns", None)
+        else:
+            data["change_ts_columns"] = list(data["change_ts_columns"])
+        if not data.get("stage_table"):
+            data["stage_table"] = f"stage.{data['object_name']}"
         return cls(**data)
 
     def landing_path(self, cfg: FrameworkConfig) -> str:
