@@ -58,7 +58,7 @@ def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
 # LH columns used in the Stage layer, always the FIRST columns of every stage table, in this order.
 LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("lh_row_id", "BIGINT", "Record sequence number 1, 2, 3 ... within the load"),
-    ColumnSpec("lh_batch_id", "STRING", "One id per pipeline run; every row loaded by that run shares it"),
+    ColumnSpec("lh_batch_id", "INT", "5-digit batch number, one per pipeline run (10001, 10002, ...); see metadata.batch_log"),
     ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
     ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
     ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
@@ -139,6 +139,17 @@ class StageTableSpec:
             f"'retail_insights.source_system' = '{obj.source_system}', "
             f"'retail_insights.delivery_mode' = '{table_delivery_mode(obj)}')"
         )
+
+
+def lh_type_mismatches(spark, table: str) -> list[str]:
+    """LH columns whose type in the existing table differs from LH_STAGE_COLUMNS (empty = layout OK).
+
+    A non-additive change (e.g. lh_batch_id STRING -> INT) needs the table recreated; stage only
+    holds reloadable copies of landing files, so that is safe.
+    """
+    actual = {f.name: f.dataType.simpleString().lower() for f in spark.table(table).schema.fields}
+    return [f"{c.name}: {actual[c.name]} -> {c.data_type.lower()}" for c in LH_STAGE_COLUMNS
+            if c.name in actual and actual[c.name] != c.data_type.lower()]
 
 
 def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:

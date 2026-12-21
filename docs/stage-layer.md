@@ -25,7 +25,7 @@ business columns as delivered:
 | # | Column | Type | Value | Example |
 |---|---|---|---|---|
 | 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … within the load | `1`, `2`, `3` |
-| 2 | `lh_batch_id` | STRING | One id per pipeline run; all rows of that run share it (= `execution_log.run_id`) | `987654321` |
+| 2 | `lh_batch_id` | INT | 5-digit batch number, one per pipeline run (10001, 10002, …) from `metadata.batch_log`, which maps it to the run id; also `execution_log.batch_id` | `10001` |
 | 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `lh_source_file_name` | STRING | Source feed (object) the row came from; the exact file is in `metadata.execution_log.source_file` for the same `lh_batch_id` | `customers`, `products`, `orders` |
@@ -48,6 +48,18 @@ Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are d
 | orders, order_items, returns | `ORACLE_XSTORE` | Point of sale |
 | payments | `ADYEN` | Payment gateway |
 | inventory | `MANHATTAN_WMS` | Warehouse management |
+
+## Batch ids (`lh_batch_id`)
+
+Every pipeline run is given the next 5-digit number in `metadata.batch_log` (10001, 10002, …).
+That number is `lh_batch_id` on every row the run loads and `batch_id` on its `execution_log`
+rows; `batch_log` maps it to the run id (job run id or `manual-<uuid>`). Asking again for the same
+run returns the same number, numbers are never reused, and the allocator fails rather than go
+past 99999.
+
+```sql
+SELECT b.batch_id, b.run_id, b.created_at FROM retail_insights.metadata.batch_log b ORDER BY b.batch_id;
+```
 
 ## Stage schemas (one per system of record)
 
@@ -156,7 +168,7 @@ Expected result on the generated data (5 bad files):
 | Column | Value |
 |---|---|
 | `lh_row_id` | 1, 2, 3 … across the run's files for the table (baseline file first) |
-| `lh_batch_id` | run id (job run id, or `manual-<uuid>` interactively) |
+| `lh_batch_id` | 5-digit batch number allocated for the run (`metadata.batch_log`: batch_id ↔ run_id) |
 | `lh_source_row_num` | data row number inside the file |
 | `lh_source_system` | `object_config.source_system` |
 | `lh_source_file_name` | object name (`customers`, …); the physical file is `execution_log.source_file` |

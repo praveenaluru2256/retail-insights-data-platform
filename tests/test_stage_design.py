@@ -90,6 +90,7 @@ def test_lh_columns_are_typed_as_agreed():
     types = {c.name: c.data_type for c in LH_STAGE_COLUMNS}
     assert types["lh_row_id"] == types["lh_source_row_num"] == "BIGINT"
     assert types["lh_delete_flag"] == "BOOLEAN"
+    assert types["lh_batch_id"] == "INT"
     assert types["lh_src_change_dts"] == types["lh_loaded_dts"] == "TIMESTAMP"
 
 

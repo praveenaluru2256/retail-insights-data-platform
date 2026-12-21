@@ -77,3 +77,15 @@ GROUP BY table_schema ORDER BY table_schema;
 SELECT 'customers' AS tbl, count(DISTINCT lh_delivery_mode) AS modes FROM retail_insights.stage_salesforce.customers HAVING modes > 1
 UNION ALL SELECT 'orders', count(DISTINCT lh_delivery_mode) FROM retail_insights.stage_oracle_xstore.orders HAVING count(DISTINCT lh_delivery_mode) > 1
 UNION ALL SELECT 'inventory', count(DISTINCT lh_delivery_mode) FROM retail_insights.stage_manhattan_wms.inventory HAVING count(DISTINCT lh_delivery_mode) > 1;
+
+-- 9. lh_batch_id is a 5-digit batch number from metadata.batch_log (one per run).
+--    Expected: every stage table has one batch_id between 10001 and 99999, found in batch_log.
+SELECT b.batch_id, b.run_id, b.created_at, count(DISTINCT e.object_id) AS objects_logged
+FROM retail_insights.metadata.batch_log b
+LEFT JOIN retail_insights.metadata.execution_log e ON e.batch_id = b.batch_id
+GROUP BY ALL ORDER BY b.batch_id;
+
+SELECT 'customers' AS tbl, min(c.lh_batch_id) AS lh_batch_id, length(cast(min(c.lh_batch_id) AS STRING)) AS digits,
+       count(DISTINCT c.lh_batch_id) AS batches, max(b.run_id) AS run_id
+FROM retail_insights.stage_salesforce.customers c
+LEFT JOIN retail_insights.metadata.batch_log b ON b.batch_id = c.lh_batch_id;

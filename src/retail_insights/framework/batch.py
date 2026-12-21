@@ -1,0 +1,80 @@
+"""Batch ids: one 5-digit number per pipeline run (10001, 10002, ...), stored in metadata.batch_log.
+
+    run_id (job run id / manual-<uuid>)  ──►  batch_id 10001  ──►  lh_batch_id in every stage row
+                                                              └─►  execution_log.batch_id
+
+* Allocation is idempotent per run: asking again for the same run_id returns the same batch_id,
+  so retries and re-executed cells never burn a new number.
+* Numbers only go up and are never reused, even if a run fails (the failed batch stays visible).
+* 5 digits: 10001 .. 99999. Running out raises an error instead of silently going to 6 digits.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from .config import FrameworkConfig
+from .run_context import RunContext
+
+if TYPE_CHECKING:  # pragma: no cover
+    from pyspark.sql import SparkSession
+
+FIRST_BATCH_ID = 10001
+LAST_BATCH_ID = 99999
+
+BATCH_LOG_DDL = """
+CREATE TABLE IF NOT EXISTS {table} (
+  batch_id     INT        NOT NULL COMMENT '5-digit batch number, one per pipeline run (10001, 10002, ...); = lh_batch_id',
+  run_id       STRING     NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
+  job_id       STRING              COMMENT 'Databricks job id, NULL for interactive runs',
+  task_key     STRING              COMMENT 'Databricks task key, NULL for interactive runs',
+  executed_by  STRING              COMMENT 'User or service principal that started the run',
+  created_at   TIMESTAMP  NOT NULL COMMENT 'When the batch id was allocated',
+  CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
+)
+COMMENT 'One row per pipeline run: maps the run id to its 5-digit batch id (lh_batch_id)'
+"""
+
+
+def next_batch_id(current_max: int | None) -> int:
+    """The id after current_max (FIRST_BATCH_ID for an empty log); raises past 99999."""
+    nxt = FIRST_BATCH_ID if current_max is None else int(current_max) + 1
+    if nxt < FIRST_BATCH_ID:
+        nxt = FIRST_BATCH_ID
+    if nxt > LAST_BATCH_ID:
+        raise OverflowError(f"Batch ids exhausted: next would be {nxt} (> {LAST_BATCH_ID}, not 5 digits)")
+    return nxt
+
+
+@dataclass(frozen=True)
+class Batch:
+    batch_id: int
+    run_id: str
+    is_new: bool
+
+
+def ensure_batch_log(spark: "SparkSession", cfg: FrameworkConfig) -> None:
+    spark.sql(BATCH_LOG_DDL.format(table=cfg.table("batch_log")))
+
+
+def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext) -> Batch:
+    """Return the run's batch id, allocating the next 5-digit number on first call."""
+    table = cfg.table("batch_log")
+    ensure_batch_log(spark, cfg)
+    existing = spark.sql(f"SELECT batch_id FROM {table} WHERE run_id = :r", args={"r": ctx.run_id}).first()
+    if existing:
+        return Batch(int(existing[0]), ctx.run_id, False)
+
+    current = spark.sql(f"SELECT max(batch_id) FROM {table}").first()[0]
+    batch_id = next_batch_id(current)
+    spark.sql(
+        f"""INSERT INTO {table} (batch_id, run_id, job_id, task_key, executed_by, created_at)
+            VALUES (:b, :r, :j, :t, :u, current_timestamp())""",
+        args={"b": batch_id, "r": ctx.run_id, "j": ctx.job_id, "t": ctx.task_key, "u": ctx.executed_by},
+    )
+    # Guard against two runs allocating at the same moment (PK constraints are informational).
+    dupes = spark.sql(f"SELECT count(*) FROM {table} WHERE batch_id = :b", args={"b": batch_id}).first()[0]
+    if dupes != 1:
+        raise RuntimeError(f"batch_id {batch_id} was allocated twice; re-run to get a new batch id")
+    return Batch(batch_id, ctx.run_id, True)

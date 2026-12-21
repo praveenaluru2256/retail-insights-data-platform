@@ -57,6 +57,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-015 – 5-digit batch ids for lh_batch_id
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
+
+**Decision.** `lh_batch_id` is an INT batch number from a new `metadata.batch_log` table
+(10001, 10002, …), allocated once per pipeline run and mapped there to the run id. The same
+number is written to `execution_log.batch_id`. Allocation is idempotent per run, numbers are
+never reused, and the allocator refuses to go past 99999.
+
+**Why.** A short, sequential batch number is readable in reconciliations and support tickets
+("batch 10042") and sorts in load order; long job run ids / UUIDs stay available through
+`batch_log` for lineage. Changing the type from STRING to INT is not additive, so the setup
+notebook rebuilds stage tables whose LH types differ and the load refills them.
+
+---
+
 ## ADR-014 – Stage schema per system of record; one delivery mode per table
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (supersedes the single `stage` schema of ADR-011)
 

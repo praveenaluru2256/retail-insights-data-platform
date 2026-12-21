@@ -57,3 +57,8 @@ OBJECT_CONFIG_V2_COLUMNS = [
     ColumnSpec("change_ts_columns", "ARRAY<STRING>",
                "Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])"),
 ]
+
+# Phase 4.3 additions to metadata.execution_log (added in place on existing deployments)
+EXECUTION_LOG_V2_COLUMNS: list[ColumnSpec] = [
+    ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = lh_batch_id)"),
+]

@@ -76,6 +76,7 @@ COMMENT 'Framework state: watermarks and last run outcome per object';
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (one attempt of one object in one layer)',
   run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
+  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = lh_batch_id)',
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL,
   layer                     STRING         NOT NULL COMMENT 'STAGE | BRONZE | SILVER | GOLD',
@@ -150,3 +151,17 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.notification_log (
     REFERENCES retail_insights.metadata.execution_log (execution_id)
 )
 COMMENT 'Framework notifications raised for failures, rejections and run summaries';
+
+-- -------------------------------------------------------------
+-- 6. batch_log: one 5-digit batch id per pipeline run (10001, 10002, ...) = lh_batch_id
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
+  batch_id                  INT            NOT NULL COMMENT '5-digit batch number, one per pipeline run (10001, 10002, ...); = lh_batch_id',
+  run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
+  job_id                    STRING                  COMMENT 'Databricks job id, NULL for interactive runs',
+  task_key                  STRING                  COMMENT 'Databricks task key, NULL for interactive runs',
+  executed_by               STRING                  COMMENT 'User or service principal that started the run',
+  created_at                TIMESTAMP      NOT NULL COMMENT 'When the batch id was allocated',
+  CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
+)
+COMMENT 'One row per pipeline run: maps the run id to its 5-digit batch id (lh_batch_id)';
