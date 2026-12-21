@@ -65,8 +65,13 @@ row-level and file-level defects are injected and catalogued in `_metadata/`.
 after-images mirrors common database extracts and drives the MERGE / SCD logic. Known defects give
 Bronze file validation and Silver data-quality rules something concrete to prove.
 
-**Delivery.** Files go to S3 first (system of record, console upload) and are mirrored into the
-landing volume as one zip, unpacked by `notebooks/landing/01_extract_landing_zip.py`.
+**Delivery.** Files go to S3 first (system of record) and are mirrored into the landing volume as one
+zip, unpacked by `notebooks/landing/01_extract_landing_zip.py`. The S3 console flattens folders
+when files are added individually, so the zip is copied to S3 from AWS CloudShell (free, no extra
+billable services) with `aws s3 cp --recursive`, which preserves the partition layout.
+
+**Validated 2026-12-21.** 70 files in S3 and in the volume; full-load row counts match for all 10
+entities; orders CDC I/U/D counts match for all 7 days.
 
 ---
 
