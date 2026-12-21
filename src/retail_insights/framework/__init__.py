@@ -14,11 +14,16 @@ per-table logic:
     pipeline      run_object_load (ties all of the above together)
     schema_evolution ensure_columns (additive ALTER TABLE)
     stage         LH columns, delivery modes, stage table DDL
+    landing       file discovery, 8 file checks, error/ routing
 """
 
 from .config import FrameworkConfig, ObjectConfig, load_object_configs
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
+from .landing import (
+    LandingFile, ValidationResult, discover_files, log_rejected_files, s3_mirror_commands, validate_file,
+    validate_object_files,
+)
 from .notifications import notify
 from .pipeline import LoadOutcome, run_object_load
 from .retry import RetryExhausted, run_with_retry
@@ -32,6 +37,8 @@ __all__ = [
     "FrameworkConfig", "ObjectConfig", "load_object_configs",
     "ErrorType", "Severity", "log_error", "log_errors_df",
     "ExecutionLogger", "Layer", "Status",
+    "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
+    "validate_file", "validate_object_files",
     "notify",
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",
