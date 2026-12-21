@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-012 – File checks in Python on the volume; S3 kept in step from CloudShell
+**Date:** 2026-12-21 · **Phase:** 4.2 · **Status:** Accepted (validated)
+
+**Decision.** The 8 file checks run in plain Python (`framework/landing.py`) over the landing
+volume, before any Spark read. Every failed rule is reported (not just the first) as one
+`error_log` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`, `layer = STAGE`); the file moves to
+`error/<same sub-path>` and one notification is logged per object. The notebook defaults to
+`dry_run = true`. Because Free Edition cannot write to S3, it prints the matching `aws s3 mv`
+commands, which are applied in AWS CloudShell.
+
+**Why.** File checks only need names, folders and sizes, so they are fast, testable without Spark
+(unit tests reproduce all 5 generated bad files) and cannot be confused by bad content. Moving a
+rejected file out of `raw/` makes reruns idempotent: it is never checked or logged twice.
+
+**Validated.** Dry run 70 / 65 / 5; real run moved 5 files and wrote 5 error_log rows + 5
+notifications; rerun 65 / 65 / 0 with no new rows; S3 `raw/` 65 and `error/` 5 after CloudShell.
+
+---
+
 ## ADR-011 – Stage layer between landing and Bronze
 **Date:** 2026-12-21 · **Phase:** 4.1 · **Status:** Accepted (revised)
 

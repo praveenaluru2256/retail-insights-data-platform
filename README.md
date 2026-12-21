@@ -145,6 +145,12 @@ Run `notebooks/stage/00_setup_stage_layer.py`, then
 [`sql/validation/phase4_1_stage_design_checks.sql`](sql/validation/phase4_1_stage_design_checks.sql).
 See [`docs/stage-layer.md`](docs/stage-layer.md).
 
+### Step 7 – Check landing files (Phase 4.2)
+Run `notebooks/stage/01_validate_landing_files.py` with `dry_run = true` to preview, then with
+`dry_run = false` to move bad files to `error/` and log them. Apply the printed `aws s3 mv`
+commands in AWS CloudShell so S3 matches. Checks:
+[`sql/validation/phase4_2_file_validation_checks.sql`](sql/validation/phase4_2_file_validation_checks.sql).
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
@@ -169,7 +175,7 @@ pytest -q
 | 2 | Source data generation (historical + incremental) | Done |
 | 3 | Metadata-driven framework | Done |
 | 4.1 | Stage design: schema, delivery modes, LH columns, stage tables | Done |
-| 4.2 | File discovery and validation, bad files → `error/` | Planned |
+| 4.2 | File discovery and validation, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Planned |
 | 4.4 | Archive, reruns and recovery | Planned |
 | 4.5 | Stage validation and PR | Planned |
