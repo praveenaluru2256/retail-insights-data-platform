@@ -68,6 +68,14 @@ def test_each_check(cfg, obj_name, fmt, rel, expected):
     assert checks(cfg, make_obj(obj_name, fmt), rel) == expected
 
 
+def test_check_9_incremental_file_for_full_snapshot_table(cfg):
+    from dataclasses import replace
+    obj = replace(make_obj("stores", "csv"), delivery_mode="FULL_SNAPSHOT")
+    assert checks(cfg, obj, INC.format(o="stores", d="2026-01-03", f="stores_20260103.csv")) == [9]
+    full = "raw/retail_pos/stores/load_type=full/load_date=2026-01-03/stores_20260103.csv"
+    assert checks(cfg, obj, full) == []
+
+
 def test_check_8_empty_file(cfg):
     obj = make_obj("stores", "csv")
     assert checks(cfg, obj, INC.format(o="stores", d="2026-01-06", f="stores_20260106.csv"), "") == [8]

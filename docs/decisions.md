@@ -57,6 +57,26 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-014 – Stage schema per system of record; one delivery mode per table
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (supersedes the single `stage` schema of ADR-011)
+
+**Decision.** Stage tables live in `retail_insights.stage_<system_of_record>` (e.g.
+`stage_salesforce.customers`, `stage_oracle_xstore.orders`); tables from the same system share a
+schema, table names stay the object names. Every table has exactly one delivery mode in
+`object_config.delivery_mode`: `INCREMENTAL` (baseline + CDC changes, rows accumulate within the
+run) or `FULL_SNAPSHOT` (every delivery replaces the table; only `load_type=full` files accepted,
+enforced by file check 9). `lh_delivery_mode` therefore has one value per table.
+
+**Why.** Grouping by system of record mirrors how source ownership, access and onboarding are
+managed (one schema to grant per source team); one mode per table makes the Bronze merge rule
+unambiguous per table. All 10 current feeds are CDC, so all are INCREMENTAL.
+
+**Migration.** New schemas and tables created from config, loaded (an empty stage table is
+always rebuilt from every valid file), validated against the manifest, then the old `stage`
+schema dropped.
+
+---
+
 ## ADR-013 – Stage load: per-file executions, overwrite-then-append per run
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (validated)
 

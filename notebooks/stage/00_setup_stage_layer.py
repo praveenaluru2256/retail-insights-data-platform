@@ -6,7 +6,7 @@
 # MAGIC %md
 # MAGIC # Phase 4.1 – Set up the Stage layer
 # MAGIC
-# MAGIC 1. Create schema `retail_insights.stage`.
+# MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
 # MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
 # MAGIC 3. Create one stage table per active object: the 9 **LH columns first**, then the
 # MAGIC    **business columns as delivered (STRING)** in source order.
@@ -20,7 +20,9 @@
 # COMMAND ----------
 
 dbutils.widgets.dropdown("recreate_stage_tables", "false", ["false", "true"])
+dbutils.widgets.dropdown("drop_legacy_stage_schema", "false", ["false", "true"])
 RECREATE = dbutils.widgets.get("recreate_stage_tables") == "true"
+DROP_LEGACY = dbutils.widgets.get("drop_legacy_stage_schema") == "true"
 
 import os
 import sys
@@ -53,16 +55,28 @@ print("repo root:", REPO_ROOT)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1–2. Stage schema and metadata upgrade
+# MAGIC ## 1–2. Metadata upgrade and stage schemas (one per system of record)
 
 # COMMAND ----------
-
-spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.stage "
-          "COMMENT 'Current delivery per object: business columns as delivered (STRING) + LH columns'")
 
 added = ensure_columns(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 print("object_config columns added:", added or "none (already up to date)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
+
+objects = load_object_configs(spark, cfg)
+schemas = {}
+for obj in objects:
+    schemas.setdefault(obj.stage_table.split(".")[0], set()).add(obj.source_system)
+for schema, systems in sorted(schemas.items()):
+    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.{schema} "
+              f"COMMENT 'Stage: deliveries from {', '.join(sorted(systems))} - business columns as delivered (STRING) + LH columns'")
+    print(f"schema {cfg.catalog}.{schema:<22} <- {', '.join(sorted(systems))}")
+
+if DROP_LEGACY:
+    # The single 'stage' schema used before stage was split per system of record.
+    # Stage holds only reloadable copies of landing files, so nothing is lost.
+    spark.sql(f"DROP SCHEMA IF EXISTS {cfg.catalog}.stage CASCADE")
+    print(f"dropped legacy schema {cfg.catalog}.stage")
 
 # COMMAND ----------
 
@@ -72,7 +86,7 @@ run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_c
 # COMMAND ----------
 
 summary = []
-for obj in load_object_configs(spark, cfg):
+for obj in objects:
     spec = stage_table_spec(cfg, obj)
     if RECREATE:
         spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
@@ -83,7 +97,7 @@ for obj in load_object_configs(spark, cfg):
     sync_column_comments(spark, spec.table, LH_STAGE_COLUMNS)
     summary.append((obj.object_name, spec.table, len(spec.business_columns), len(LH_STAGE_COLUMNS),
                     ", ".join(drift) if drift else ""))
-    print(f"{spec.table:<38} business={len(spec.business_columns):>2}  lh={len(LH_STAGE_COLUMNS)}"
+    print(f"{spec.table:<48} business={len(spec.business_columns):>2}  lh={len(LH_STAGE_COLUMNS)}"
           + (f"  added={drift}" if drift else ""))
 
 display(spark.createDataFrame(summary, "object string, stage_table string, business_cols int, lh_cols int, columns_added string"))
@@ -105,7 +119,7 @@ display(spark.sql(f"""
 display(spark.sql(f"""
     SELECT ordinal_position, column_name, data_type, comment
     FROM {cfg.catalog}.information_schema.columns
-    WHERE table_schema = 'stage' AND table_name = 'customers'
+    WHERE table_schema = 'stage_salesforce' AND table_name = 'customers'
     ORDER BY ordinal_position
     LIMIT 14
 """))

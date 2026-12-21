@@ -82,6 +82,7 @@ raw/<sub-path> ──┤                                          └─ failure
 | 6 | `load_type=` is `full` or `incremental` | `load_type=delta` |
 | 7 | Extension matches the format configured for the entity | `.csv` where config expects `.parquet` |
 | 8 | File is not empty (size > 0) | 0-byte file |
+| 9 | `load_type` fits the table's delivery mode (a `FULL_SNAPSHOT` table accepts only `load_type=full`) | `load_type=incremental` file for a FULL_SNAPSHOT table |
 
 Rules:
 - **`error/`** is only for **file-level** problems: name, date, path, format or an empty file.

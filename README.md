@@ -38,7 +38,7 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
 | Layer | Schema | Purpose |
 |---|---|---|
 | Landing | `retail_insights.landing` | Raw source files (Volume `raw_files`), mirrored from S3 |
-| Stage | `retail_insights.stage` | Current delivery per object: business columns as delivered + LH columns |
+| Stage | `retail_insights.stage_<system>` (e.g. `stage_salesforce`) | One schema per system of record; one table per object with one delivery mode; LH columns + business columns as delivered |
 | Bronze | `retail_insights.bronze` | Raw data as Delta tables + ingestion metadata, CDC captured |
 | Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |

@@ -1,7 +1,9 @@
 """Stage layer definitions: LH columns, delivery modes and stage table DDL.
 
-Stage = the current delivery of each object: a fixed set of LH (lineage / housekeeping) columns
-FIRST, followed by the business columns exactly as delivered (STRING, source order).
+Stage = one table per object in a schema per system of record (stage_salesforce.customers,
+stage_oracle_xstore.orders, ...). Each table has ONE delivery mode (FULL_SNAPSHOT or INCREMENTAL).
+Layout: a fixed set of LH (lineage / housekeeping) columns FIRST, followed by the business columns
+exactly as delivered (STRING, source order).
 New source columns (schema drift) are appended at the end, so the LH block never moves.
 """
 
@@ -11,28 +13,45 @@ import json
 import os
 from dataclasses import dataclass
 
-from .config import FrameworkConfig, ObjectConfig
+from .config import FrameworkConfig, ObjectConfig, stage_schema_name
 from .schema_evolution import ColumnSpec
 
 
 class DeliveryMode:
-    FULL = "FULL"                # full snapshot: every row, every delivery
-    INCREMENTAL = "INCREMENTAL"  # only new / changed / deleted rows since the last delivery
-    ALL = (FULL, INCREMENTAL)
-    ALIASES = {"CDC": INCREMENTAL, "DELTA": INCREMENTAL, "SNAPSHOT": FULL, "FULL_SNAPSHOT": FULL}
+    """One delivery mode per stage table (metadata.object_config.delivery_mode)."""
+
+    FULL_SNAPSHOT = "FULL_SNAPSHOT"  # every delivery is the complete data set; it replaces the table
+    INCREMENTAL = "INCREMENTAL"      # initial full baseline, then only new / changed / deleted rows (CDC)
+    ALL = (FULL_SNAPSHOT, INCREMENTAL)
+    ALIASES = {"FULL": FULL_SNAPSHOT, "SNAPSHOT": FULL_SNAPSHOT,
+               "CDC": INCREMENTAL, "DELTA": INCREMENTAL}
+    # load_type folders each mode accepts
+    ACCEPTED_LOAD_TYPES = {FULL_SNAPSHOT: ("full",), INCREMENTAL: ("full", "incremental")}
+
+
+def table_delivery_mode(obj: ObjectConfig) -> str:
+    """The table's single delivery mode (aliases normalised, unknown values rejected)."""
+    mode = (obj.delivery_mode or DeliveryMode.INCREMENTAL).strip().upper()
+    mode = DeliveryMode.ALIASES.get(mode, mode)
+    if mode not in DeliveryMode.ALL:
+        raise ValueError(f"{obj.object_name}: unsupported delivery_mode '{obj.delivery_mode}' "
+                         f"(use one of {DeliveryMode.ALL})")
+    return mode
+
+
+def accepts_load_type(obj: ObjectConfig, load_type: str | None) -> bool:
+    return (load_type or "").lower() in DeliveryMode.ACCEPTED_LOAD_TYPES[table_delivery_mode(obj)]
 
 
 def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
-    """Folder wins for full snapshots; otherwise the object's configured mode.
+    """lh_delivery_mode for a file: always the table's mode (one mode per table).
 
-    CDC feeds are INCREMENTAL deliveries whose deletes arrive as rows (lh_delete_flag = true).
+    INCREMENTAL tables accept their initial / re-baseline full file as well as incremental files;
+    FULL_SNAPSHOT tables accept only full files.
     """
-    if load_type.lower() == "full":
-        return DeliveryMode.FULL
-    mode = (obj.delivery_mode or DeliveryMode.INCREMENTAL).upper()
-    mode = DeliveryMode.ALIASES.get(mode, mode)
-    if mode not in DeliveryMode.ALL:
-        raise ValueError(f"{obj.object_name}: unsupported delivery_mode '{obj.delivery_mode}'")
+    mode = table_delivery_mode(obj)
+    if not accepts_load_type(obj, load_type):
+        raise ValueError(f"{obj.object_name}: load_type={load_type} file cannot be loaded into a {mode} table")
     return mode
 
 
@@ -45,7 +64,7 @@ LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
     ColumnSpec("lh_src_change_dts", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
     ColumnSpec("lh_delete_flag", "BOOLEAN", "false by default; true when the source deleted the record"),
-    ColumnSpec("lh_delivery_mode", "STRING", "FULL (full snapshot) or INCREMENTAL"),
+    ColumnSpec("lh_delivery_mode", "STRING", "Delivery mode of this table: FULL_SNAPSHOT or INCREMENTAL (one per table)"),
     ColumnSpec("lh_loaded_dts", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
@@ -113,13 +132,15 @@ class StageTableSpec:
         cols = ",\n  ".join(c.ddl() for c in [*LH_STAGE_COLUMNS, *self.business_column_specs()])
         return (
             f"CREATE TABLE IF NOT EXISTS {self.table} (\n  {cols}\n)\n"
-            f"COMMENT 'Stage: current delivery of {obj.source_system}.{obj.object_name} "
+            f"COMMENT 'Stage: {obj.object_name} from {obj.source_system}, {table_delivery_mode(obj)} "
             f"(LH columns + business columns as delivered)'\n"
             f"TBLPROPERTIES ('retail_insights.layer' = 'stage', "
-            f"'retail_insights.source_object' = '{obj.object_name}')"
+            f"'retail_insights.source_object' = '{obj.object_name}', "
+            f"'retail_insights.source_system' = '{obj.source_system}', "
+            f"'retail_insights.delivery_mode' = '{table_delivery_mode(obj)}')"
         )
 
 
 def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:
-    return StageTableSpec(cfg.qualify(obj.stage_table or f"stage.{obj.object_name}"),
+    return StageTableSpec(cfg.qualify(obj.stage_table or f"{stage_schema_name(obj.source_system)}.{obj.object_name}"),
                           discover_business_columns(cfg, obj))

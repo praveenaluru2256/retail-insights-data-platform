@@ -6,13 +6,16 @@
 # MAGIC %md
 # MAGIC # Phase 4.3 – Load landing files into Stage
 # MAGIC
-# MAGIC For every active object, in `load_order`:
+# MAGIC For every active object, in `load_order`, into `stage_<system_of_record>.<object>`
+# MAGIC (e.g. `stage_salesforce.customers`, `stage_oracle_xstore.orders`):
 # MAGIC
 # MAGIC 1. **File checks** (Phase 4.2) run first, so a bad file can never reach Stage.
 # MAGIC 2. **Pending files** = valid files in `raw/` not yet loaded (no `SUCCEEDED` STAGE row in `execution_log`).
+# MAGIC    An empty stage table is always rebuilt from every valid file.
 # MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 9 **LH columns first**.
-# MAGIC 4. First file of the run **overwrites** the stage table, later files **append** → stage holds this run's
-# MAGIC    deliveries, all with one `lh_batch_id`.
+# MAGIC 4. **One delivery mode per table** (`object_config.delivery_mode`):
+# MAGIC    * `INCREMENTAL` – first file of the run overwrites, later files append (baseline + changes).
+# MAGIC    * `FULL_SNAPSHOT` – every file overwrites (latest complete snapshot).
 # MAGIC 5. One `execution_log` row per file (rows, rows flagged deleted, watermark); `object_state` is advanced.
 # MAGIC
 # MAGIC Re-running loads nothing new (SKIPPED). `reload_all = true` reloads every valid file in `raw/`.
@@ -90,7 +93,7 @@ assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## What landed in Stage
+# MAGIC ## What landed in Stage (example: `stage_salesforce.customers`)
 
 # COMMAND ----------
 
@@ -98,12 +101,12 @@ display(spark.sql(f"""
     SELECT lh_delivery_mode, lh_delete_flag, count(*) AS row_count,
            min(lh_row_id) AS first_row_id, max(lh_row_id) AS last_row_id,
            min(lh_src_change_dts) AS min_change_dts, max(lh_src_change_dts) AS max_change_dts
-    FROM {cfg.catalog}.stage.customers
+    FROM {cfg.catalog}.stage_salesforce.customers
     GROUP BY ALL ORDER BY ALL"""))
 
 # COMMAND ----------
 
-display(spark.sql(f"SELECT * FROM {cfg.catalog}.stage.customers ORDER BY lh_row_id LIMIT 20"))
+display(spark.sql(f"SELECT * FROM {cfg.catalog}.stage_salesforce.customers ORDER BY lh_row_id LIMIT 20"))
 
 # COMMAND ----------
 

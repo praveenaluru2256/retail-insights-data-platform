@@ -1,6 +1,6 @@
 # Stage Layer
 
-`landing` (files) ─► **`stage`** (Delta, current delivery) ─► `bronze` ─► `silver` ─► `gold`
+`landing` (files) ─► **`stage_<system>`** (Delta, latest run) ─► `bronze` ─► `silver` ─► `gold`
 
 Stage is the first table copy of what the source delivered: a fixed set of LH (lineage /
 housekeeping) columns **first**, then the business columns **exactly as delivered** (all
@@ -11,7 +11,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
-| 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
+| 4.2 | File discovery + 9 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Archive, reruns, retries, recovery | Planned |
 | 4.5 | Stage validation, docs, PR | Planned |
@@ -31,7 +31,7 @@ business columns as delivered:
 | 5 | `lh_source_file_name` | STRING | Source feed (object) the row came from; the exact file is in `metadata.execution_log.source_file` for the same `lh_batch_id` | `customers`, `products`, `orders` |
 | 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: `cdc_ts`, else `updated_at` | `2026-01-03 14:22:10` |
 | 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (`cdc_op = D`) | `false` |
-| 8 | `lh_delivery_mode` | STRING | `FULL` (full snapshot) or `INCREMENTAL` | `INCREMENTAL` |
+| 8 | `lh_delivery_mode` | STRING | The table's single delivery mode: `FULL_SNAPSHOT` or `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `lh_loaded_dts` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
 Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are deferred to later layers.
@@ -49,15 +49,35 @@ Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are d
 | payments | `ADYEN` | Payment gateway |
 | inventory | `MANHATTAN_WMS` | Warehouse management |
 
-## Delivery modes
+## Stage schemas (one per system of record)
 
-| Mode | Source sends | Stage | Bronze (later) |
-|---|---|---|---|
-| `FULL` | full snapshot: every row, every delivery | load all rows, `lh_delete_flag = false` | replace; keys missing from the snapshot = deletes |
-| `INCREMENTAL` | only rows that are new, changed or deleted since the last delivery | load rows; `lh_delete_flag = true` where `cdc_op = D` | upsert by `primary_keys`, apply deletes |
+Catalog `retail_insights`; schema `stage_<system_of_record>`; table = object name. Tables from the
+same system share a schema. The name comes from `object_config.stage_table`
+(`stage_` + lower-case `source_system`).
 
-`object_config.delivery_mode` is the default (`INCREMENTAL` for all objects). Files under
-`load_type=full` are always `FULL`. `CDC` / `DELTA` are accepted as aliases of `INCREMENTAL`.
+| Schema | Tables | Delivery mode |
+|---|---|---|
+| `stage_salesforce` | customers | INCREMENTAL |
+| `stage_salesforce_mc` | promotions | INCREMENTAL |
+| `stage_sap_s4hana` | products | INCREMENTAL |
+| `stage_sap_ariba` | suppliers | INCREMENTAL |
+| `stage_workday` | stores | INCREMENTAL |
+| `stage_oracle_xstore` | orders, order_items, returns | INCREMENTAL |
+| `stage_adyen` | payments | INCREMENTAL |
+| `stage_manhattan_wms` | inventory | INCREMENTAL |
+
+## Delivery modes – one per table
+
+| Mode | Source sends | Files accepted | Stage load | Bronze (later) |
+|---|---|---|---|---|
+| `INCREMENTAL` | an initial full baseline, then only new / changed / deleted rows (CDC) | `load_type=full` (baseline) and `load_type=incremental` | first file of the run overwrites, later files append | upsert by `primary_keys`, apply deletes |
+| `FULL_SNAPSHOT` | the complete data set on every delivery | `load_type=full` only (file check 9 rejects anything else) | every file overwrites: the table is the latest snapshot | replace; keys missing from the snapshot = deletes |
+
+- `object_config.delivery_mode` holds the mode; every row of the table carries the same
+  `lh_delivery_mode` (the baseline file of an INCREMENTAL table is INCREMENTAL too).
+- Aliases: `CDC` / `DELTA` → `INCREMENTAL`; `FULL` / `SNAPSHOT` → `FULL_SNAPSHOT`.
+- All 10 sources send CDC feeds today, so all tables are `INCREMENTAL`. Switching a table to
+  `FULL_SNAPSHOT` is a config change (plus the source sending complete extracts).
 
 ## Business columns delivered by the sources
 
@@ -80,9 +100,9 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 
 ## Stage behaviour
 
-- One table per object: `retail_insights.stage.<object>` (`object_config.stage_table`).
-- Holds **only the current delivery**: each run replaces the object's stage rows with the newly
-  discovered files (Phase 4.3). History lives in `archive/` and, later, in Bronze.
+- One table per object: `retail_insights.stage_<system>.<object>` (`object_config.stage_table`).
+- Holds **only the latest run**: each run replaces the table with its newly discovered files
+  (Phase 4.3). History lives in `archive/` and, later, in Bronze.
 - Column order: the 9 LH columns first, then business columns generated from the landing files
   (CSV header, first JSON line, Parquet schema) in source order. Columns that only appear in
   incremental files (`cdc_op`, `cdc_ts`) are included and are NULL for full loads.
@@ -95,7 +115,7 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 
 1. **Discover** – every file under `raw/retail_pos/<object>/`, ordered by `load_date`, then
    `full` before `incremental`, so deliveries are processed in the order they happened.
-2. **Check** – the 8 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
+2. **Check** – the 9 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
    rule is reported, not just the first, so one fix-up covers them all.
 3. **Route** – a bad file moves to `error/<same sub-path>`; good files stay in `raw/` for the
    Stage load. `archive/` is only used after a successful load (Phase 4.4).
@@ -135,18 +155,19 @@ Expected result on the generated data (5 bad files):
 
 | Column | Value |
 |---|---|
-| `lh_row_id` | 1, 2, 3 … across the run's files for the object (FULL rows first) |
+| `lh_row_id` | 1, 2, 3 … across the run's files for the table (baseline file first) |
 | `lh_batch_id` | run id (job run id, or `manual-<uuid>` interactively) |
 | `lh_source_row_num` | data row number inside the file |
 | `lh_source_system` | `object_config.source_system` |
 | `lh_source_file_name` | object name (`customers`, …); the physical file is `execution_log.source_file` |
 | `lh_src_change_dts` | first parseable of `change_ts_columns` (`cdc_ts`, then `updated_at`) |
 | `lh_delete_flag` | `cdc_op = 'D'` (any case), otherwise false |
-| `lh_delivery_mode` | FULL for `load_type=full`, else the object's mode (INCREMENTAL) |
+| `lh_delivery_mode` | the table's single mode (`object_config.delivery_mode`) |
 | `lh_loaded_dts` | `current_timestamp()` |
 
-5. First file of the run **overwrites** the table (atomic), later files **append**. Stage = the
-   deliveries of the latest run, one `lh_batch_id`.
+5. INCREMENTAL: first file of the run **overwrites** (atomic), later files **append**.
+   FULL_SNAPSHOT: every file **overwrites**. Either way the table holds one `lh_batch_id`.
+   An empty stage table (new or rebuilt) is always loaded from every valid file.
 6. One `execution_log` row per file: `rows_inserted`, `rows_deleted` (= rows the source flagged
    deleted), `watermark_after` (INCREMENTAL only). `object_state` advances; watermarks never go back.
 7. A file that fails after retries stops that object's later files (no out-of-order deliveries);
@@ -154,18 +175,18 @@ Expected result on the generated data (5 bad files):
 
 Result on the generated data (65 files, 66,241 rows, 43 deletes):
 
-| Object | Files | Rows | Flagged deleted |
+| Table | Files | Rows | Flagged deleted |
 |---|---|---|---|
-| suppliers | 3 | 43 | 0 |
-| stores | 3 | 27 | 0 |
-| promotions | 3 | 26 | 0 |
-| products | 8 | 337 | 2 |
-| customers | 8 | 2,171 | 3 |
-| orders | 8 | 12,621 | 9 |
-| order_items | 8 | 28,107 | 20 |
-| payments | 8 | 12,373 | 9 |
-| returns | 8 | 1,345 | 0 |
-| inventory | 8 | 9,191 | 0 |
+| stage_sap_ariba.suppliers | 3 | 43 | 0 |
+| stage_workday.stores | 3 | 27 | 0 |
+| stage_salesforce_mc.promotions | 3 | 26 | 0 |
+| stage_sap_s4hana.products | 8 | 337 | 2 |
+| stage_salesforce.customers | 8 | 2,171 | 3 |
+| stage_oracle_xstore.orders | 8 | 12,621 | 9 |
+| stage_oracle_xstore.order_items | 8 | 28,107 | 20 |
+| stage_adyen.payments | 8 | 12,373 | 9 |
+| stage_oracle_xstore.returns | 8 | 1,345 | 0 |
+| stage_manhattan_wms.inventory | 8 | 9,191 | 0 |
 
 ## Setup
 

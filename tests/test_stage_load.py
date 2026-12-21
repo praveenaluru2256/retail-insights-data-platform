@@ -89,12 +89,12 @@ def test_full_file_without_cdc_columns(spark, tmp_path: Path):
     path = tmp_path / "customers_20251231.csv"
     ROWS.drop(columns=["cdc_op", "cdc_ts"]).to_csv(path, index=False)
     out = add_lh_columns(read_as_delivered(spark, str(path), "csv"), obj(), batch_id="b",
-                         delivery_mode="FULL", business_columns=BUSINESS)
+                         delivery_mode="FULL_SNAPSHOT", business_columns=BUSINESS)
     rows = out.orderBy("lh_row_id").collect()
     assert [x["lh_row_id"] for x in rows] == [1, 2, 3, 4]
     assert not any(x["lh_delete_flag"] for x in rows)
     assert rows[2]["lh_src_change_dts"] is None          # 'not-a-date' and no cdc_ts
-    assert rows[0]["cdc_op"] is None and {x["lh_delivery_mode"] for x in rows} == {"FULL"}
+    assert rows[0]["cdc_op"] is None and {x["lh_delivery_mode"] for x in rows} == {"FULL_SNAPSHOT"}
 
 
 def test_pending_files_skips_loaded_unless_reload():

@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   description               STRING                  COMMENT 'Business description',
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Default delivery mode: FULL | INCREMENTAL (load_type=full folders are always FULL)',
+  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL',
   stage_table               STRING                  COMMENT 'Target Stage table (schema.table)',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
