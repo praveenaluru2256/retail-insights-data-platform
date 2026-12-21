@@ -8,7 +8,7 @@ It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gol
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
 rows in control tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 1 – Project Foundation** (in progress)
+> Status: **Phase 2 – Source data generation** (in progress)
 
 ---
 
@@ -43,7 +43,7 @@ rows in control tables, instead of one hardcoded pipeline per table.
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
 | Control | `retail_insights.control` | Metadata framework tables |
 
-See [`docs/architecture.md`](docs/architecture.md) and [`docs/decisions.md`](docs/decisions.md).
+See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md) and [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
@@ -122,6 +122,18 @@ lifecycle rule.
 `main` (stable) ← `dev` (integration) ← `feature/*` (work). All changes go through pull requests.
 See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 
+### Step 3 – Link the repo to Databricks (Git folder)
+1. Databricks → **Settings → Linked accounts → Add Git credential** → GitHub → **Link Git account** → authorize.
+2. Workspace → Home → **Create → Git folder** →
+   `https://github.com/praveenaluru2256/retail-insights-data-platform.git`.
+3. Open the Git folder → branch selector → switch to the current `feature/*` branch.
+4. Notebooks run straight from the repo; use **Pull** in the Git dialog after pushing from VS Code.
+
+### Step 4 – Generate source data and land it
+Follow [`data_generator/README.md`](data_generator/README.md): generate files, upload `raw/` to S3,
+upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`, then
+[`sql/validation/phase2_landing_checks.sql`](sql/validation/phase2_landing_checks.sql).
+
 ---
 
 ## Security
@@ -136,8 +148,8 @@ See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | In progress |
-| 2 | Source data generation (historical + incremental) | Planned |
+| 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | Done |
+| 2 | Source data generation (historical + incremental) | In progress |
 | 3 | Metadata-driven control framework | Planned |
 | 4 | Bronze ingestion: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
