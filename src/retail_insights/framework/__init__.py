@@ -16,11 +16,13 @@ per-table logic:
     stage         LH columns, delivery modes, stage table DDL
     landing       file discovery, 8 file checks, error/ routing
     stage_load    landing -> stage load with LH columns
+    batch         5-digit batch ids (metadata.batch_log)
 """
 
 from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_schema_name
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
+from .batch import Batch, allocate_batch, ensure_batch_log, next_batch_id
 from .stage_load import ObjectStageResult, add_lh_columns, load_object_to_stage, read_as_delivered
 from .landing import (
     LandingFile, ValidationResult, discover_files, log_rejected_files, s3_mirror_commands, validate_file,
@@ -44,6 +46,7 @@ __all__ = [
     "ExecutionLogger", "Layer", "Status",
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
     "validate_file", "validate_object_files",
+    "Batch", "allocate_batch", "ensure_batch_log", "next_batch_id",
     "ObjectStageResult", "add_lh_columns", "load_object_to_stage", "read_as_delivered",
     "notify",
     "LoadOutcome", "run_object_load",

@@ -47,7 +47,11 @@ for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("ret
 from retail_insights.framework import (  # noqa: E402
     LH_STAGE_COLUMNS, FrameworkConfig, ensure_columns, load_object_configs, run_sql_file, stage_table_spec,
 )
-from retail_insights.framework.schema_evolution import OBJECT_CONFIG_V2_COLUMNS, sync_column_comments  # noqa: E402
+from retail_insights.framework import ensure_batch_log  # noqa: E402
+from retail_insights.framework.schema_evolution import (  # noqa: E402
+    EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
+)
+from retail_insights.framework.stage import lh_type_mismatches  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print("repo root:", REPO_ROOT)
@@ -61,6 +65,10 @@ print("repo root:", REPO_ROOT)
 
 added = ensure_columns(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 print("object_config columns added:", added or "none (already up to date)")
+added = ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
+print("execution_log columns added:", added or "none (already up to date)")
+ensure_batch_log(spark, cfg)
+print(f"batch log: {cfg.table('batch_log')} (5-digit lh_batch_id per run)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
 
 objects = load_object_configs(spark, cfg)
@@ -90,6 +98,10 @@ for obj in objects:
     spec = stage_table_spec(cfg, obj)
     if RECREATE:
         spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
+    elif spark.catalog.tableExists(spec.table) and (changed := lh_type_mismatches(spark, spec.table)):
+        # Non-additive LH change (e.g. lh_batch_id STRING -> INT): rebuild; the next load refills it.
+        print(f"{spec.table}: LH type change {changed} -> recreating (reloaded by 02_load_stage)")
+        spark.sql(f"DROP TABLE {spec.table}")
     spark.sql(spec.create_ddl(obj))
     # Existing table + new source column (schema drift) -> add it, never drop anything
     drift = ensure_columns(spark, spec.table, spec.business_column_specs())

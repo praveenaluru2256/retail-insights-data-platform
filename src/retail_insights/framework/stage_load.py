@@ -71,7 +71,7 @@ def read_as_delivered(spark: "SparkSession", path: str, fmt: str) -> "DataFrame"
               .drop("_mid"))
 
 
-def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: str, delivery_mode: str,
+def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, delivery_mode: str,
                    business_columns: list[str], row_offset: int = 0) -> "DataFrame":
     """Return the stage layout: 9 LH columns first, then business columns (missing ones NULL)."""
     from pyspark.sql import functions as F
@@ -87,7 +87,7 @@ def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: str, deliver
 
     lh = [
         (F.col("_src_row_num") + F.lit(row_offset)).cast("bigint").alias("lh_row_id"),
-        F.lit(batch_id).alias("lh_batch_id"),
+        F.lit(int(batch_id)).cast("int").alias("lh_batch_id"),
         F.col("_src_row_num").alias("lh_source_row_num"),
         F.lit(obj.source_system).alias("lh_source_system"),
         F.lit(obj.object_name).alias("lh_source_file_name"),
@@ -121,6 +121,9 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     """Load the object's valid files (already checked in 4.2) into its stage table."""
     from pyspark.sql import functions as F
 
+    if ctx.batch_id is None:
+        raise ValueError("ctx.batch_id is not set: call allocate_batch() and ctx.with_batch() first")
+    batch_id = ctx.batch_id
     result = ObjectStageResult(obj.object_name)
     # A new or emptied stage table (e.g. after a re-structure) is always rebuilt from every valid file.
     if not reload and spark.table(stage_table).limit(1).count() == 0:
@@ -148,7 +151,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                 ensure_columns(spark, stage_table,
                                [ColumnSpec(c, "STRING", "Business column (as delivered)") for c in new_cols])
                 business_columns.extend(new_cols)
-            df = add_lh_columns(raw, obj, batch_id=ctx.run_id, delivery_mode=mode,
+            df = add_lh_columns(raw, obj, batch_id=batch_id, delivery_mode=mode,
                                 business_columns=business_columns, row_offset=row_offset)
             writer = df.writeTo(stage_table)
             if first:
@@ -156,12 +159,12 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             else:
                 if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
                     spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
-                              args={"b": ctx.run_id, "lo": row_offset})
+                              args={"b": batch_id, "lo": row_offset})
                 writer.append()
             stats = spark.sql(
                 f"""SELECT count(*) AS n, count_if(lh_delete_flag) AS d, max(lh_src_change_dts) AS wm
                     FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo""",
-                args={"b": ctx.run_id, "lo": row_offset},
+                args={"b": batch_id, "lo": row_offset},
             ).first()
             ex.counts.read = ex.counts.inserted = int(stats["n"])
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
@@ -180,7 +183,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         row_offset += written[f.rel_path]
 
     totals = spark.sql(f"SELECT count(*) n, count_if(lh_delete_flag) d FROM {stage_table} WHERE lh_batch_id = :b",
-                       args={"b": ctx.run_id}).first()
+                       args={"b": batch_id}).first()
     result.rows_loaded, result.rows_flagged_deleted = int(totals["n"]), int(totals["d"])
     result.status = Status.SUCCEEDED
     return result

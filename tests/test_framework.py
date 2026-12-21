@@ -117,7 +117,7 @@ def test_repo_metadata_sql_files_split_into_expected_statements():
     ddl = split_sql_statements((ROOT / "sql/metadata/01_create_metadata_tables.sql").read_text())
     seed = split_sql_statements((ROOT / "sql/metadata/02_seed_object_config.sql").read_text())
     assert ddl[0].startswith("CREATE SCHEMA IF NOT EXISTS retail_insights.metadata")
-    assert len(ddl) == 6 and all(s.startswith("CREATE TABLE IF NOT EXISTS") for s in ddl[1:])
+    assert len(ddl) == 7 and all(s.startswith("CREATE TABLE IF NOT EXISTS") for s in ddl[1:])  # 6 tables incl. batch_log
     assert len(seed) == 2 and seed[0].startswith("MERGE INTO") and seed[1].startswith("INSERT INTO")
 
 

@@ -64,13 +64,13 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
     path = tmp_path / "customers_20260102.csv"
     ROWS.to_csv(path, index=False)
     raw = read_as_delivered(spark, str(path), "csv")
-    out = add_lh_columns(raw, obj(), batch_id="run-1", delivery_mode="INCREMENTAL",
+    out = add_lh_columns(raw, obj(), batch_id=10001, delivery_mode="INCREMENTAL",
                          business_columns=BUSINESS, row_offset=10)
     assert out.columns == [*LH_STAGE_COLUMN_NAMES, *BUSINESS]
     r = {x["customer_id"]: x for x in out.collect()}
 
     assert [r[k]["lh_row_id"] for k in ("C001", "C002", "C003", "C004")] == [11, 12, 13, 14]
-    assert {x["lh_batch_id"] for x in r.values()} == {"run-1"}
+    assert {x["lh_batch_id"] for x in r.values()} == {10001}
     assert r["C003"]["lh_source_row_num"] == 3
     assert {x["lh_source_system"] for x in r.values()} == {"SALESFORCE"}
     assert {x["lh_source_file_name"] for x in r.values()} == {"customers"}
@@ -88,12 +88,14 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
 def test_full_file_without_cdc_columns(spark, tmp_path: Path):
     path = tmp_path / "customers_20251231.csv"
     ROWS.drop(columns=["cdc_op", "cdc_ts"]).to_csv(path, index=False)
-    out = add_lh_columns(read_as_delivered(spark, str(path), "csv"), obj(), batch_id="b",
+    out = add_lh_columns(read_as_delivered(spark, str(path), "csv"), obj(), batch_id=10002,
                          delivery_mode="FULL_SNAPSHOT", business_columns=BUSINESS)
     rows = out.orderBy("lh_row_id").collect()
     assert [x["lh_row_id"] for x in rows] == [1, 2, 3, 4]
     assert not any(x["lh_delete_flag"] for x in rows)
     assert rows[2]["lh_src_change_dts"] is None          # 'not-a-date' and no cdc_ts
+    assert {x["lh_batch_id"] for x in rows} == {10002}
+    assert dict(out.dtypes)["lh_batch_id"] == "int"
     assert rows[0]["cdc_op"] is None and {x["lh_delivery_mode"] for x in rows} == {"FULL_SNAPSHOT"}
 
 

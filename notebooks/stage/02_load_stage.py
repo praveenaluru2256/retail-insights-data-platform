@@ -18,6 +18,9 @@
 # MAGIC    * `FULL_SNAPSHOT` – every file overwrites (latest complete snapshot).
 # MAGIC 5. One `execution_log` row per file (rows, rows flagged deleted, watermark); `object_state` is advanced.
 # MAGIC
+# MAGIC Every run gets a **5-digit batch id** (10001, 10002, …) from `metadata.batch_log`: it is `lh_batch_id` on
+# MAGIC every row and `batch_id` in `execution_log`; `batch_log` maps it to the run id.
+# MAGIC
 # MAGIC Re-running loads nothing new (SKIPPED). `reload_all = true` reloads every valid file in `raw/`.
 
 # COMMAND ----------
@@ -49,14 +52,19 @@ for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("ret
     del sys.modules[_m]
 
 from retail_insights.framework import (  # noqa: E402
-    LH_STAGE_COLUMNS, FrameworkConfig, RunContext, load_object_configs, load_object_to_stage, log_rejected_files,
-    stage_table_spec, validate_object_files,
+    LH_STAGE_COLUMNS, FrameworkConfig, RunContext, allocate_batch, ensure_columns, load_object_configs,
+    load_object_to_stage, log_rejected_files, stage_table_spec, validate_object_files,
 )
+from retail_insights.framework.schema_evolution import EXECUTION_LOG_V2_COLUMNS  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
+batch = allocate_batch(spark, cfg, ctx)          # 5-digit batch id for this run -> lh_batch_id
+ctx = ctx.with_batch(batch.batch_id)
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
-print(f"run_id (lh_batch_id) = {ctx.run_id}   reload_all={RELOAD}   objects={sorted(ONLY) or 'all'}")
+print(f"lh_batch_id = {ctx.batch_id}  ({'new' if batch.is_new else 'existing'} batch for run_id {ctx.run_id})  "
+      f"reload_all={RELOAD}  objects={sorted(ONLY) or 'all'}")
 
 # COMMAND ----------
 
@@ -111,7 +119,7 @@ display(spark.sql(f"SELECT * FROM {cfg.catalog}.stage_salesforce.customers ORDER
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT object_name, load_type, load_date, source_file, status, rows_inserted,
+    SELECT batch_id, object_name, load_type, load_date, source_file, status, rows_inserted,
            rows_deleted AS rows_flagged_deleted, watermark_after, duration_seconds
     FROM {cfg.table('execution_log')}
     WHERE run_id = :run_id AND layer = 'STAGE'
