@@ -53,6 +53,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-009 – Run notebooks from a Databricks Git folder
+**Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
+
+**Decision.** The repository is linked to Databricks as a Git folder
+(`/Users/<me>/retail-insights-data-platform`) using an OAuth-linked GitHub credential via the
+Databricks GitHub App. Notebooks are edited in VS Code or Databricks, committed to `feature/*`, and
+run from the Git folder. No notebooks are imported by hand.
+
+**Why.** One source of truth for code, reviewed through pull requests; no PATs to rotate or leak.
+
+**Note.** The older June 2026 credential could not access the new private repo; a new linked
+credential replaced it as the GitHub default.
+
+---
+
 ## ADR-008 – Synthetic source data with CDC and deliberate defects
 **Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
 
