@@ -1,4 +1,4 @@
-"""Execution logging: one control.execution_log row per object, layer and attempt."""
+"""Execution logging: one metadata.execution_log row per object, layer and attempt."""
 
 from __future__ import annotations
 

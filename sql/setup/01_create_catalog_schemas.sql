@@ -13,7 +13,7 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.landing COMMENT 'Raw source files mi
 CREATE SCHEMA IF NOT EXISTS retail_insights.bronze  COMMENT 'Raw ingested Delta tables with ingestion metadata';
 CREATE SCHEMA IF NOT EXISTS retail_insights.silver  COMMENT 'Cleansed, deduplicated, standardized Delta tables';
 CREATE SCHEMA IF NOT EXISTS retail_insights.gold    COMMENT 'Dimensional model - facts, dimensions, aggregates';
-CREATE SCHEMA IF NOT EXISTS retail_insights.control COMMENT 'Metadata framework - config, state, logs';
+CREATE SCHEMA IF NOT EXISTS retail_insights.metadata COMMENT 'Metadata framework - config, state, logs';
 
 CREATE VOLUME IF NOT EXISTS retail_insights.landing.raw_files COMMENT 'Landing zone for source files - mirrors S3 raw layout';
 

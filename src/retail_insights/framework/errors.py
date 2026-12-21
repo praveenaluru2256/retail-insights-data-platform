@@ -1,4 +1,4 @@
-"""Error logging into control.error_log."""
+"""Error logging into metadata.error_log."""
 
 from __future__ import annotations
 
