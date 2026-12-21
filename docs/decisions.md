@@ -50,3 +50,45 @@ AWS console; Databricks access uses the workspace UI / OAuth. `.env.example` hol
 
 **Decision.** `retail-insights-data-platform` is private while under construction and will be made
 public as a portfolio project once complete and reviewed.
+
+---
+
+## ADR-007 – Route invalid files to `error/`, loaded files to `archive/`
+**Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
+
+**Decision.** Before loading, each file is checked for a valid name (`<entity>_<YYYYMMDD>.<ext>`),
+a real date that matches its `load_date=` folder, a valid `load_type=`, the expected format and a
+non-zero size. Files that fail any check move to `error/<same sub-path>` and are logged in
+`control.error_log`. Files loaded successfully move to `archive/<same sub-path>`. Files whose load
+fails at runtime stay in `raw/` for retry.
+
+**Why.** Bad files are quarantined instead of silently archived, so they are easy to find, fix and
+replay, and `archive/` only ever contains data that is actually in Bronze. Keeping the original
+sub-path preserves lineage. Row-level issues are handled separately in Silver so one bad row never
+quarantines a whole file.
+
+---
+
+## ADR-006 – S3 bucket configuration
+**Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
+
+**Decision.** One private bucket, `praveen-retail-insights-raw-400399` in `us-east-2`: ACLs disabled,
+Block all public access on, versioning on, SSE-S3 encryption, and lifecycle rule
+`expire-noncurrent-versions-30d` (noncurrent versions deleted after 30 days, expired delete markers
+removed, incomplete multipart uploads aborted after 7 days). Layout: `raw/<source>/<entity>/`, `archive/` and `error/`.
+
+**Why.** Versioning gives recovery from accidental overwrites; the lifecycle rule caps the cost of
+keeping old versions. SSE-S3 provides encryption at rest with no KMS charges.
+
+---
+
+## ADR-005 – main / dev / feature branching
+**Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
+
+**Decision.** Use `main` (stable), `dev` (integration) and `feature/*` branches. Work is committed
+on feature branches, merged into `dev` by pull request, and promoted to `main` by pull request.
+See [`branching-strategy.md`](branching-strategy.md).
+
+**Note.** The foundation was first pushed directly to `main`. It was removed from `main`, which now
+holds only an empty `Initial commit`; `dev` and feature branches are built on that commit so pull
+requests into `main` share history. Code reaches `main` only by pull request from `dev`.
