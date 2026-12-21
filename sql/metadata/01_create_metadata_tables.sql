@@ -20,7 +20,7 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
   object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (matches landing folder and file prefix)',
-  source_system             STRING         NOT NULL COMMENT 'Source system, e.g. retail_pos',
+  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> lh_source_system)',
   source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
   source_options            MAP<STRING, STRING>     COMMENT 'Reader options, e.g. {header: true}',
   landing_subpath           STRING         NOT NULL COMMENT 'Path under landing_root, e.g. raw/retail_pos/customers',
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   description               STRING                  COMMENT 'Business description',
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Default delivery mode: FULL | INCREMENTAL | CDC (load_type=full folders are always FULL)',
+  delivery_mode             STRING                  COMMENT 'Default delivery mode: FULL | INCREMENTAL (load_type=full folders are always FULL)',
   stage_table               STRING                  COMMENT 'Target Stage table (schema.table)',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)

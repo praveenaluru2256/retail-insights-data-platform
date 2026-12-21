@@ -2,9 +2,9 @@
 
 `landing` (files) ─► **`stage`** (Delta, current delivery) ─► `bronze` ─► `silver` ─► `gold`
 
-Stage is the first table copy of what the source delivered. It keeps business columns
-**exactly as delivered** (all `STRING`, source column order) and adds a fixed set of LH
-(lineage / housekeeping) columns. No typing, cleansing or de-duplication happens here.
+Stage is the first table copy of what the source delivered: a fixed set of LH (lineage /
+housekeeping) columns **first**, then the business columns **exactly as delivered** (all
+`STRING`, source column order). No typing, cleansing or de-duplication happens here.
 
 ## Phase 4 tracker
 
@@ -19,44 +19,75 @@ Stage is the first table copy of what the source delivered. It keeps business co
 
 ## LH columns in Stage
 
-Business columns first, then these nine, always in this order:
+The nine LH columns are always the **first** columns of every stage table, followed by the
+business columns as delivered:
 
-| # | Column | Type | Value | Why |
+| # | Column | Type | Value | Example |
 |---|---|---|---|---|
-| 1 | `lh_row_id` | STRING | `sha2(source_system \| file name \| row num, 256)` | Unique, **deterministic** id: reloading the same file gives the same ids, so reruns are detectable |
-| 2 | `lh_batch_id` | STRING | Job run id (`RunContext.run_id`) | Everything loaded by one run; links to `metadata.execution_log.run_id` |
-| 3 | `lh_source_system` | STRING | `object_config.source_system` (`retail_pos`) | Distinguish sources when more are added |
-| 4 | `lh_source_file_name` | STRING | e.g. `customers_20260103.csv` | Trace a row to its file (file lives in `archive/` after load) |
-| 5 | `lh_src_change_dts` | TIMESTAMP | First non-null of `change_ts_columns` (`cdc_ts`, then `updated_at`) | When the row changed in the source; ordering and watermarking downstream |
-| 6 | `lh_source_row_num` | BIGINT | 1-based data row position in the file | Point the source team to the exact record |
-| 7 | `lh_delete_flag` | BOOLEAN | `cdc_op = cdc_delete_value ('D')` | Deletes travel as rows; Bronze applies them |
-| 8 | `lh_loaded_dts` | TIMESTAMP | `current_timestamp()` at write | Freshness / SLA |
-| 9 | `lh_delivery_mode` | STRING | `FULL` / `INCREMENTAL` / `CDC` | Tells Bronze how to apply the batch |
+| 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … within the load | `1`, `2`, `3` |
+| 2 | `lh_batch_id` | STRING | One id per pipeline run; all rows of that run share it (= `execution_log.run_id`) | `987654321` |
+| 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
+| 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
+| 5 | `lh_source_file_name` | STRING | File the row came from | `customers_20260103.csv` |
+| 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: `cdc_ts`, else `updated_at` | `2026-01-03 14:22:10` |
+| 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (`cdc_op = D`) | `false` |
+| 8 | `lh_delivery_mode` | STRING | `FULL` (full snapshot) or `INCREMENTAL` | `INCREMENTAL` |
+| 9 | `lh_loaded_dts` | TIMESTAMP | When the row was written to Stage | `2026-12-21 21:05:00` |
 
-Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, `lh_cdc_operation`, …) are
-deferred to later layers.
+Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are deferred to later layers.
+
+### Systems of record (`lh_source_system`)
+
+| Object | System | Role |
+|---|---|---|
+| customers | `SALESFORCE` | CRM customer master |
+| promotions | `SALESFORCE_MC` | Marketing Cloud campaigns |
+| products | `SAP_S4HANA` | ERP product master |
+| suppliers | `SAP_ARIBA` | Procurement supplier master |
+| stores | `WORKDAY` | Organisation: stores and store managers |
+| orders, order_items, returns | `ORACLE_XSTORE` | Point of sale |
+| payments | `ADYEN` | Payment gateway |
+| inventory | `MANHATTAN_WMS` | Warehouse management |
 
 ## Delivery modes
 
 | Mode | Source sends | Stage | Bronze (later) |
 |---|---|---|---|
-| `FULL` | complete snapshot | load all rows, `lh_delete_flag = false` | replace; keys missing from snapshot = deletes |
-| `INCREMENTAL` | new / changed rows, no flag | load rows | upsert by `primary_keys` |
-| `CDC` | rows with `cdc_op` I/U/D | load rows, `lh_delete_flag` from `cdc_op` | merge inserts, updates, deletes |
+| `FULL` | full snapshot: every row, every delivery | load all rows, `lh_delete_flag = false` | replace; keys missing from the snapshot = deletes |
+| `INCREMENTAL` | only rows that are new, changed or deleted since the last delivery | load rows; `lh_delete_flag = true` where `cdc_op = D` | upsert by `primary_keys`, apply deletes |
 
-`object_config.delivery_mode` is the default (`CDC` for all retail_pos objects). Files under
-`load_type=full` are always `FULL`.
+`object_config.delivery_mode` is the default (`INCREMENTAL` for all objects). Files under
+`load_type=full` are always `FULL`. `CDC` / `DELTA` are accepted as aliases of `INCREMENTAL`.
+
+## Business columns delivered by the sources
+
+Every object already carries its keys, audit timestamps and delta (change) columns:
+
+| Object | Ids (PK first, then FKs) | Created / last modified | Delta columns |
+|---|---|---|---|
+| customers | customer_id | created_at, updated_at | cdc_op, cdc_ts |
+| products | product_id, supplier_id | created_at, updated_at | cdc_op, cdc_ts |
+| stores | store_id | created_at, updated_at | cdc_op, cdc_ts |
+| suppliers | supplier_id | created_at, updated_at | cdc_op, cdc_ts |
+| promotions | promotion_id | created_at, updated_at | cdc_op, cdc_ts |
+| orders | order_id, customer_id, store_id, promotion_id | created_at, updated_at | cdc_op, cdc_ts |
+| order_items | order_item_id, order_id, product_id | created_at, updated_at | cdc_op, cdc_ts |
+| payments | payment_id, order_id | created_at, updated_at | cdc_op, cdc_ts |
+| inventory | store_id + product_id | created_at, updated_at | cdc_op, cdc_ts |
+| returns | return_id, order_id, order_item_id, product_id, customer_id | created_at, updated_at | cdc_op, cdc_ts |
+
+`cdc_op` / `cdc_ts` exist only in incremental files and are NULL for full snapshots.
 
 ## Stage behaviour
 
 - One table per object: `retail_insights.stage.<object>` (`object_config.stage_table`).
 - Holds **only the current delivery**: each run replaces the object's stage rows with the newly
   discovered files (Phase 4.3). History lives in `archive/` and, later, in Bronze.
-- Stage table columns are generated from the landing files (CSV header, first JSON line, Parquet
-  schema), in source order. Columns that only appear in incremental files (`cdc_op`, `cdc_ts`)
-  are included and are NULL for full loads.
-- Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` (appended after the
-  LH columns); columns are never dropped.
+- Column order: the 9 LH columns first, then business columns generated from the landing files
+  (CSV header, first JSON line, Parquet schema) in source order. Columns that only appear in
+  incremental files (`cdc_op`, `cdc_ts`) are included and are NULL for full loads.
+- Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
+  table, so the LH block always stays first; columns are never dropped.
 
 ## Setup
 

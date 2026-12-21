@@ -4,13 +4,19 @@
 # MAGIC
 # MAGIC 1. Create schema `retail_insights.stage`.
 # MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
-# MAGIC 3. Create one stage table per active object: **business columns as delivered (STRING)** in source order,
-# MAGIC    followed by the 9 **LH columns**.
+# MAGIC 3. Create one stage table per active object: the 9 **LH columns first**, then the
+# MAGIC    **business columns as delivered (STRING)** in source order.
 # MAGIC
 # MAGIC Business columns are read from the landing files themselves (CSV header, first JSON line, Parquet schema),
 # MAGIC so the stage table always matches what the source sends. **Safe to re-run.**
+# MAGIC
+# MAGIC `recreate_stage_tables = true` drops and recreates the stage tables (only for a layout change;
+# MAGIC stage holds just the current delivery, which can be reloaded from landing/archive).
 
 # COMMAND ----------
+
+dbutils.widgets.dropdown("recreate_stage_tables", "false", ["false", "true"])
+RECREATE = dbutils.widgets.get("recreate_stage_tables") == "true"
 
 import os
 import sys
@@ -61,6 +67,8 @@ run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_c
 summary = []
 for obj in load_object_configs(spark, cfg):
     spec = stage_table_spec(cfg, obj)
+    if RECREATE:
+        spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
     spark.sql(spec.create_ddl(obj))
     # Existing table + new source column (schema drift) -> add it, never drop anything
     drift = ensure_columns(spark, spec.table, spec.business_column_specs())
@@ -79,7 +87,7 @@ display(spark.createDataFrame(summary, "object string, stage_table string, busin
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT object_id, object_name, delivery_mode, stage_table, change_ts_columns
+    SELECT object_id, object_name, source_system, delivery_mode, stage_table, change_ts_columns
     FROM {cfg.table('object_config')} ORDER BY load_order, object_id
 """))
 
@@ -90,4 +98,5 @@ display(spark.sql(f"""
     FROM {cfg.catalog}.information_schema.columns
     WHERE table_schema = 'stage' AND table_name = 'customers'
     ORDER BY ordinal_position
+    LIMIT 14
 """))
