@@ -15,11 +15,13 @@ per-table logic:
     schema_evolution ensure_columns (additive ALTER TABLE)
     stage         LH columns, delivery modes, stage table DDL
     landing       file discovery, 8 file checks, error/ routing
+    stage_load    landing -> stage load with LH columns
 """
 
 from .config import FrameworkConfig, ObjectConfig, load_object_configs
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
+from .stage_load import ObjectStageResult, add_lh_columns, load_object_to_stage, read_as_delivered
 from .landing import (
     LandingFile, ValidationResult, discover_files, log_rejected_files, s3_mirror_commands, validate_file,
     validate_object_files,
@@ -39,6 +41,7 @@ __all__ = [
     "ExecutionLogger", "Layer", "Status",
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
     "validate_file", "validate_object_files",
+    "ObjectStageResult", "add_lh_columns", "load_object_to_stage", "read_as_delivered",
     "notify",
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",
