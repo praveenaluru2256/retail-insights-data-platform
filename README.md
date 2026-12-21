@@ -8,7 +8,7 @@ It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gol
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
 rows in metadata tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 3 – Metadata-driven framework** (in progress)
+> Status: **Phase 4 – Landing → Stage** (4.1 stage design)
 
 ---
 
@@ -24,7 +24,7 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
  ┌─────────────────────────────────────────────────────────────────────────┐
  │ Databricks  ·  Unity Catalog: retail_insights                            │
  │                                                                           │
- │  landing.raw_files (Volume) ─▶ bronze ─▶ silver ─▶ gold ─▶ views/aggs     │
+ │  landing.raw_files ─▶ stage ─▶ bronze ─▶ silver ─▶ gold ─▶ views/aggs       │
  │                                                                           │
  │  metadata: object_config · object_state · execution_log · error_log ·     │
  │           notification_log                                                │
@@ -38,6 +38,7 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
 | Layer | Schema | Purpose |
 |---|---|---|
 | Landing | `retail_insights.landing` | Raw source files (Volume `raw_files`), mirrored from S3 |
+| Stage | `retail_insights.stage` | Current delivery per object: business columns as delivered + LH columns |
 | Bronze | `retail_insights.bronze` | Raw data as Delta tables + ingestion metadata, CDC captured |
 | Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
@@ -139,6 +140,11 @@ In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework
 `notebooks/metadata/01_framework_smoke_test.py`. Optional SQL checks:
 [`sql/validation/phase3_metadata_checks.sql`](sql/validation/phase3_metadata_checks.sql).
 
+### Step 6 – Create the Stage layer (Phase 4.1)
+Run `notebooks/stage/00_setup_stage_layer.py`, then
+[`sql/validation/phase4_1_stage_design_checks.sql`](sql/validation/phase4_1_stage_design_checks.sql).
+See [`docs/stage-layer.md`](docs/stage-layer.md).
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
@@ -161,8 +167,13 @@ pytest -q
 |---|---|---|
 | 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | Done |
 | 2 | Source data generation (historical + incremental) | Done |
-| 3 | Metadata-driven framework | In progress |
-| 4 | Bronze ingestion: full, incremental, CDC | Planned |
+| 3 | Metadata-driven framework | Done |
+| 4.1 | Stage design: schema, delivery modes, LH columns, stage tables | Done |
+| 4.2 | File discovery and validation, bad files → `error/` | Planned |
+| 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Planned |
+| 4.4 | Archive, reruns and recovery | Planned |
+| 4.5 | Stage validation and PR | Planned |
+| 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
 | 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |
 | 7 | Orchestration: Databricks Workflows, retries, notifications | Planned |

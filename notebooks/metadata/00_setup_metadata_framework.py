@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # 00 – Set up the metadata framework
 # MAGIC
@@ -31,6 +35,9 @@ def find_repo_root(start: str | None = None) -> str:
 REPO_ROOT = find_repo_root()
 if os.path.join(REPO_ROOT, "src") not in sys.path:
     sys.path.insert(0, os.path.join(REPO_ROOT, "src"))
+# Drop modules cached by an earlier run so a Git pull is always picked up without restarting Python
+for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("retail_insights.")]:
+    del sys.modules[_m]
 
 from retail_insights.framework import FrameworkConfig, run_sql_file  # noqa: E402
 
