@@ -4,13 +4,13 @@
 
 Source files are generated, stored in **AWS S3** as the system of record, mirrored into a
 **Unity Catalog Volume**, and processed through **Bronze → Silver → Gold** Delta tables on
-Databricks. A metadata-driven framework in the `control` schema drives every load.
+Databricks. A metadata-driven framework in the `metadata` schema drives every load.
 Power BI reads from Gold.
 
 ```
 Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver ─▶ Gold ─▶ Power BI
                                    ▲             ▲         ▲        ▲
-                                   └──── control.object_config / object_state / logs ────┘
+                                   └──── metadata.object_config / object_state / logs ────┘
 ```
 
 ## 2. AWS S3 design
@@ -48,7 +48,7 @@ s3://<bucket>/
 
 Design choices:
 - `load_type=` and `load_date=` partitions make full vs incremental loads and replays explicit.
-- One folder per entity so each control-table row maps to one path.
+- One folder per entity so each metadata-table row maps to one path.
 - Mixed formats (CSV, JSON, Parquet) deliberately exercise the framework's format handling.
 
 The Unity Catalog Volume `retail_insights.landing.raw_files` mirrors this layout exactly
@@ -69,7 +69,7 @@ Every file is validated **before** its rows are read. The result decides where i
 ```
                  ┌── all checks pass ──▶ load into Bronze ──▶ success ──▶ archive/<same sub-path>
 raw/<sub-path> ──┤                                          └─ failure ─▶ stays in raw/ (retried next run)
-                 └── any check fails ─▶ error/<same sub-path>  + row in control.error_log
+                 └── any check fails ─▶ error/<same sub-path>  + row in metadata.error_log
 ```
 
 | # | File-level check | Example that fails → `error/` |
@@ -93,7 +93,7 @@ Rules:
 - Moved files keep their full sub-path, e.g.
   `error/retail_pos/orders/load_type=incremental/load_date=2026-01-02/orders_20260231.parquet`,
   so nothing is lost and the original location is obvious.
-- Each rejected file gets a `control.error_log` row: file path, entity, check number,
+- Each rejected file gets a `metadata.error_log` row: file path, entity, check number,
   error message, run ID and timestamp. A notification is raised (Phase 7).
 - To reprocess a fixed file: correct it, put it back under `raw/` and rerun. The watermark and
   file tracking prevent double loading.
@@ -106,7 +106,7 @@ retail_insights                (catalog)
 ├── bronze                     (raw Delta + _ingest metadata, CDC op column)
 ├── silver                     (cleansed, conformed, DQ-validated)
 ├── gold                       (dim_*, fact_*, agg_*, vw_*)
-└── control                    (object_config, object_state, execution_log,
+└── metadata                   (object_config, object_state, execution_log,
                                 error_log, notification_log)
 ```
 

@@ -1,0 +1,149 @@
+-- =============================================================
+-- 01_create_metadata_tables.sql
+-- Purpose : Metadata-driven framework metadata tables
+-- Schema  : retail_insights.metadata
+-- Where   : Databricks SQL Editor or notebooks/metadata/00_setup_metadata_framework.py
+-- Safe to re-run: yes (IF NOT EXISTS)
+--
+-- Relationships (informational constraints, enforced by the framework):
+--   object_config 1──1 object_state
+--   object_config 1──* execution_log 1──* error_log
+--                                    1──* notification_log
+-- =============================================================
+
+CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
+  COMMENT 'Metadata framework - config, state, logs';
+
+-- -------------------------------------------------------------
+-- 1. object_config: one row per source object; drives every pipeline
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
+  object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
+  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (matches landing folder and file prefix)',
+  source_system             STRING         NOT NULL COMMENT 'Source system, e.g. retail_pos',
+  source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
+  source_options            MAP<STRING, STRING>     COMMENT 'Reader options, e.g. {header: true}',
+  landing_subpath           STRING         NOT NULL COMMENT 'Path under landing_root, e.g. raw/retail_pos/customers',
+  file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
+  primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
+  watermark_column          STRING                  COMMENT 'Column used for incremental watermark (cdc_ts / updated_at)',
+  cdc_op_column             STRING                  COMMENT 'CDC operation column in incremental files (I/U/D)',
+  cdc_delete_value          STRING                  COMMENT 'Value of cdc_op_column that means delete',
+  bronze_table              STRING         NOT NULL COMMENT 'Target Bronze table (schema.table)',
+  silver_table              STRING         NOT NULL COMMENT 'Target Silver table (schema.table)',
+  gold_table                STRING                  COMMENT 'Main Gold table fed by this object',
+  gold_scd_type             STRING                  COMMENT 'SCD1 | SCD2 | FACT | NONE',
+  load_order                INT            NOT NULL COMMENT 'Processing order (dimensions before facts)',
+  is_active                 BOOLEAN        NOT NULL COMMENT 'Only active objects are processed',
+  max_retries               INT            NOT NULL COMMENT 'Retries after the first failed attempt',
+  retry_delay_seconds       INT            NOT NULL COMMENT 'Initial wait between retries (doubles each retry)',
+  notify_on_failure         BOOLEAN        NOT NULL COMMENT 'Write a notification when a load fails',
+  notification_recipients   ARRAY<STRING>           COMMENT 'Who to notify (placeholder; real emails set on the job)',
+  dq_enabled                BOOLEAN        NOT NULL COMMENT 'Apply Silver data-quality rules',
+  description               STRING                  COMMENT 'Business description',
+  created_at                TIMESTAMP      NOT NULL,
+  updated_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_object_config PRIMARY KEY (object_id)
+)
+COMMENT 'Framework configuration: one row per source object';
+
+-- -------------------------------------------------------------
+-- 2. object_state: current watermark / progress per object (1 row per object)
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
+  object_id                 INT            NOT NULL COMMENT 'FK to object_config',
+  last_full_load_date       DATE                    COMMENT 'load_date of the last successful full load',
+  last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
+  last_watermark_value      TIMESTAMP               COMMENT 'Max watermark_column value loaded (record watermark)',
+  last_load_type            STRING                  COMMENT 'full | incremental',
+  last_run_id               STRING                  COMMENT 'Run that last changed this row',
+  last_status               STRING         NOT NULL COMMENT 'NEVER_RUN | SUCCEEDED | FAILED',
+  last_success_at           TIMESTAMP,
+  consecutive_failures      INT            NOT NULL COMMENT 'Reset to 0 on success',
+  updated_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_object_state PRIMARY KEY (object_id),
+  CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
+    REFERENCES retail_insights.metadata.object_config (object_id)
+)
+COMMENT 'Framework state: watermarks and last run outcome per object';
+
+-- -------------------------------------------------------------
+-- 3. execution_log: one row per object, per layer, per attempt
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
+  execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (one attempt of one object in one layer)',
+  run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
+  object_id                 INT            NOT NULL COMMENT 'FK to object_config',
+  object_name               STRING         NOT NULL,
+  layer                     STRING         NOT NULL COMMENT 'BRONZE | SILVER | GOLD',
+  load_type                 STRING                  COMMENT 'full | incremental',
+  load_date                 DATE                    COMMENT 'load_date partition being processed',
+  source_file               STRING                  COMMENT 'File processed (Bronze) or source table (Silver/Gold)',
+  attempt                   INT            NOT NULL COMMENT '1 = first try; >1 = retry',
+  status                    STRING         NOT NULL COMMENT 'RUNNING | SUCCEEDED | FAILED | SKIPPED',
+  start_ts                  TIMESTAMP      NOT NULL,
+  end_ts                    TIMESTAMP,
+  duration_seconds          DOUBLE,
+  rows_read                 BIGINT,
+  rows_inserted             BIGINT,
+  rows_updated              BIGINT,
+  rows_deleted              BIGINT,
+  rows_rejected             BIGINT,
+  watermark_before          TIMESTAMP,
+  watermark_after           TIMESTAMP,
+  message                   STRING                  COMMENT 'Skip reason or error summary',
+  job_id                    STRING,
+  task_key                  STRING,
+  executed_by               STRING,
+  CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
+  CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
+    REFERENCES retail_insights.metadata.object_config (object_id)
+)
+CLUSTER BY (run_id, object_id)
+COMMENT 'Framework audit: one row per object, layer and attempt';
+
+-- -------------------------------------------------------------
+-- 4. error_log: file-level, data-quality and runtime errors
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.error_log (
+  error_id                  STRING         NOT NULL COMMENT 'UUID',
+  execution_id              STRING                  COMMENT 'FK to execution_log (null if raised outside an execution)',
+  run_id                    STRING         NOT NULL,
+  object_id                 INT                     COMMENT 'FK to object_config',
+  object_name               STRING,
+  layer                     STRING                  COMMENT 'BRONZE | SILVER | GOLD | FRAMEWORK',
+  error_type                STRING         NOT NULL COMMENT 'FILE_VALIDATION | DATA_QUALITY | RUNTIME',
+  error_code                STRING                  COMMENT 'e.g. FILE_CHECK_4, DQ_NOT_NULL, SPARK_EXCEPTION',
+  error_message             STRING         NOT NULL,
+  source_file               STRING,
+  record_key                STRING                  COMMENT 'Business key of the bad record (DQ errors)',
+  record_payload            STRING                  COMMENT 'Bad record as JSON (DQ errors)',
+  severity                  STRING         NOT NULL COMMENT 'WARNING | ERROR | CRITICAL',
+  created_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_error_log PRIMARY KEY (error_id),
+  CONSTRAINT fk_error_log_execution FOREIGN KEY (execution_id)
+    REFERENCES retail_insights.metadata.execution_log (execution_id)
+)
+CLUSTER BY (run_id, object_id)
+COMMENT 'Framework errors: file validation, data quality and runtime failures';
+
+-- -------------------------------------------------------------
+-- 5. notification_log: every alert the framework raised
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.notification_log (
+  notification_id           STRING         NOT NULL COMMENT 'UUID',
+  run_id                    STRING         NOT NULL,
+  execution_id              STRING                  COMMENT 'FK to execution_log',
+  object_id                 INT                     COMMENT 'FK to object_config',
+  channel                   STRING         NOT NULL COMMENT 'LOG | EMAIL | WEBHOOK',
+  severity                  STRING         NOT NULL COMMENT 'INFO | WARNING | ERROR',
+  recipients                ARRAY<STRING>,
+  subject                   STRING         NOT NULL,
+  message                   STRING         NOT NULL,
+  status                    STRING         NOT NULL COMMENT 'LOGGED | SENT | FAILED',
+  created_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_notification_log PRIMARY KEY (notification_id),
+  CONSTRAINT fk_notification_log_execution FOREIGN KEY (execution_id)
+    REFERENCES retail_insights.metadata.execution_log (execution_id)
+)
+COMMENT 'Framework notifications raised for failures, rejections and run summaries';

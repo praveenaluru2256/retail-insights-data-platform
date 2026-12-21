@@ -35,7 +35,7 @@ feature/...        ●──●    ●───●
 
 | Type | Pattern | Example |
 |---|---|---|
-| Phase work | `feature/phase-<n>-<topic>` | `feature/phase-3-control-framework` |
+| Phase work | `feature/phase-<n>-<topic>` | `feature/phase-3-metadata-framework` |
 | Focused change | `feature/<topic>` | `feature/scd2-merge-fix` |
 | Urgent fix | `hotfix/<topic>` | `hotfix/watermark-null` |
 
