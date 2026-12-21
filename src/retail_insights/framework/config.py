@@ -76,7 +76,7 @@ class ObjectConfig:
     gold_scd_type: str | None = None
     notification_recipients: list[str] = field(default_factory=list)
     description: str | None = None
-    delivery_mode: str = "CDC"
+    delivery_mode: str = "INCREMENTAL"
     stage_table: str | None = None
     change_ts_columns: list[str] = field(default_factory=lambda: ["cdc_ts", "updated_at"])
 

@@ -15,8 +15,18 @@ from retail_insights.framework.stage import (
     LH_STAGE_COLUMN_NAMES, DeliveryMode, discover_business_columns, stage_table_spec,
 )
 
-EXPECTED_LH = ["lh_row_id", "lh_batch_id", "lh_source_system", "lh_source_file_name", "lh_src_change_dts",
-               "lh_source_row_num", "lh_delete_flag", "lh_loaded_dts", "lh_delivery_mode"]
+EXPECTED_LH = ["lh_row_id", "lh_batch_id", "lh_source_row_num", "lh_source_system", "lh_source_file_name",
+               "lh_src_change_dts", "lh_delete_flag", "lh_delivery_mode", "lh_loaded_dts"]
+
+
+def test_seed_assigns_a_system_of_record_per_object():
+    seed = (Path(__file__).resolve().parents[1] / "sql/metadata/02_seed_object_config.sql").read_text()
+    for name, system in [("customers", "SALESFORCE"), ("stores", "WORKDAY"), ("products", "SAP_S4HANA"),
+                         ("suppliers", "SAP_ARIBA"), ("orders", "ORACLE_XSTORE"), ("payments", "ADYEN"),
+                         ("inventory", "MANHATTAN_WMS"), ("promotions", "SALESFORCE_MC")]:
+        assert f"'{name}',".ljust(15) in seed.replace("  ", " ") or f"'{name}'" in seed
+        assert any(f"'{name}'" in line and f"'{system}'" in line for line in seed.splitlines()), name
+    assert "'INCREMENTAL', concat('stage.', s.object_name)" in seed
 
 
 def obj(name: str, **kw) -> ObjectConfig:
@@ -44,11 +54,20 @@ def test_lh_columns_are_exactly_the_agreed_set_in_order():
 
 
 @pytest.mark.parametrize("load_type,mode,expected", [
-    ("full", "CDC", "FULL"), ("incremental", "CDC", "CDC"),
-    ("incremental", "INCREMENTAL", "INCREMENTAL"), ("incremental", "full", "FULL"),
+    ("full", "INCREMENTAL", "FULL"), ("incremental", "INCREMENTAL", "INCREMENTAL"),
+    ("incremental", "CDC", "INCREMENTAL"), ("incremental", "full", "FULL"),
+    ("incremental", "snapshot", "FULL"), ("incremental", None, "INCREMENTAL"),
 ])
 def test_delivery_mode_resolution(load_type, mode, expected):
     assert resolve_delivery_mode(obj("customers", delivery_mode=mode), load_type) == expected
+
+
+def test_lh_columns_are_typed_as_agreed():
+    from retail_insights.framework.stage import LH_STAGE_COLUMNS
+    types = {c.name: c.data_type for c in LH_STAGE_COLUMNS}
+    assert types["lh_row_id"] == types["lh_source_row_num"] == "BIGINT"
+    assert types["lh_delete_flag"] == "BOOLEAN"
+    assert types["lh_src_change_dts"] == types["lh_loaded_dts"] == "TIMESTAMP"
 
 
 def test_unknown_delivery_mode_is_rejected():
@@ -59,7 +78,7 @@ def test_unknown_delivery_mode_is_rejected():
 def test_object_config_defaults_for_rows_written_before_phase_4():
     row = dict(obj("orders").__dict__, delivery_mode=None, stage_table=None, change_ts_columns=None)
     o = ObjectConfig.from_row(row)
-    assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == ("CDC", "stage.orders", ["cdc_ts", "updated_at"])
+    assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == ("INCREMENTAL", "stage.orders", ["cdc_ts", "updated_at"])
 
 
 @pytest.mark.parametrize("name", sorted(ENTITY_FORMATS))
@@ -77,14 +96,17 @@ def test_misnamed_csv_in_orders_folder_does_not_change_parquet_schema(landing):
     assert cols[:3] == ["order_id", "customer_id", "store_id"]
 
 
-def test_stage_ddl_has_business_columns_then_lh_columns(landing):
+def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
     spec = stage_table_spec(landing, obj("customers"))
     assert spec.table == "retail_insights.stage.customers"
-    assert spec.all_columns[-9:] == EXPECTED_LH
+    assert spec.all_columns[:9] == EXPECTED_LH
+    assert spec.all_columns[9] == "customer_id"
     ddl = spec.create_ddl(obj("customers"))
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage.customers (")
     assert "`customer_id` STRING" in ddl and "`zip_code` STRING" in ddl
     assert "`lh_src_change_dts` TIMESTAMP" in ddl and "`lh_delete_flag` BOOLEAN" in ddl
+    assert "`lh_row_id` BIGINT" in ddl
+    assert ddl.index("`lh_loaded_dts`") < ddl.index("`customer_id`")
     assert "'retail_insights.layer' = 'stage'" in ddl
 
 

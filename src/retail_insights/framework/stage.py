@@ -1,8 +1,8 @@
 """Stage layer definitions: LH columns, delivery modes and stage table DDL.
 
-Stage = the current delivery of each object, business columns exactly as delivered (STRING)
-plus a fixed set of LH (lineage / housekeeping) columns. Business columns come first, in the
-order the source delivers them; LH columns are always appended in the order below.
+Stage = the current delivery of each object: a fixed set of LH (lineage / housekeeping) columns
+FIRST, followed by the business columns exactly as delivered (STRING, source order).
+New source columns (schema drift) are appended at the end, so the LH block never moves.
 """
 
 from __future__ import annotations
@@ -16,35 +16,37 @@ from .schema_evolution import ColumnSpec
 
 
 class DeliveryMode:
-    FULL = "FULL"                # complete snapshot
-    INCREMENTAL = "INCREMENTAL"  # new / changed rows, no change flag
-    CDC = "CDC"                  # rows carry an I / U / D change flag
-    ALL = (FULL, INCREMENTAL, CDC)
+    FULL = "FULL"                # full snapshot: every row, every delivery
+    INCREMENTAL = "INCREMENTAL"  # only new / changed / deleted rows since the last delivery
+    ALL = (FULL, INCREMENTAL)
+    ALIASES = {"CDC": INCREMENTAL, "DELTA": INCREMENTAL, "SNAPSHOT": FULL, "FULL_SNAPSHOT": FULL}
 
 
 def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
-    """Folder wins for full snapshots; otherwise the object's configured mode."""
+    """Folder wins for full snapshots; otherwise the object's configured mode.
+
+    CDC feeds are INCREMENTAL deliveries whose deletes arrive as rows (lh_delete_flag = true).
+    """
     if load_type.lower() == "full":
         return DeliveryMode.FULL
-    mode = (obj.delivery_mode or DeliveryMode.CDC).upper()
+    mode = (obj.delivery_mode or DeliveryMode.INCREMENTAL).upper()
+    mode = DeliveryMode.ALIASES.get(mode, mode)
     if mode not in DeliveryMode.ALL:
         raise ValueError(f"{obj.object_name}: unsupported delivery_mode '{obj.delivery_mode}'")
     return mode
 
 
-# LH columns used in the Stage layer (agreed set; other LH columns are added in later layers)
+# LH columns used in the Stage layer, always the FIRST columns of every stage table, in this order.
 LH_STAGE_COLUMNS: list[ColumnSpec] = [
-    ColumnSpec("lh_row_id", "STRING",
-               "Deterministic row id: sha2(source_system|file name|row num). Same row reloaded -> same id"),
-    ColumnSpec("lh_batch_id", "STRING", "Pipeline run that loaded the row (job run id)"),
-    ColumnSpec("lh_source_system", "STRING", "Source system, e.g. retail_pos"),
-    ColumnSpec("lh_source_file_name", "STRING", "File the row came from"),
-    ColumnSpec("lh_src_change_dts", "TIMESTAMP",
-               "When the row changed in the source: first non-null of change_ts_columns (cdc_ts, updated_at)"),
-    ColumnSpec("lh_source_row_num", "BIGINT", "1-based data row position inside the source file"),
-    ColumnSpec("lh_delete_flag", "BOOLEAN", "true when the source deleted the row (cdc_op = D)"),
+    ColumnSpec("lh_row_id", "BIGINT", "Record sequence number 1, 2, 3 ... within the load"),
+    ColumnSpec("lh_batch_id", "STRING", "One id per pipeline run; every row loaded by that run shares it"),
+    ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
+    ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
+    ColumnSpec("lh_source_file_name", "STRING", "Source file the row came from, e.g. customers_20260103.csv"),
+    ColumnSpec("lh_src_change_dts", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
+    ColumnSpec("lh_delete_flag", "BOOLEAN", "false by default; true when the source deleted the record"),
+    ColumnSpec("lh_delivery_mode", "STRING", "FULL (full snapshot) or INCREMENTAL"),
     ColumnSpec("lh_loaded_dts", "TIMESTAMP", "When the row was written to Stage"),
-    ColumnSpec("lh_delivery_mode", "STRING", "FULL | INCREMENTAL | CDC"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 
@@ -102,17 +104,17 @@ class StageTableSpec:
 
     @property
     def all_columns(self) -> list[str]:
-        return [*self.business_columns, *LH_STAGE_COLUMN_NAMES]
+        return [*LH_STAGE_COLUMN_NAMES, *self.business_columns]
 
     def business_column_specs(self) -> list[ColumnSpec]:
         return [ColumnSpec(c, "STRING", "Business column (as delivered)") for c in self.business_columns]
 
     def create_ddl(self, obj: ObjectConfig) -> str:
-        cols = ",\n  ".join(c.ddl() for c in [*self.business_column_specs(), *LH_STAGE_COLUMNS])
+        cols = ",\n  ".join(c.ddl() for c in [*LH_STAGE_COLUMNS, *self.business_column_specs()])
         return (
             f"CREATE TABLE IF NOT EXISTS {self.table} (\n  {cols}\n)\n"
             f"COMMENT 'Stage: current delivery of {obj.source_system}.{obj.object_name} "
-            f"(business columns as delivered + LH columns)'\n"
+            f"(LH columns + business columns as delivered)'\n"
             f"TBLPROPERTIES ('retail_insights.layer' = 'stage', "
             f"'retail_insights.source_object' = '{obj.object_name}')"
         )

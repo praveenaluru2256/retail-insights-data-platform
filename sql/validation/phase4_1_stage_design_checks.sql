@@ -8,8 +8,8 @@
 SELECT schema_name FROM retail_insights.information_schema.schemata
 WHERE schema_name <> 'information_schema' ORDER BY schema_name;
 
--- 2. object_config upgraded: every active object has delivery_mode, stage_table, change_ts_columns
-SELECT object_id, object_name, delivery_mode, stage_table, change_ts_columns
+-- 2. object_config upgraded: every active object has source_system, delivery_mode, stage_table, change_ts_columns
+SELECT object_id, object_name, source_system, delivery_mode, stage_table, change_ts_columns
 FROM retail_insights.metadata.object_config
 WHERE is_active
 ORDER BY load_order, object_id;
@@ -26,12 +26,17 @@ WHERE table_schema = 'stage'
 GROUP BY table_name
 ORDER BY table_name;
 
--- 4. LH columns in the agreed order and types (same for every stage table; customers shown)
+-- 4. LH columns are positions 0-8 in every stage table (expect 0 rows)
+SELECT table_name, column_name, ordinal_position
+FROM retail_insights.information_schema.columns
+WHERE table_schema = 'stage' AND startswith(column_name, 'lh_') AND ordinal_position > 8;
+
+-- 5. Column layout of stage.customers: 9 LH columns, then customer_id ...
 SELECT ordinal_position, column_name, data_type
 FROM retail_insights.information_schema.columns
-WHERE table_schema = 'stage' AND table_name = 'customers' AND startswith(column_name, 'lh_')
+WHERE table_schema = 'stage' AND table_name = 'customers'
 ORDER BY ordinal_position;
 
--- 5. Stage tables are empty until Phase 4.3
+-- 6. Stage tables are empty until Phase 4.3
 SELECT 'customers' AS stage_table, count(*) AS rows FROM retail_insights.stage.customers
 UNION ALL SELECT 'orders', count(*) FROM retail_insights.stage.orders;

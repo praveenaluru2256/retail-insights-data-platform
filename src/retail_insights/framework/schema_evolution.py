@@ -39,7 +39,7 @@ def ensure_columns(spark: "SparkSession", table: str, wanted: list[ColumnSpec]) 
 # Columns added to metadata.object_config in Phase 4.1 (keep in sync with 01_create_metadata_tables.sql)
 OBJECT_CONFIG_V2_COLUMNS = [
     ColumnSpec("delivery_mode", "STRING",
-               "Default delivery mode: FULL | INCREMENTAL | CDC (load_type=full folders are always FULL)"),
+               "Default delivery mode: FULL | INCREMENTAL (load_type=full folders are always FULL)"),
     ColumnSpec("stage_table", "STRING", "Target Stage table (schema.table)"),
     ColumnSpec("change_ts_columns", "ARRAY<STRING>",
                "Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])"),
