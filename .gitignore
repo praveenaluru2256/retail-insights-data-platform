@@ -1,0 +1,58 @@
+# ---------- Secrets & credentials (never commit) ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials
+credentials.json
+*credentials*.json
+.databrickscfg
+.aws/
+secrets/
+*.secret
+*token*.txt
+
+# ---------- Generated data (lives in S3 / Volumes, not Git) ----------
+data/
+output/
+*.csv
+*.parquet
+*.json.gz
+!config/**/*.json
+!jobs/**/*.json
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ---------- Databricks ----------
+.databricks/
+.bundle/
+
+# ---------- Power BI ----------
+*.pbix.bak
+powerbi/**/.pbi/cache.abf
+powerbi/**/localSettings.json
+
+# ---------- IDE / OS ----------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

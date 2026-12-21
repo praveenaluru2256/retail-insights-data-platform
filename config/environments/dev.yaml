@@ -1,0 +1,29 @@
+# Environment configuration – dev
+# No secrets here. Secrets come from environment variables or Databricks secret scopes.
+
+environment: dev
+
+databricks:
+  catalog: retail_insights
+  schemas:
+    landing: landing
+    bronze: bronze
+    silver: silver
+    gold: gold
+    control: control
+  landing_volume: raw_files
+
+storage:
+  # Where ingestion reads source files from.
+  # Free Edition cannot use S3 external locations, so files are mirrored into a UC Volume.
+  # To switch to direct S3 on a paid workspace, change landing_root to the s3:// path.
+  landing_root: /Volumes/retail_insights/landing/raw_files
+  # landing_root: s3://<your-bucket-name>/raw
+
+aws:
+  region: us-east-2
+  bucket: <your-bucket-name>
+  raw_prefix: raw
+  archive_prefix: archive
+
+source_system: retail_pos
