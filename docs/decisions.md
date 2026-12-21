@@ -73,6 +73,10 @@ exponential-backoff retries, error logging, watermark updates and notifications.
 **Why.** Adding an object is a config change, not new code; every run is auditable and
 restartable; the same code path serves Bronze, Silver and Gold.
 
+**Validated 2026-12-21** on Databricks serverless from the Git folder: 5 tables created, 10 objects
+seeded with state; smoke test 11/11 checks passed (success, replay without watermark regression,
+skip, 3-attempt failure with 2 WARNING + 1 CRITICAL errors and 1 notification, recovery).
+
 ---
 
 ## ADR-009 – Run notebooks from a Databricks Git folder
