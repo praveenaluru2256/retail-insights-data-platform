@@ -111,7 +111,16 @@ retail-insights-data-platform/
    `landing`, `silver` schemas and the `raw_files` volume.
 
 ### Step 2 – Create the S3 bucket
-Documented in Phase 1 (see `docs/architecture.md` → S3 design).
+Follow [`docs/setup-s3.md`](docs/setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
+`us-east-2` with a `raw/retail_pos/<entity>/` folder per dataset and a 30-day noncurrent-version
+lifecycle rule.
+
+---
+
+## Branching
+
+`main` (stable) ← `dev` (integration) ← `feature/*` (work). All changes go through pull requests.
+See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 
 ---
 
