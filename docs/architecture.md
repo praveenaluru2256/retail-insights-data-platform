@@ -15,14 +15,14 @@ Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver �
 
 ## 2. AWS S3 design
 
-**Bucket:** `praveen-retail-insights-raw-<suffix>` (region `us-east-2`)
+**Bucket:** `praveen-retail-insights-raw-400399` (region `us-east-2`) — setup steps: [`setup-s3.md`](setup-s3.md)
 
 | Setting | Value | Why |
 |---|---|---|
 | Block all public access | On | Raw data is never public |
 | Versioning | On | Recover from accidental overwrite / delete |
 | Default encryption | SSE-S3 | Encryption at rest at no cost |
-| Lifecycle | Expire noncurrent versions after 30 days | Keep storage cost near $0 |
+| Lifecycle | `expire-noncurrent-versions-30d`: delete noncurrent versions after 30 days, remove expired delete markers, abort incomplete multipart uploads after 7 days | Keep storage cost near $0 |
 
 **Folder layout**
 
