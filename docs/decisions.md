@@ -53,6 +53,23 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-008 – Synthetic source data with CDC and deliberate defects
+**Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
+
+**Decision.** A seeded Python generator (pandas, numpy, pyarrow; no Faker) produces a 2025 full load
+and 7 daily CDC files per entity. Incremental files carry `cdc_op` (I/U/D) and `cdc_ts`; updates and
+deletes carry full row images. Formats are mixed per entity (CSV, JSON Lines, Parquet). Known
+row-level and file-level defects are injected and catalogued in `_metadata/`.
+
+**Why.** Deterministic data makes every later phase testable against known numbers. CDC with
+after-images mirrors common database extracts and drives the MERGE / SCD logic. Known defects give
+Bronze file validation and Silver data-quality rules something concrete to prove.
+
+**Delivery.** Files go to S3 first (system of record, console upload) and are mirrored into the
+landing volume as one zip, unpacked by `notebooks/landing/01_extract_landing_zip.py`.
+
+---
+
 ## ADR-007 – Route invalid files to `error/`, loaded files to `archive/`
 **Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
 
