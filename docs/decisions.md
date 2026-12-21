@@ -57,6 +57,23 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-013 – Stage load: per-file executions, overwrite-then-append per run
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (validated)
+
+**Decision.** Each valid file is one `run_object_load` call (one `execution_log` row, retries,
+state update). Files are read as delivered (all STRING), the LH columns are added in front, and
+the stage table is replaced atomically by the run's first file (`writeTo().overwrite(true)`) and
+appended to by the rest. Already-loaded files are found from `execution_log` (STAGE, SUCCEEDED).
+
+**Why.** Per-file logging gives exact lineage (`lh_batch_id` + `execution_log.source_file`) and
+file-level reruns; STRING columns mean Stage never rejects or alters source values (typing and
+quality rules belong to Bronze/Silver); overwrite-then-append keeps Stage equal to one batch.
+
+**Validated.** 65/65 files SUCCEEDED, 66,241 rows and 43 delete flags, all 10 objects equal to
+the generator manifest; customers FULL 2,005 (`lh_row_id` 1–2005) + INCREMENTAL 166.
+
+---
+
 ## ADR-012 – File checks in Python on the volume; S3 kept in step from CloudShell
 **Date:** 2026-12-21 · **Phase:** 4.2 · **Status:** Accepted (validated)
 

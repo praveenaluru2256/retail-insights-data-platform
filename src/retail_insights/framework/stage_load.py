@@ -127,12 +127,12 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         return result
 
     row_offset = 0
+    written: dict[str, int] = {}
     for i, f in enumerate(todo):
         mode = resolve_delivery_mode(obj, f.load_type or "incremental")
         first = i == 0
 
         def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, first: bool = first) -> None:
-            nonlocal row_offset
             raw = read_as_delivered(spark, f.path, obj.source_format)
             new_cols = [c for c in raw.columns if c != "_src_row_num" and c not in business_columns]
             if new_cols:  # schema drift: add at the end, LH block stays first
@@ -145,9 +145,9 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             if first:
                 writer.overwrite(F.lit(True))   # atomic replace: stage = this run's deliveries
             else:
-                # Retry-safe: remove anything a failed earlier attempt of this file may have written
-                spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
-                          args={"b": ctx.run_id, "lo": row_offset})
+                if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
+                    spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
+                              args={"b": ctx.run_id, "lo": row_offset})
                 writer.append()
             stats = spark.sql(
                 f"""SELECT count(*) AS n, count_if(lh_delete_flag) AS d, max(lh_src_change_dts) AS wm
@@ -158,6 +158,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
             ex.watermark_after = stats["wm"] if mode == "INCREMENTAL" else None
             ex.message = f"{mode} delivery -> {stage_table} ({'overwrite' if first else 'append'})"
+            written[f.rel_path] = ex.counts.inserted
 
         outcome = run_object_load(spark, cfg, ctx, obj, layer=Layer.STAGE, work=work,
                                   load_type=f.load_type, load_date=f.load_date, source_file=f.rel_path)
@@ -166,10 +167,8 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             result.status = Status.FAILED
             result.message = f"stopped at {f.file_name}: {outcome.message}"
             return result
-        n = spark.sql(f"SELECT count(*) FROM {stage_table} WHERE lh_batch_id = :b",
-                      args={"b": ctx.run_id}).first()[0]
         result.files_loaded += 1
-        row_offset = int(n)
+        row_offset += written[f.rel_path]
 
     totals = spark.sql(f"SELECT count(*) n, count_if(lh_delete_flag) d FROM {stage_table} WHERE lh_batch_id = :b",
                        args={"b": ctx.run_id}).first()

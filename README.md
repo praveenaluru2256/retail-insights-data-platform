@@ -151,6 +151,10 @@ Run `notebooks/stage/01_validate_landing_files.py` with `dry_run = true` to prev
 commands in AWS CloudShell so S3 matches. Checks:
 [`sql/validation/phase4_2_file_validation_checks.sql`](sql/validation/phase4_2_file_validation_checks.sql).
 
+### Step 8 – Load Stage (Phase 4.3)
+Run `notebooks/stage/02_load_stage.py`, then
+[`sql/validation/phase4_3_stage_load_checks.sql`](sql/validation/phase4_3_stage_load_checks.sql).
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
@@ -176,7 +180,7 @@ pytest -q
 | 3 | Metadata-driven framework | Done |
 | 4.1 | Stage design: schema, delivery modes, LH columns, stage tables | Done |
 | 4.2 | File discovery and validation, bad files → `error/` | Done |
-| 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Planned |
+| 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Done |
 | 4.4 | Archive, reruns and recovery | Planned |
 | 4.5 | Stage validation and PR | Planned |
 | 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
