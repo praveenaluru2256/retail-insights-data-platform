@@ -115,6 +115,13 @@ Documented in Phase 1 (see `docs/architecture.md` → S3 design).
 
 ---
 
+## Branching
+
+`main` (stable) ← `dev` (integration) ← `feature/*` (work). All changes go through pull requests.
+See [`docs/branching-strategy.md`](docs/branching-strategy.md).
+
+---
+
 ## Security
 
 - No credentials, tokens, account keys or `.databrickscfg` are ever committed.

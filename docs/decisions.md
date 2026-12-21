@@ -50,3 +50,15 @@ AWS console; Databricks access uses the workspace UI / OAuth. `.env.example` hol
 
 **Decision.** `retail-insights-data-platform` is private while under construction and will be made
 public as a portfolio project once complete and reviewed.
+
+---
+
+## ADR-005 – main / dev / feature branching
+**Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
+
+**Decision.** Use `main` (stable), `dev` (integration) and `feature/*` branches. Work is committed
+on feature branches, merged into `dev` by pull request, and promoted to `main` by pull request.
+See [`branching-strategy.md`](branching-strategy.md).
+
+**Note.** The initial foundation commit (`ce1c21f`) was pushed to `main` before this decision and
+is kept as the repository baseline; `dev` was branched from it. All later work follows this flow.
