@@ -12,7 +12,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
 | 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
-| 4.3 | Landing → Stage load for every delivery mode | Planned |
+| 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Archive, reruns, retries, recovery | Planned |
 | 4.5 | Stage validation, docs, PR | Planned |
 | 4.6+ | Stage → Bronze | Planned |
@@ -122,10 +122,56 @@ Expected result on the generated data (5 bad files):
 | `orders/…/load_date=2026-01-02/orders_20260102.csv` | 7 – csv, config expects parquet |
 | `stores/…/load_date=2026-01-06/stores_20260106.csv` | 8 – empty file |
 
+## Loading Stage (Phase 4.3)
+
+`notebooks/stage/02_load_stage.py` uses `framework/stage_load.py`:
+
+1. Runs the 4.2 file checks first (a bad file can never reach Stage).
+2. **Pending files** = valid files in `raw/` with no `SUCCEEDED` STAGE row in `execution_log`
+   (`reload_all = true` ignores that and reloads everything still in `raw/`).
+3. Reads each file **as delivered** – CSV/JSON/Parquet, every business value cast to STRING
+   (leading zeros, bad dates and odd values are kept exactly as sent).
+4. Adds the 9 LH columns in front:
+
+| Column | Value |
+|---|---|
+| `lh_row_id` | 1, 2, 3 … across the run's files for the object (FULL rows first) |
+| `lh_batch_id` | run id (job run id, or `manual-<uuid>` interactively) |
+| `lh_source_row_num` | data row number inside the file |
+| `lh_source_system` | `object_config.source_system` |
+| `lh_source_file_name` | object name (`customers`, …); the physical file is `execution_log.source_file` |
+| `lh_src_change_dts` | first parseable of `change_ts_columns` (`cdc_ts`, then `updated_at`) |
+| `lh_delete_flag` | `cdc_op = 'D'` (any case), otherwise false |
+| `lh_delivery_mode` | FULL for `load_type=full`, else the object's mode (INCREMENTAL) |
+| `lh_loaded_dts` | `current_timestamp()` |
+
+5. First file of the run **overwrites** the table (atomic), later files **append**. Stage = the
+   deliveries of the latest run, one `lh_batch_id`.
+6. One `execution_log` row per file: `rows_inserted`, `rows_deleted` (= rows the source flagged
+   deleted), `watermark_after` (INCREMENTAL only). `object_state` advances; watermarks never go back.
+7. A file that fails after retries stops that object's later files (no out-of-order deliveries);
+   other objects carry on and the notebook fails at the end.
+
+Result on the generated data (65 files, 66,241 rows, 43 deletes):
+
+| Object | Files | Rows | Flagged deleted |
+|---|---|---|---|
+| suppliers | 3 | 43 | 0 |
+| stores | 3 | 27 | 0 |
+| promotions | 3 | 26 | 0 |
+| products | 8 | 337 | 2 |
+| customers | 8 | 2,171 | 3 |
+| orders | 8 | 12,621 | 9 |
+| order_items | 8 | 28,107 | 20 |
+| payments | 8 | 12,373 | 9 |
+| returns | 8 | 1,345 | 0 |
+| inventory | 8 | 9,191 | 0 |
+
 ## Setup
 
 1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
 2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
+3. `notebooks/stage/02_load_stage.py`, then `sql/validation/phase4_3_stage_load_checks.sql`.
 
 ## Troubleshooting
 
