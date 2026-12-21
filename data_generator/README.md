@@ -50,8 +50,16 @@ data/
 
 ## Getting the files to S3 and Databricks
 
-1. **S3 (system of record):** S3 console → bucket → `Upload` → **Add folder** → select `data/raw` → Upload.
-   The folder structure is kept.
+1. **S3 (system of record)** – either option keeps the folder structure:
+   - **Console:** bucket root → `Upload` → **Add folder** → select `data/raw` → Upload.
+   - **AWS CloudShell** (free, in the console, region us-east-2): `Actions` → `Upload file` →
+     `retail_pos_landing.zip`, then:
+     ```bash
+     unzip -q -o retail_pos_landing.zip -d landing
+     aws s3 cp landing/raw s3://praveen-retail-insights-raw-400399/raw --recursive --only-show-errors
+     aws s3 ls s3://praveen-retail-insights-raw-400399/raw/ --recursive | grep -v '/$' | wc -l   # expect 70
+     rm -rf landing retail_pos_landing.zip
+     ```
 2. **Databricks volume:** Catalog Explorer → `retail_insights` → `landing` → `raw_files` →
    **Upload to this volume** → upload `retail_pos_landing.zip` into `_uploads/`.
 3. Run `notebooks/landing/01_extract_landing_zip.py` to unpack it.
