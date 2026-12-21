@@ -57,6 +57,38 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-011 – Stage layer between landing and Bronze
+**Date:** 2026-12-21 · **Phase:** 4.1 · **Status:** Accepted (revised)
+
+**Decision.** Add schema `retail_insights.stage` with one table per object holding only the
+current delivery. Nine LH columns come **first** — `lh_row_id`, `lh_batch_id`,
+`lh_source_row_num`, `lh_source_system`, `lh_source_file_name`, `lh_src_change_dts`,
+`lh_delete_flag`, `lh_delivery_mode`, `lh_loaded_dts` — followed by the business columns as
+delivered (`STRING`, source order). `object_config` gains `delivery_mode` (FULL / INCREMENTAL),
+`stage_table` and `change_ts_columns`; `source_system` now names the real system of record per
+object (SALESFORCE, WORKDAY, SAP_S4HANA, SAP_ARIBA, ORACLE_XSTORE, ADYEN, MANHATTAN_WMS,
+SALESFORCE_MC).
+
+**Key choices.**
+- `lh_row_id` is a record sequence (1..N) within each load; `lh_batch_id` identifies the run.
+- `lh_delete_flag` defaults to false and is true only for source deletes (`cdc_op = D`).
+- `lh_source_file_name` holds the source feed / object name (customers, products, orders …); the
+  physical file name per batch is kept in `metadata.execution_log.source_file`.
+- `lh_loaded_dts` is the current timestamp at load.
+- Two delivery modes: FULL snapshot and INCREMENTAL (CDC deletes travel as flagged rows).
+- Stage columns are generated from the landing files; drift columns are appended at the end so the
+  LH block never moves.
+- Business columns already include keys, `created_at` / `updated_at` and `cdc_op` / `cdc_ts`, so no
+  extra business columns are added in Stage.
+
+**Revision.** First version put LH columns last, used a hash for `lh_row_id` and had a separate CDC
+mode; changed on review. Stage tables were empty, so they were dropped and recreated.
+
+**Why.** Stage gives a queryable, auditable copy of each delivery before any business logic, so
+Bronze can be rebuilt from Stage/archive and every row traces back to its system, file and line.
+
+---
+
 ## ADR-010 – Metadata-driven framework
 **Date:** 2026-12-21 · **Phase:** 3 · **Status:** Accepted
 
