@@ -24,6 +24,13 @@ aws:
   region: us-east-2
   bucket: praveen-retail-insights-raw-400399
   raw_prefix: raw
-  archive_prefix: archive
+  archive_prefix: archive   # files loaded successfully
+  error_prefix: error       # files that fail file-level validation (bad name / date / format)
+
+file_validation:
+  file_name_pattern: '^(?P<entity>[a-z_]+)_(?P<file_date>\d{8})\.(?P<ext>csv|json|parquet)$'
+  allowed_load_types: [full, incremental]
+  allow_future_load_date: false
+  reject_empty_files: true
 
 source_system: retail_pos
