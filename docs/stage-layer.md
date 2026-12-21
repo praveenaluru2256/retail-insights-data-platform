@@ -93,3 +93,12 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 
 Run `notebooks/stage/00_setup_stage_layer.py` from the Git folder, then
 `sql/validation/phase4_1_stage_design_checks.sql`.
+
+## Troubleshooting
+
+| Error | Cause | Fix |
+|---|---|---|
+| `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
+| Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
+| `No csv files found under .../raw/retail_pos/<object>` | Landing files not in the volume | Re-run `notebooks/landing/01_extract_landing_zip` |
+
