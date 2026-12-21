@@ -78,6 +78,11 @@ nine LH columns: `lh_row_id`, `lh_batch_id`, `lh_source_system`, `lh_source_file
 **Why.** Stage gives a queryable, auditable copy of each delivery before any business logic, so
 Bronze can be rebuilt from Stage/archive and every row traces back to its file and line.
 
+**Validated 2026-12-21** on serverless from the Git folder: `object_config` upgraded in place
+(3 columns added, 10 rows re-seeded with `CDC` / `stage.<object>` / `[cdc_ts, updated_at]`);
+10 stage tables created with 13/15/12/15/18/16/12/11/14/11 business columns + 9 LH columns;
+Phase 3 smoke test re-run green.
+
 ---
 
 ## ADR-010 – Metadata-driven framework
