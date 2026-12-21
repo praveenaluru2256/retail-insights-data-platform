@@ -28,7 +28,8 @@ access keys or other AWS services are used.
 In the bucket, use **Create folder** (folder names cannot contain `/`, so create one level at a time):
 
 ```
-archive/
+archive/      ← files loaded successfully
+error/        ← files rejected for bad file name / date / path / format
 raw/
 raw/retail_pos/
 raw/retail_pos/customers/
@@ -67,7 +68,11 @@ abandoned uploads from accumulating cost.
 | **Properties** → Default encryption | SSE-S3 |
 | **Permissions** → Block public access | Public access is blocked |
 | **Management** → Lifecycle rules | `expire-noncurrent-versions-30d` · Enabled · Entire bucket |
+| **Objects** → bucket root | `archive/`, `error/`, `raw/` |
 | **Objects** → `raw/retail_pos/` | 10 entity folders |
+
+File routing rules (what goes to `archive/` vs `error/`) are in
+[`architecture.md`](architecture.md#file-routing-raw--archive-or-error).
 
 ## Cost
 An empty bucket costs nothing. Storage for this project's data (well under 1 GB) costs a few
