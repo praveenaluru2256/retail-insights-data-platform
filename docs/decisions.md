@@ -72,6 +72,9 @@ SALESFORCE_MC).
 **Key choices.**
 - `lh_row_id` is a record sequence (1..N) within each load; `lh_batch_id` identifies the run.
 - `lh_delete_flag` defaults to false and is true only for source deletes (`cdc_op = D`).
+- `lh_source_file_name` holds the source feed / object name (customers, products, orders …); the
+  physical file name per batch is kept in `metadata.execution_log.source_file`.
+- `lh_loaded_dts` is the current timestamp at load.
 - Two delivery modes: FULL snapshot and INCREMENTAL (CDC deletes travel as flagged rows).
 - Stage columns are generated from the landing files; drift columns are appended at the end so the
   LH block never moves.

@@ -36,6 +36,19 @@ def ensure_columns(spark: "SparkSession", table: str, wanted: list[ColumnSpec]) 
     return [c.name for c in to_add]
 
 
+def sync_column_comments(spark: "SparkSession", table: str, columns: list[ColumnSpec]) -> list[str]:
+    """Make column comments match the specs (metadata-only change, no data rewrite)."""
+    current = {r["col_name"]: (r["comment"] or "") for r in spark.sql(f"DESCRIBE TABLE {table}").collect()
+               if r["col_name"] and not r["col_name"].startswith("#")}
+    changed = []
+    for c in columns:
+        if c.name in current and current[c.name] != c.comment:
+            comment = c.comment.replace("'", "\\'")
+            spark.sql(f"ALTER TABLE {table} ALTER COLUMN `{c.name}` COMMENT '{comment}'")
+            changed.append(c.name)
+    return changed
+
+
 # Columns added to metadata.object_config in Phase 4.1 (keep in sync with 01_create_metadata_tables.sql)
 OBJECT_CONFIG_V2_COLUMNS = [
     ColumnSpec("delivery_mode", "STRING",

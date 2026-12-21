@@ -38,7 +38,7 @@ if os.path.join(REPO_ROOT, "src") not in sys.path:
 from retail_insights.framework import (  # noqa: E402
     LH_STAGE_COLUMNS, FrameworkConfig, ensure_columns, load_object_configs, run_sql_file, stage_table_spec,
 )
-from retail_insights.framework.schema_evolution import OBJECT_CONFIG_V2_COLUMNS  # noqa: E402
+from retail_insights.framework.schema_evolution import OBJECT_CONFIG_V2_COLUMNS, sync_column_comments  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print("repo root:", REPO_ROOT)
@@ -72,6 +72,8 @@ for obj in load_object_configs(spark, cfg):
     spark.sql(spec.create_ddl(obj))
     # Existing table + new source column (schema drift) -> add it, never drop anything
     drift = ensure_columns(spark, spec.table, spec.business_column_specs())
+    # Keep LH column descriptions in sync with the code (metadata only)
+    sync_column_comments(spark, spec.table, LH_STAGE_COLUMNS)
     summary.append((obj.object_name, spec.table, len(spec.business_columns), len(LH_STAGE_COLUMNS),
                     ", ".join(drift) if drift else ""))
     print(f"{spec.table:<38} business={len(spec.business_columns):>2}  lh={len(LH_STAGE_COLUMNS)}"
