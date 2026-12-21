@@ -1,0 +1,108 @@
+# Control Framework
+
+A metadata-driven framework: **one set of reusable PySpark functions processes every table**,
+driven by rows in `retail_insights.control`. Adding a new source object means inserting a row
+in `object_config`, not writing a new pipeline.
+
+## Tables
+
+```
+object_config (1) ──── (1) object_state
+      │
+      └── (1) ──── (*) execution_log (1) ──── (*) error_log
+                                    (1) ──── (*) notification_log
+```
+
+| Table | Grain | Purpose |
+|---|---|---|
+| `object_config` | one row per source object | what to load, from where, which keys, retries, targets |
+| `object_state` | one row per source object | watermarks: last load_date folder and last `cdc_ts` loaded |
+| `execution_log` | one row per object × layer × attempt | audit trail with row counts and timings |
+| `error_log` | one row per error | file-validation, data-quality and runtime errors |
+| `notification_log` | one row per alert | what was raised, to whom, and its delivery status |
+
+Keys are declared as Unity Catalog `PRIMARY KEY` / `FOREIGN KEY` constraints. They are
+informational (not enforced by Delta); the framework guarantees them.
+
+### object_config – key columns
+
+| Column | Example | Used for |
+|---|---|---|
+| `object_name` | `customers` | landing folder, file prefix, logging |
+| `source_format`, `source_options` | `csv`, `{header: true}` | how Bronze reads the file |
+| `landing_subpath` | `raw/retail_pos/customers` | where to look for files |
+| `file_name_regex` | `^customers_(\d{8})\.csv$` | file-level validation (checks 1, 2, 7) |
+| `primary_keys` | `[customer_id]` / `[store_id, product_id]` | MERGE and de-duplication |
+| `watermark_column`, `cdc_op_column`, `cdc_delete_value` | `cdc_ts`, `cdc_op`, `D` | incremental + CDC processing |
+| `bronze_table`, `silver_table`, `gold_table`, `gold_scd_type` | `gold.dim_customer`, `SCD2` | targets per layer |
+| `load_order` | 10 → 40 | dimensions before facts |
+| `max_retries`, `retry_delay_seconds` | 2, 30 | retry policy (30 s, then 60 s) |
+| `notify_on_failure`, `notification_recipients` | true | alerting |
+| `is_active`, `dq_enabled` | true | switches without code changes |
+
+## Python modules – `src/retail_insights/framework/`
+
+| Module | Main API | What it does |
+|---|---|---|
+| `config.py` | `FrameworkConfig.from_yaml()`, `load_object_configs()` | environment settings + active objects in load order |
+| `run_context.py` | `RunContext.from_params()` | run_id / job_id / task_key for every log row |
+| `state.py` | `get_state()`, `mark_success()`, `mark_failure()` | watermark read / advance (never backwards) |
+| `execution.py` | `ExecutionLogger` | context manager: RUNNING → SUCCEEDED / SKIPPED / FAILED with counts |
+| `errors.py` | `log_error()`, `log_errors_df()` | single error or bulk rejected records (JSON payload) |
+| `notifications.py` | `notify()` | writes `notification_log`; delivery via Workflows (Phase 7) |
+| `retry.py` | `run_with_retry()` | exponential backoff; non-retryable errors fail fast |
+| `sql_runner.py` | `run_sql_file()` | runs repo `.sql` scripts from notebooks |
+| `pipeline.py` | `run_object_load()` | ties everything together for one object |
+
+### How a layer uses it
+
+```python
+from retail_insights.framework import FrameworkConfig, RunContext, load_object_configs, run_object_load
+
+cfg = FrameworkConfig.from_yaml(".../config/environments/dev.yaml")
+ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+
+for obj in load_object_configs(spark, cfg):            # dimensions first, then facts
+    def work(ex):                                       # the only layer-specific code
+        df = spark.read.format(obj.source_format).options(**obj.source_options).load(path)
+        ...                                             # MERGE into obj.bronze_table
+        ex.counts.read, ex.counts.inserted = n_read, n_inserted
+        ex.watermark_after = max_cdc_ts
+    run_object_load(spark, cfg, ctx, obj, layer="BRONZE", work=work,
+                    load_type="incremental", load_date=d, source_file=path)
+```
+
+## Run lifecycle
+
+```
+attempt 1 ─► execution_log RUNNING ─► work() ─┬─► SUCCEEDED ─► object_state watermark advanced
+                                              ├─► SKIPPED   ─► state untouched (nothing new)
+                                              └─► exception ─► execution_log FAILED
+                                                              error_log WARNING ─► wait 30 s ─► attempt 2
+                                                              ... wait 60 s ─► attempt 3
+                                                              all failed ─► error_log CRITICAL
+                                                                            object_state FAILED (+1)
+                                                                            notification_log ERROR
+```
+
+## Recovery and idempotency
+
+- Watermarks move only after a load **succeeds**, so a failed run is simply retried on the next run.
+- `mark_success` uses `greatest()`: replaying an older `load_date` can never move a watermark backwards.
+- Each attempt must be idempotent (Bronze/Silver use `MERGE` on `primary_keys`), so a retry after a
+  partial write cannot create duplicates.
+- `consecutive_failures` shows objects that keep failing; it resets to 0 on the next success.
+
+## Notifications
+
+Free Edition serverless restricts outbound network access, so the framework records alerts in
+`notification_log` (status `LOGGED`) and prints them to the job output. Delivery is handled by
+Databricks Workflows email notifications on task failure (Phase 7).
+
+## Validation
+
+- `notebooks/control/00_setup_control_framework.py` – creates and seeds the tables.
+- `notebooks/control/01_framework_smoke_test.py` – runs success, replay, skip, failure-with-retries
+  and recovery against a temporary object and asserts the results.
+- `sql/validation/phase3_control_checks.sql` – SQL checks.
+- `tests/test_framework.py` – unit tests with a fake Spark session.

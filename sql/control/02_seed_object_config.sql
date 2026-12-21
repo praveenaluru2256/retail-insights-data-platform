@@ -1,0 +1,53 @@
+-- =============================================================
+-- 02_seed_object_config.sql
+-- Purpose : Register the 10 retail_pos source objects and initialise their state
+-- Safe to re-run: yes (MERGE). Re-running updates config; it never resets state.
+-- =============================================================
+
+MERGE INTO retail_insights.control.object_config AS t
+USING (
+  SELECT * FROM VALUES
+  -- id, name, format, options, pks, watermark, bronze, silver, gold, scd, order, description
+  (1,  'suppliers',   'csv',     map('header','true'),           array('supplier_id'),             'cdc_ts', 'bronze.suppliers',   'silver.suppliers',   'gold.dim_supplier',  'SCD1', 10, 'Product suppliers'),
+  (2,  'stores',      'csv',     map('header','true'),           array('store_id'),                'cdc_ts', 'bronze.stores',      'silver.stores',      'gold.dim_store',     'SCD1', 10, 'Physical and online stores'),
+  (3,  'promotions',  'json',    map('multiLine','false'),       array('promotion_id'),            'cdc_ts', 'bronze.promotions',  'silver.promotions',  'gold.dim_promotion', 'SCD1', 10, 'Marketing promotions'),
+  (4,  'products',    'json',    map('multiLine','false'),       array('product_id'),              'cdc_ts', 'bronze.products',    'silver.products',    'gold.dim_product',   'SCD2', 20, 'Product catalogue (price history kept as SCD2)'),
+  (5,  'customers',   'csv',     map('header','true'),           array('customer_id'),             'cdc_ts', 'bronze.customers',   'silver.customers',   'gold.dim_customer',  'SCD2', 20, 'Customers (address and tier history kept as SCD2)'),
+  (6,  'orders',      'parquet', map('mergeSchema','false'),     array('order_id'),                'cdc_ts', 'bronze.orders',      'silver.orders',      'gold.fact_sales',    'FACT', 30, 'Order headers'),
+  (7,  'order_items', 'parquet', map('mergeSchema','false'),     array('order_item_id'),           'cdc_ts', 'bronze.order_items', 'silver.order_items', 'gold.fact_sales',    'FACT', 30, 'Order lines'),
+  (8,  'payments',    'csv',     map('header','true'),           array('payment_id'),              'cdc_ts', 'bronze.payments',    'silver.payments',    'gold.fact_payments', 'FACT', 30, 'Payments, one per order'),
+  (9,  'returns',     'json',    map('multiLine','false'),       array('return_id'),               'cdc_ts', 'bronze.returns',     'silver.returns',     'gold.fact_returns',  'FACT', 40, 'Returned order lines'),
+  (10, 'inventory',   'csv',     map('header','true'),           array('store_id','product_id'),   'cdc_ts', 'bronze.inventory',   'silver.inventory',   'gold.fact_inventory_snapshot', 'FACT', 40, 'Stock on hand per store and product')
+  AS s(object_id, object_name, source_format, source_options, primary_keys, watermark_column,
+       bronze_table, silver_table, gold_table, gold_scd_type, load_order, description)
+) AS s
+ON t.object_id = s.object_id
+WHEN MATCHED THEN UPDATE SET
+  t.object_name = s.object_name, t.source_format = s.source_format, t.source_options = s.source_options,
+  t.landing_subpath = concat('raw/retail_pos/', s.object_name),
+  t.file_name_regex = concat('^', s.object_name, '_(\\d{8})\\.', s.source_format, '$'),
+  t.primary_keys = s.primary_keys, t.watermark_column = s.watermark_column,
+  t.bronze_table = s.bronze_table, t.silver_table = s.silver_table, t.gold_table = s.gold_table,
+  t.gold_scd_type = s.gold_scd_type, t.load_order = s.load_order, t.description = s.description,
+  t.updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (
+  object_id, object_name, source_system, source_format, source_options, landing_subpath, file_name_regex,
+  primary_keys, watermark_column, cdc_op_column, cdc_delete_value, bronze_table, silver_table, gold_table,
+  gold_scd_type, load_order, is_active, max_retries, retry_delay_seconds, notify_on_failure,
+  notification_recipients, dq_enabled, description, created_at, updated_at
+) VALUES (
+  s.object_id, s.object_name, 'retail_pos', s.source_format, s.source_options,
+  concat('raw/retail_pos/', s.object_name),
+  concat('^', s.object_name, '_(\\d{8})\\.', s.source_format, '$'),
+  s.primary_keys, s.watermark_column, 'cdc_op', 'D', s.bronze_table, s.silver_table, s.gold_table,
+  s.gold_scd_type, s.load_order, true, 2, 30, true,
+  array('data-team@example.com'), true, s.description, current_timestamp(), current_timestamp()
+);
+
+-- Initialise state for any object that has none yet (never overwrites progress)
+INSERT INTO retail_insights.control.object_state
+  (object_id, last_full_load_date, last_processed_load_date, last_watermark_value, last_load_type,
+   last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
+SELECT c.object_id, NULL, NULL, NULL, NULL, NULL, 'NEVER_RUN', NULL, 0, current_timestamp()
+FROM retail_insights.control.object_config c
+LEFT ANTI JOIN retail_insights.control.object_state s ON c.object_id = s.object_id;
