@@ -10,7 +10,7 @@ databricks:
     bronze: bronze
     silver: silver
     gold: gold
-    control: control
+    metadata: metadata
   landing_volume: raw_files
 
 storage:
