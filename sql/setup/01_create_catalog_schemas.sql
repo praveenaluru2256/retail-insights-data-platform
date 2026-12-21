@@ -10,7 +10,8 @@
 CREATE CATALOG IF NOT EXISTS retail_insights COMMENT 'Retail Insights - enterprise retail data engineering platform';
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.landing COMMENT 'Raw source files mirrored from S3 - stored in volumes';
-CREATE SCHEMA IF NOT EXISTS retail_insights.stage   COMMENT 'Current delivery per object: business columns as delivered (STRING) + LH columns';
+-- Stage schemas are one per system of record (stage_salesforce, stage_workday, ...). They are created
+-- from metadata.object_config by notebooks/stage/00_setup_stage_layer.py.
 CREATE SCHEMA IF NOT EXISTS retail_insights.bronze  COMMENT 'Raw ingested Delta tables with ingestion metadata';
 CREATE SCHEMA IF NOT EXISTS retail_insights.silver  COMMENT 'Cleansed, deduplicated, standardized Delta tables';
 CREATE SCHEMA IF NOT EXISTS retail_insights.gold    COMMENT 'Dimensional model - facts, dimensions, aggregates';

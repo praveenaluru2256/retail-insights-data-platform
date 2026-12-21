@@ -1,15 +1,19 @@
 """Phase 4.3 - load valid landing files into the Stage tables.
 
-Per object, in delivery order (load_date, full before incremental):
+Per object, in delivery order (load_date, full before incremental), into
+stage_<system_of_record>.<object>. Each table has ONE delivery mode:
+
+    INCREMENTAL    first file of the run OVERWRITES, later files APPEND
+                   -> the table holds every delivery of the run (baseline + changes)
+    FULL_SNAPSHOT  every file OVERWRITES
+                   -> the table holds the latest complete snapshot
 
     landing file ──► read as delivered (every business value as STRING)
-                 ──► add the 9 LH columns
-                 ──► first file of the run: OVERWRITE stage table, later files: APPEND
+                 ──► add the 9 LH columns (lh_delivery_mode = the table's mode)
+                 ──► write as above
                  ──► execution_log row per file (counts, watermark), object_state advanced
-
-Stage therefore always holds the deliveries of the latest run for that object (one lh_batch_id).
 A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again
-unless reload=True. If a file fails after its retries, the object's later files are not loaded,
+unless reload=True or the stage table is empty. If a file fails after its retries, the object's later files are not loaded,
 so deliveries are never applied out of order.
 """
 
@@ -24,7 +28,7 @@ from .landing import LandingFile
 from .pipeline import LoadOutcome, run_object_load
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
-from .stage import LH_STAGE_COLUMN_NAMES, resolve_delivery_mode
+from .stage import LH_STAGE_COLUMN_NAMES, DeliveryMode, resolve_delivery_mode
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
@@ -118,6 +122,9 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     from pyspark.sql import functions as F
 
     result = ObjectStageResult(obj.object_name)
+    # A new or emptied stage table (e.g. after a re-structure) is always rebuilt from every valid file.
+    if not reload and spark.table(stage_table).limit(1).count() == 0:
+        reload = True
     todo = pending_files(files, set() if reload else loaded_files(spark, cfg, obj), reload)
     result.files_pending = len(todo)
     if not todo:
@@ -130,7 +137,9 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     written: dict[str, int] = {}
     for i, f in enumerate(todo):
         mode = resolve_delivery_mode(obj, f.load_type or "incremental")
-        first = i == 0
+        first = i == 0 or mode == DeliveryMode.FULL_SNAPSHOT   # snapshot: every delivery replaces
+        if first:
+            row_offset = 0
 
         def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, first: bool = first) -> None:
             raw = read_as_delivered(spark, f.path, obj.source_format)
@@ -143,7 +152,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                                 business_columns=business_columns, row_offset=row_offset)
             writer = df.writeTo(stage_table)
             if first:
-                writer.overwrite(F.lit(True))   # atomic replace: stage = this run's deliveries
+                writer.overwrite(F.lit(True))   # atomic replace
             else:
                 if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
                     spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
@@ -156,7 +165,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             ).first()
             ex.counts.read = ex.counts.inserted = int(stats["n"])
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
-            ex.watermark_after = stats["wm"] if mode == "INCREMENTAL" else None
+            ex.watermark_after = stats["wm"] if mode == DeliveryMode.INCREMENTAL else None
             ex.message = f"{mode} delivery -> {stage_table} ({'overwrite' if first else 'append'})"
             written[f.rel_path] = ex.counts.inserted
 

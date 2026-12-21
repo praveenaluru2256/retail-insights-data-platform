@@ -76,7 +76,7 @@ INSERT INTO {cfg.table('object_config')} (
   array('id'), 'cdc_ts', 'cdc_op', 'D', 'bronze.framework_smoke_test', 'silver.framework_smoke_test',
   NULL, 'NONE', 99, false, 2, 1, true, array('data-team@example.com'), false,
   'Temporary object used by the framework smoke test', current_timestamp(), current_timestamp(),
-  'INCREMENTAL', 'stage.framework_smoke_test', array('cdc_ts', 'updated_at'))
+  'INCREMENTAL', 'stage_smoke_test.framework_smoke_test', array('cdc_ts', 'updated_at'))
 """)
 
 

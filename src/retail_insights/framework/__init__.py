@@ -18,7 +18,7 @@ per-table logic:
     stage_load    landing -> stage load with LH columns
 """
 
-from .config import FrameworkConfig, ObjectConfig, load_object_configs
+from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_schema_name
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
 from .stage_load import ObjectStageResult, add_lh_columns, load_object_to_stage, read_as_delivered
@@ -31,12 +31,15 @@ from .pipeline import LoadOutcome, run_object_load
 from .retry import RetryExhausted, run_with_retry
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
-from .stage import LH_STAGE_COLUMNS, DeliveryMode, resolve_delivery_mode, stage_table_spec
+from .stage import (
+    LH_STAGE_COLUMNS, DeliveryMode, accepts_load_type, resolve_delivery_mode, stage_table_spec,
+    table_delivery_mode,
+)
 from .sql_runner import run_sql_file, split_sql_statements
 from .state import get_state, mark_failure, mark_success
 
 __all__ = [
-    "FrameworkConfig", "ObjectConfig", "load_object_configs",
+    "FrameworkConfig", "ObjectConfig", "load_object_configs", "stage_schema_name",
     "ErrorType", "Severity", "log_error", "log_errors_df",
     "ExecutionLogger", "Layer", "Status",
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
@@ -47,7 +50,8 @@ __all__ = [
     "RetryExhausted", "run_with_retry",
     "RunContext",
     "ColumnSpec", "ensure_columns",
-    "LH_STAGE_COLUMNS", "DeliveryMode", "resolve_delivery_mode", "stage_table_spec",
+    "LH_STAGE_COLUMNS", "DeliveryMode", "accepts_load_type", "resolve_delivery_mode", "stage_table_spec",
+    "table_delivery_mode",
     "run_sql_file", "split_sql_statements",
     "get_state", "mark_failure", "mark_success",
 ]

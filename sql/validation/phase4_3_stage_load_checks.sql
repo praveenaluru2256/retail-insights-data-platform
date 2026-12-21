@@ -12,16 +12,16 @@ WITH expected(object_name, exp_rows, exp_deletes) AS (
          ('returns', 1345, 0), ('inventory', 9191, 0)
 ),
 actual AS (
-  SELECT 'suppliers' AS object_name, count(*) AS n, count_if(lh_delete_flag) AS d FROM retail_insights.stage.suppliers
-  UNION ALL SELECT 'stores',      count(*), count_if(lh_delete_flag) FROM retail_insights.stage.stores
-  UNION ALL SELECT 'promotions',  count(*), count_if(lh_delete_flag) FROM retail_insights.stage.promotions
-  UNION ALL SELECT 'products',    count(*), count_if(lh_delete_flag) FROM retail_insights.stage.products
-  UNION ALL SELECT 'customers',   count(*), count_if(lh_delete_flag) FROM retail_insights.stage.customers
-  UNION ALL SELECT 'orders',      count(*), count_if(lh_delete_flag) FROM retail_insights.stage.orders
-  UNION ALL SELECT 'order_items', count(*), count_if(lh_delete_flag) FROM retail_insights.stage.order_items
-  UNION ALL SELECT 'payments',    count(*), count_if(lh_delete_flag) FROM retail_insights.stage.payments
-  UNION ALL SELECT 'returns',     count(*), count_if(lh_delete_flag) FROM retail_insights.stage.returns
-  UNION ALL SELECT 'inventory',   count(*), count_if(lh_delete_flag) FROM retail_insights.stage.inventory
+  SELECT 'suppliers' AS object_name, count(*) AS n, count_if(lh_delete_flag) AS d FROM retail_insights.stage_sap_ariba.suppliers
+  UNION ALL SELECT 'stores',      count(*), count_if(lh_delete_flag) FROM retail_insights.stage_workday.stores
+  UNION ALL SELECT 'promotions',  count(*), count_if(lh_delete_flag) FROM retail_insights.stage_salesforce_mc.promotions
+  UNION ALL SELECT 'products',    count(*), count_if(lh_delete_flag) FROM retail_insights.stage_sap_s4hana.products
+  UNION ALL SELECT 'customers',   count(*), count_if(lh_delete_flag) FROM retail_insights.stage_salesforce.customers
+  UNION ALL SELECT 'orders',      count(*), count_if(lh_delete_flag) FROM retail_insights.stage_oracle_xstore.orders
+  UNION ALL SELECT 'order_items', count(*), count_if(lh_delete_flag) FROM retail_insights.stage_oracle_xstore.order_items
+  UNION ALL SELECT 'payments',    count(*), count_if(lh_delete_flag) FROM retail_insights.stage_adyen.payments
+  UNION ALL SELECT 'returns',     count(*), count_if(lh_delete_flag) FROM retail_insights.stage_oracle_xstore.returns
+  UNION ALL SELECT 'inventory',   count(*), count_if(lh_delete_flag) FROM retail_insights.stage_manhattan_wms.inventory
 )
 SELECT e.object_name, e.exp_rows, a.n AS stage_rows, e.exp_deletes, a.d AS stage_deletes,
        CASE WHEN e.exp_rows = a.n AND e.exp_deletes = a.d THEN 'OK' ELSE 'MISMATCH' END AS status
@@ -36,11 +36,11 @@ SELECT count(*) AS rows, max(lh_row_id) AS max_row_id, count(DISTINCT lh_row_id)
                 OR lh_source_file_name IS NULL OR lh_delete_flag IS NULL OR lh_delivery_mode IS NULL
                 OR lh_loaded_dts IS NULL) AS rows_with_null_lh,
        count_if(lh_src_change_dts IS NULL) AS rows_without_change_dts
-FROM retail_insights.stage.customers;
+FROM retail_insights.stage_salesforce.customers;
 
--- 3. Delivery modes and system of record per table (customers: FULL 2,005 + INCREMENTAL 166, SALESFORCE).
+-- 3. One delivery mode per table (customers: 2,171 rows, all INCREMENTAL, SALESFORCE).
 SELECT lh_source_file_name, lh_source_system, lh_delivery_mode, count(*) AS row_count
-FROM retail_insights.stage.customers
+FROM retail_insights.stage_salesforce.customers
 GROUP BY ALL ORDER BY ALL;
 
 -- 4. Execution log: one SUCCEEDED STAGE row per valid file (65), counts add up to 66,241.
@@ -60,4 +60,20 @@ ORDER BY c.load_order, c.object_name;
 -- 6. Layout check: LH columns first. Expected: 0 rows.
 SELECT table_name, column_name, ordinal_position
 FROM retail_insights.information_schema.columns
-WHERE table_schema = 'stage' AND column_name LIKE 'lh\_%' AND ordinal_position > 8;
+WHERE table_schema LIKE 'stage\\_%' AND column_name LIKE 'lh\_%' AND ordinal_position > 8;
+
+-- 7. Stage schemas per system of record and the delivery mode of every table.
+--    Expected: 8 schemas, 10 tables, one delivery mode each (all INCREMENTAL today).
+SELECT c.source_system, c.stage_table, c.delivery_mode
+FROM retail_insights.metadata.object_config c
+ORDER BY c.stage_table;
+
+SELECT table_schema, collect_list(table_name) AS tables
+FROM retail_insights.information_schema.tables
+WHERE table_schema LIKE 'stage\\_%'
+GROUP BY table_schema ORDER BY table_schema;
+
+-- 8. Every table holds exactly one lh_delivery_mode. Expected: 0 rows.
+SELECT 'customers' AS tbl, count(DISTINCT lh_delivery_mode) AS modes FROM retail_insights.stage_salesforce.customers HAVING modes > 1
+UNION ALL SELECT 'orders', count(DISTINCT lh_delivery_mode) FROM retail_insights.stage_oracle_xstore.orders HAVING count(DISTINCT lh_delivery_mode) > 1
+UNION ALL SELECT 'inventory', count(DISTINCT lh_delivery_mode) FROM retail_insights.stage_manhattan_wms.inventory HAVING count(DISTINCT lh_delivery_mode) > 1;

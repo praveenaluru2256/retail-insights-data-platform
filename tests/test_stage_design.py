@@ -26,7 +26,10 @@ def test_seed_assigns_a_system_of_record_per_object():
                          ("inventory", "MANHATTAN_WMS"), ("promotions", "SALESFORCE_MC")]:
         assert f"'{name}',".ljust(15) in seed.replace("  ", " ") or f"'{name}'" in seed
         assert any(f"'{name}'" in line and f"'{system}'" in line for line in seed.splitlines()), name
-    assert "'INCREMENTAL', concat('stage.', s.object_name)" in seed
+    # one delivery mode per table, stage table in the system-of-record schema
+    rows = [l for l in seed.splitlines() if l.strip().startswith("(") and "'cdc_ts'" in l]
+    assert len(rows) == 10 and all(l.rstrip(",").endswith("'INCREMENTAL')") for l in rows)
+    assert "concat('stage_', lower(s.source_system), '.', s.object_name)" in seed
 
 
 def obj(name: str, **kw) -> ObjectConfig:
@@ -54,12 +57,32 @@ def test_lh_columns_are_exactly_the_agreed_set_in_order():
 
 
 @pytest.mark.parametrize("load_type,mode,expected", [
-    ("full", "INCREMENTAL", "FULL"), ("incremental", "INCREMENTAL", "INCREMENTAL"),
-    ("incremental", "CDC", "INCREMENTAL"), ("incremental", "full", "FULL"),
-    ("incremental", "snapshot", "FULL"), ("incremental", None, "INCREMENTAL"),
+    # one mode per table: an INCREMENTAL table keeps INCREMENTAL even for its full baseline file
+    ("full", "INCREMENTAL", "INCREMENTAL"), ("incremental", "INCREMENTAL", "INCREMENTAL"),
+    ("incremental", "CDC", "INCREMENTAL"), ("full", "delta", "INCREMENTAL"), ("full", None, "INCREMENTAL"),
+    ("full", "FULL_SNAPSHOT", "FULL_SNAPSHOT"), ("full", "full", "FULL_SNAPSHOT"),
+    ("full", "snapshot", "FULL_SNAPSHOT"),
 ])
 def test_delivery_mode_resolution(load_type, mode, expected):
     assert resolve_delivery_mode(obj("customers", delivery_mode=mode), load_type) == expected
+
+
+def test_full_snapshot_table_refuses_incremental_files():
+    from retail_insights.framework.stage import accepts_load_type
+    snap = obj("stores", delivery_mode="FULL_SNAPSHOT")
+    assert accepts_load_type(snap, "full") and not accepts_load_type(snap, "incremental")
+    with pytest.raises(ValueError, match="FULL_SNAPSHOT"):
+        resolve_delivery_mode(snap, "incremental")
+
+
+@pytest.mark.parametrize("system,schema", [
+    ("SALESFORCE", "stage_salesforce"), ("SALESFORCE_MC", "stage_salesforce_mc"),
+    ("SAP_S4HANA", "stage_sap_s4hana"), ("ORACLE_XSTORE", "stage_oracle_xstore"),
+    ("Manhattan WMS", "stage_manhattan_wms"), (None, "stage_unknown"),
+])
+def test_stage_schema_per_system_of_record(system, schema):
+    from retail_insights.framework import stage_schema_name
+    assert stage_schema_name(system) == schema
 
 
 def test_lh_columns_are_typed_as_agreed():
@@ -78,7 +101,8 @@ def test_unknown_delivery_mode_is_rejected():
 def test_object_config_defaults_for_rows_written_before_phase_4():
     row = dict(obj("orders").__dict__, delivery_mode=None, stage_table=None, change_ts_columns=None)
     o = ObjectConfig.from_row(row)
-    assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == ("INCREMENTAL", "stage.orders", ["cdc_ts", "updated_at"])
+    assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == \
+        ("INCREMENTAL", "stage_retail_pos.orders", ["cdc_ts", "updated_at"])
 
 
 @pytest.mark.parametrize("name", sorted(ENTITY_FORMATS))
@@ -97,12 +121,14 @@ def test_misnamed_csv_in_orders_folder_does_not_change_parquet_schema(landing):
 
 
 def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
-    spec = stage_table_spec(landing, obj("customers"))
-    assert spec.table == "retail_insights.stage.customers"
+    cust = obj("customers", source_system="SALESFORCE", stage_table="stage_salesforce.customers")
+    spec = stage_table_spec(landing, cust)
+    assert spec.table == "retail_insights.stage_salesforce.customers"
     assert spec.all_columns[:9] == EXPECTED_LH
     assert spec.all_columns[9] == "customer_id"
-    ddl = spec.create_ddl(obj("customers"))
-    assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage.customers (")
+    ddl = spec.create_ddl(cust)
+    assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage_salesforce.customers (")
+    assert "'retail_insights.delivery_mode' = 'INCREMENTAL'" in ddl
     assert "`customer_id` STRING" in ddl and "`zip_code` STRING" in ddl
     assert "`lh_src_change_dts` TIMESTAMP" in ddl and "`lh_delete_flag` BOOLEAN" in ddl
     assert "`lh_row_id` BIGINT" in ddl
