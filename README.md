@@ -8,7 +8,7 @@ It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gol
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
 rows in control tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 2 – Source data generation** (in progress)
+> Status: **Phase 3 – Metadata-driven control framework** (in progress)
 
 ---
 
@@ -43,7 +43,7 @@ rows in control tables, instead of one hardcoded pipeline per table.
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
 | Control | `retail_insights.control` | Metadata framework tables |
 
-See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md) and [`docs/decisions.md`](docs/decisions.md).
+See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md), [`docs/control-framework.md`](docs/control-framework.md) and [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
@@ -134,6 +134,17 @@ Follow [`data_generator/README.md`](data_generator/README.md): generate files, u
 upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`, then
 [`sql/validation/phase2_landing_checks.sql`](sql/validation/phase2_landing_checks.sql).
 
+### Step 5 – Create the control framework
+In the Databricks Git folder run `notebooks/control/00_setup_control_framework.py`, then
+`notebooks/control/01_framework_smoke_test.py`. Optional SQL checks:
+[`sql/validation/phase3_control_checks.sql`](sql/validation/phase3_control_checks.sql).
+
+### Local development
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
 ---
 
 ## Security
@@ -149,8 +160,8 @@ upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`,
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | Done |
-| 2 | Source data generation (historical + incremental) | In progress |
-| 3 | Metadata-driven control framework | Planned |
+| 2 | Source data generation (historical + incremental) | Done |
+| 3 | Metadata-driven control framework | In progress |
 | 4 | Bronze ingestion: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
 | 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |

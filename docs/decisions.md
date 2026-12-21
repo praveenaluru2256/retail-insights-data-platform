@@ -53,6 +53,28 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-010 – Metadata-driven control framework
+**Date:** 2026-12-21 · **Phase:** 3 · **Status:** Accepted
+
+**Decision.** Five Delta control tables in `retail_insights.control` (`object_config`,
+`object_state`, `execution_log`, `error_log`, `notification_log`) and a Python package
+`retail_insights.framework` whose `run_object_load()` wraps every load with execution logging,
+exponential-backoff retries, error logging, watermark updates and notifications.
+
+**Key choices.**
+- UUID string ids (not identity columns) so rows can be written from any task in parallel.
+- Two watermarks: `last_processed_load_date` (which file folders are done) and
+  `last_watermark_value` (max `cdc_ts` loaded). Both only advance on success, via `greatest()`.
+- Parameterised `spark.sql(..., args=...)` for every control write (no string-built values).
+- Config seeded with an idempotent `MERGE`; state rows inserted only if missing, so re-seeding
+  never resets progress.
+- Informational PK/FK constraints document the model; the framework guarantees integrity.
+
+**Why.** Adding an object is a config change, not new code; every run is auditable and
+restartable; the same code path serves Bronze, Silver and Gold.
+
+---
+
 ## ADR-009 – Run notebooks from a Databricks Git folder
 **Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
 
