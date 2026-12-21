@@ -53,6 +53,43 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-009 – Run notebooks from a Databricks Git folder
+**Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
+
+**Decision.** The repository is linked to Databricks as a Git folder
+(`/Users/<me>/retail-insights-data-platform`) using an OAuth-linked GitHub credential via the
+Databricks GitHub App. Notebooks are edited in VS Code or Databricks, committed to `feature/*`, and
+run from the Git folder. No notebooks are imported by hand.
+
+**Why.** One source of truth for code, reviewed through pull requests; no PATs to rotate or leak.
+
+**Note.** The older June 2026 credential could not access the new private repo; a new linked
+credential replaced it as the GitHub default.
+
+---
+
+## ADR-008 – Synthetic source data with CDC and deliberate defects
+**Date:** 2026-12-21 · **Phase:** 2 · **Status:** Accepted
+
+**Decision.** A seeded Python generator (pandas, numpy, pyarrow; no Faker) produces a 2025 full load
+and 7 daily CDC files per entity. Incremental files carry `cdc_op` (I/U/D) and `cdc_ts`; updates and
+deletes carry full row images. Formats are mixed per entity (CSV, JSON Lines, Parquet). Known
+row-level and file-level defects are injected and catalogued in `_metadata/`.
+
+**Why.** Deterministic data makes every later phase testable against known numbers. CDC with
+after-images mirrors common database extracts and drives the MERGE / SCD logic. Known defects give
+Bronze file validation and Silver data-quality rules something concrete to prove.
+
+**Delivery.** Files go to S3 first (system of record) and are mirrored into the landing volume as one
+zip, unpacked by `notebooks/landing/01_extract_landing_zip.py`. The S3 console flattens folders
+when files are added individually, so the zip is copied to S3 from AWS CloudShell (free, no extra
+billable services) with `aws s3 cp --recursive`, which preserves the partition layout.
+
+**Validated 2026-12-21.** 70 files in S3 and in the volume; full-load row counts match for all 10
+entities; orders CDC I/U/D counts match for all 7 days.
+
+---
+
 ## ADR-007 – Route invalid files to `error/`, loaded files to `archive/`
 **Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
 
