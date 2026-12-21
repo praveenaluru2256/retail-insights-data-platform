@@ -4,7 +4,7 @@
 -- Safe to re-run: yes (MERGE). Re-running updates config; it never resets state.
 -- =============================================================
 
-MERGE INTO retail_insights.control.object_config AS t
+MERGE INTO retail_insights.metadata.object_config AS t
 USING (
   SELECT * FROM VALUES
   -- id, name, format, options, pks, watermark, bronze, silver, gold, scd, order, description
@@ -45,9 +45,9 @@ WHEN NOT MATCHED THEN INSERT (
 );
 
 -- Initialise state for any object that has none yet (never overwrites progress)
-INSERT INTO retail_insights.control.object_state
+INSERT INTO retail_insights.metadata.object_state
   (object_id, last_full_load_date, last_processed_load_date, last_watermark_value, last_load_type,
    last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
 SELECT c.object_id, NULL, NULL, NULL, NULL, NULL, 'NEVER_RUN', NULL, 0, current_timestamp()
-FROM retail_insights.control.object_config c
-LEFT ANTI JOIN retail_insights.control.object_state s ON c.object_id = s.object_id;
+FROM retail_insights.metadata.object_config c
+LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id;

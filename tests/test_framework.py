@@ -1,4 +1,4 @@
-"""Unit tests for the control framework (no Spark cluster needed: Spark is faked)."""
+"""Unit tests for the metadata framework (no Spark cluster needed: Spark is faked)."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def test_object_config_from_row_ignores_unknown_columns_and_converts_types():
 def test_framework_config_from_repo_yaml():
     cfg = FrameworkConfig.from_yaml(ROOT / "config/environments/dev.yaml")
     assert cfg.catalog == "retail_insights"
-    assert cfg.table("object_state") == "retail_insights.control.object_state"
+    assert cfg.table("object_state") == "retail_insights.metadata.object_state"
     assert cfg.qualify("bronze.orders") == "retail_insights.bronze.orders"
     assert cfg.error_prefix == "error"
 
@@ -113,10 +113,11 @@ def test_split_sql_handles_comments_quotes_and_escapes():
     assert split_sql_statements(sql) == ["SELECT 'a;b', \"c;d\"", "SELECT 'it''s', '\\\\d;'"]
 
 
-def test_repo_control_sql_files_split_into_expected_statements():
-    ddl = split_sql_statements((ROOT / "sql/control/01_create_control_tables.sql").read_text())
-    seed = split_sql_statements((ROOT / "sql/control/02_seed_object_config.sql").read_text())
-    assert len(ddl) == 5 and all(s.startswith("CREATE TABLE IF NOT EXISTS") for s in ddl)
+def test_repo_metadata_sql_files_split_into_expected_statements():
+    ddl = split_sql_statements((ROOT / "sql/metadata/01_create_metadata_tables.sql").read_text())
+    seed = split_sql_statements((ROOT / "sql/metadata/02_seed_object_config.sql").read_text())
+    assert ddl[0].startswith("CREATE SCHEMA IF NOT EXISTS retail_insights.metadata")
+    assert len(ddl) == 6 and all(s.startswith("CREATE TABLE IF NOT EXISTS") for s in ddl[1:])
     assert len(seed) == 2 and seed[0].startswith("MERGE INTO") and seed[1].startswith("INSERT INTO")
 
 
@@ -132,11 +133,11 @@ def test_successful_load_logs_execution_and_advances_watermark():
                           load_type="incremental", load_date=date(2026, 1, 1), sleep=lambda s: None)
 
     assert out.status == Status.SUCCEEDED and out.attempts == 1
-    insert = spark.statements("INSERT INTO retail_insights.control.execution_log")
-    update = spark.statements("UPDATE retail_insights.control.execution_log")
+    insert = spark.statements("INSERT INTO retail_insights.metadata.execution_log")
+    update = spark.statements("UPDATE retail_insights.metadata.execution_log")
     assert len(insert) == 1 and len(update) == 1
     assert update[0][1]["status"] == "SUCCEEDED" and update[0][1]["rows_inserted"] == 90
-    state = spark.statements("MERGE INTO retail_insights.control.object_state")
+    state = spark.statements("MERGE INTO retail_insights.metadata.object_state")
     assert len(state) == 1 and state[0][1]["watermark"] == "2026-01-01 23:00:00"
     assert not spark.statements("error_log") and not spark.statements("notification_log")
 
@@ -151,15 +152,15 @@ def test_failed_load_retries_then_logs_error_marks_failure_and_notifies():
                           load_type="incremental", load_date=date(2026, 1, 2), sleep=lambda s: None)
 
     assert out.status == Status.FAILED and out.attempts == 3
-    runs = spark.statements("INSERT INTO retail_insights.control.execution_log")
+    runs = spark.statements("INSERT INTO retail_insights.metadata.execution_log")
     assert [r[1]["attempt"] for r in runs] == [1, 2, 3]
-    finals = spark.statements("UPDATE retail_insights.control.execution_log")
+    finals = spark.statements("UPDATE retail_insights.metadata.execution_log")
     assert {f[1]["status"] for f in finals} == {"FAILED"}
-    errors = spark.statements("INSERT INTO retail_insights.control.error_log")
+    errors = spark.statements("INSERT INTO retail_insights.metadata.error_log")
     assert [e[1]["severity"] for e in errors] == ["WARNING", "WARNING", "CRITICAL"]
-    state = spark.statements("MERGE INTO retail_insights.control.object_state")
+    state = spark.statements("MERGE INTO retail_insights.metadata.object_state")
     assert len(state) == 1 and "last_status = 'FAILED'" in state[0][0]
-    assert len(spark.statements("INSERT INTO retail_insights.control.notification_log")) == 1
+    assert len(spark.statements("INSERT INTO retail_insights.metadata.notification_log")) == 1
 
 
 def test_skipped_load_does_not_touch_state():

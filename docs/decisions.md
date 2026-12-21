@@ -27,10 +27,14 @@ Unity Catalog Volume (`retail_insights.landing.raw_files`) for ingestion. Only S
 **Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
 
 **Decision.** One catalog, `retail_insights`, with schemas `landing`, `bronze`, `silver`, `gold`,
-`control`.
+`metadata`.
 
 **Why.** Schema-per-layer allows layer-level grants (e.g. BI users read only `gold`), and keeps
-framework metadata (`control`) separate from business data.
+framework metadata (`metadata`) separate from business data.
+
+**Update (Phase 3).** The framework schema was renamed from `control` to `metadata` to describe its
+contents (configuration, state and logs). The empty `control` schema was dropped after the tables were
+recreated in `metadata`.
 
 **Note.** Unity Catalog does not support `ALTER CATALOG ... RENAME`. The initial `retail_dev`
 catalog (empty) was replaced by creating `retail_insights` and dropping `retail_dev`.
@@ -53,10 +57,10 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
-## ADR-010 – Metadata-driven control framework
+## ADR-010 – Metadata-driven framework
 **Date:** 2026-12-21 · **Phase:** 3 · **Status:** Accepted
 
-**Decision.** Five Delta control tables in `retail_insights.control` (`object_config`,
+**Decision.** Five Delta metadata tables in `retail_insights.metadata` (`object_config`,
 `object_state`, `execution_log`, `error_log`, `notification_log`) and a Python package
 `retail_insights.framework` whose `run_object_load()` wraps every load with execution logging,
 exponential-backoff retries, error logging, watermark updates and notifications.
@@ -65,7 +69,7 @@ exponential-backoff retries, error logging, watermark updates and notifications.
 - UUID string ids (not identity columns) so rows can be written from any task in parallel.
 - Two watermarks: `last_processed_load_date` (which file folders are done) and
   `last_watermark_value` (max `cdc_ts` loaded). Both only advance on success, via `greatest()`.
-- Parameterised `spark.sql(..., args=...)` for every control write (no string-built values).
+- Parameterised `spark.sql(..., args=...)` for every metadata write (no string-built values).
 - Config seeded with an idempotent `MERGE`; state rows inserted only if missing, so re-seeding
   never resets progress.
 - Informational PK/FK constraints document the model; the framework guarantees integrity.
@@ -122,7 +126,7 @@ entities; orders CDC I/U/D counts match for all 7 days.
 **Decision.** Before loading, each file is checked for a valid name (`<entity>_<YYYYMMDD>.<ext>`),
 a real date that matches its `load_date=` folder, a valid `load_type=`, the expected format and a
 non-zero size. Files that fail any check move to `error/<same sub-path>` and are logged in
-`control.error_log`. Files loaded successfully move to `archive/<same sub-path>`. Files whose load
+`metadata.error_log`. Files loaded successfully move to `archive/<same sub-path>`. Files whose load
 fails at runtime stay in `raw/` for retry.
 
 **Why.** Bad files are quarantined instead of silently archived, so they are easy to find, fix and

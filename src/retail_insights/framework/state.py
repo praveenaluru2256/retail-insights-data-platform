@@ -1,4 +1,4 @@
-"""Watermark and progress management in control.object_state."""
+"""Watermark and progress management in metadata.object_state."""
 
 from __future__ import annotations
 

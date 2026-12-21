@@ -1,7 +1,7 @@
-# Control Framework
+# Metadata Framework
 
 A metadata-driven framework: **one set of reusable PySpark functions processes every table**,
-driven by rows in `retail_insights.control`. Adding a new source object means inserting a row
+driven by rows in `retail_insights.metadata`. Adding a new source object means inserting a row
 in `object_config`, not writing a new pipeline.
 
 ## Tables
@@ -101,8 +101,8 @@ Databricks Workflows email notifications on task failure (Phase 7).
 
 ## Validation
 
-- `notebooks/control/00_setup_control_framework.py` – creates and seeds the tables.
-- `notebooks/control/01_framework_smoke_test.py` – runs success, replay, skip, failure-with-retries
+- `notebooks/metadata/00_setup_metadata_framework.py` – creates and seeds the tables.
+- `notebooks/metadata/01_framework_smoke_test.py` – runs success, replay, skip, failure-with-retries
   and recovery against a temporary object and asserts the results.
-- `sql/validation/phase3_control_checks.sql` – SQL checks.
+- `sql/validation/phase3_metadata_checks.sql` – SQL checks.
 - `tests/test_framework.py` – unit tests with a fake Spark session.

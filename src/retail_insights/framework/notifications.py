@@ -1,4 +1,4 @@
-"""Notifications recorded in control.notification_log.
+"""Notifications recorded in metadata.notification_log.
 
 Free Edition serverless has restricted outbound network access, so the framework does not
 send email itself. Every alert is written to notification_log (channel LOG). Real delivery is

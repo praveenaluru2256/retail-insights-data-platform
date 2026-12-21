@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # 01 – Framework smoke test
 # MAGIC
-# MAGIC Proves the framework end to end against the real control tables, using a temporary test object
+# MAGIC Proves the framework end to end against the real metadata tables, using a temporary test object
 # MAGIC (`object_id = 999`) so real objects' watermarks are not touched.
 # MAGIC
 # MAGIC | Scenario | Expected result |
@@ -177,4 +177,4 @@ else:
         spark.sql(f"DELETE FROM {cfg.table(table)} WHERE {col} = '{ctx.run_id}'")
     spark.sql(f"DELETE FROM {cfg.table('object_state')} WHERE object_id = {TEST_ID}")
     spark.sql(f"DELETE FROM {cfg.table('object_config')} WHERE object_id = {TEST_ID}")
-    print("Test rows removed. Control tables hold only the 10 real objects.")
+    print("Test rows removed. Metadata tables hold only the 10 real objects.")

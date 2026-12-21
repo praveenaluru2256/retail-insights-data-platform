@@ -1,13 +1,13 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 00 – Set up the control framework
+# MAGIC # 00 – Set up the metadata framework
 # MAGIC
-# MAGIC Creates the five control tables in `retail_insights.control` and registers the 10 source objects.
+# MAGIC Creates the five metadata tables in `retail_insights.metadata` and registers the 10 source objects.
 # MAGIC
 # MAGIC | Step | Script |
 # MAGIC |---|---|
-# MAGIC | Create tables | `sql/control/01_create_control_tables.sql` |
-# MAGIC | Seed `object_config` + initialise `object_state` | `sql/control/02_seed_object_config.sql` |
+# MAGIC | Create tables | `sql/metadata/01_create_metadata_tables.sql` |
+# MAGIC | Seed `object_config` + initialise `object_state` | `sql/metadata/02_seed_object_config.sql` |
 # MAGIC
 # MAGIC **Run from:** the Databricks Git folder (so the SQL files and `src/` are available).
 # MAGIC **Compute:** Serverless. **Safe to re-run:** yes.
@@ -36,13 +36,13 @@ from retail_insights.framework import FrameworkConfig, run_sql_file  # noqa: E40
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print(f"repo root : {REPO_ROOT}")
-print(f"catalog   : {cfg.catalog}.{cfg.control_schema}")
+print(f"catalog   : {cfg.catalog}.{cfg.metadata_schema}")
 
 # COMMAND ----------
 
-for script in ("01_create_control_tables.sql", "02_seed_object_config.sql"):
+for script in ("01_create_metadata_tables.sql", "02_seed_object_config.sql"):
     print(f"Running {script}")
-    n = run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "control", script))
+    n = run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", script))
     print(f"  -> {n} statement(s) OK\n")
 
 # COMMAND ----------
@@ -55,7 +55,7 @@ for script in ("01_create_control_tables.sql", "02_seed_object_config.sql"):
 display(spark.sql(f"""
     SELECT table_name, comment
     FROM {cfg.catalog}.information_schema.tables
-    WHERE table_schema = '{cfg.control_schema}'
+    WHERE table_schema = '{cfg.metadata_schema}'
     ORDER BY table_name
 """))
 

@@ -6,9 +6,9 @@ An end-to-end, enterprise-style retail data engineering and analytics platform b
 
 It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gold) and is driven by a
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
-rows in control tables, instead of one hardcoded pipeline per table.
+rows in metadata tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 3 – Metadata-driven control framework** (in progress)
+> Status: **Phase 3 – Metadata-driven framework** (in progress)
 
 ---
 
@@ -26,7 +26,7 @@ rows in control tables, instead of one hardcoded pipeline per table.
  │                                                                           │
  │  landing.raw_files (Volume) ─▶ bronze ─▶ silver ─▶ gold ─▶ views/aggs     │
  │                                                                           │
- │  control: object_config · object_state · execution_log · error_log ·     │
+ │  metadata: object_config · object_state · execution_log · error_log ·     │
  │           notification_log                                                │
  │                                                                           │
  │  Orchestration: Databricks Workflows (Jobs)                               │
@@ -41,9 +41,9 @@ rows in control tables, instead of one hardcoded pipeline per table.
 | Bronze | `retail_insights.bronze` | Raw data as Delta tables + ingestion metadata, CDC captured |
 | Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
-| Control | `retail_insights.control` | Metadata framework tables |
+| Metadata | `retail_insights.metadata` | Metadata framework tables |
 
-See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md), [`docs/control-framework.md`](docs/control-framework.md) and [`docs/decisions.md`](docs/decisions.md).
+See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md), [`docs/metadata-framework.md`](docs/metadata-framework.md) and [`docs/decisions.md`](docs/decisions.md).
 
 ---
 
@@ -73,7 +73,7 @@ Customers · Products · Stores · Orders · Order Items · Payments · Inventor
 retail-insights-data-platform/
 ├── config/
 │   ├── environments/        # per-environment settings (dev.yaml) – no secrets
-│   └── objects/             # per-table ingestion config (seeds control.object_config)
+│   └── objects/             # per-table ingestion config (seeds metadata.object_config)
 ├── data_generator/          # Python scripts that generate realistic retail source files
 ├── docs/                    # architecture, decisions log, design document
 ├── jobs/                    # Databricks Workflows job definitions (JSON/YAML)
@@ -81,7 +81,7 @@ retail-insights-data-platform/
 ├── powerbi/                 # semantic model notes, DAX measures, report screenshots
 ├── sql/
 │   ├── setup/               # catalog, schema, volume creation
-│   ├── control/             # control table DDL + seed data
+│   ├── metadata/            # metadata table DDL + seed data
 │   ├── bronze/ silver/ gold/
 │   └── validation/          # data validation queries
 ├── src/
@@ -107,8 +107,8 @@ retail-insights-data-platform/
 1. Open Databricks → **SQL Editor**.
 2. Select the **Serverless Starter Warehouse**.
 3. Run [`sql/setup/01_create_catalog_schemas.sql`](sql/setup/01_create_catalog_schemas.sql).
-4. The validation query at the end should return the `bronze`, `control`, `default`, `gold`,
-   `landing`, `silver` schemas and the `raw_files` volume.
+4. The validation query at the end should return the `bronze`, `default`, `gold`, `landing`, `metadata`,
+   `silver` schemas and the `raw_files` volume.
 
 ### Step 2 – Create the S3 bucket
 Follow [`docs/setup-s3.md`](docs/setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
@@ -134,10 +134,10 @@ Follow [`data_generator/README.md`](data_generator/README.md): generate files, u
 upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`, then
 [`sql/validation/phase2_landing_checks.sql`](sql/validation/phase2_landing_checks.sql).
 
-### Step 5 – Create the control framework
-In the Databricks Git folder run `notebooks/control/00_setup_control_framework.py`, then
-`notebooks/control/01_framework_smoke_test.py`. Optional SQL checks:
-[`sql/validation/phase3_control_checks.sql`](sql/validation/phase3_control_checks.sql).
+### Step 5 – Create the metadata framework
+In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`, then
+`notebooks/metadata/01_framework_smoke_test.py`. Optional SQL checks:
+[`sql/validation/phase3_metadata_checks.sql`](sql/validation/phase3_metadata_checks.sql).
 
 ### Local development
 ```bash
@@ -161,7 +161,7 @@ pytest -q
 |---|---|---|
 | 1 | Project foundation: architecture, S3 + Unity Catalog design, repo | Done |
 | 2 | Source data generation (historical + incremental) | Done |
-| 3 | Metadata-driven control framework | In progress |
+| 3 | Metadata-driven framework | In progress |
 | 4 | Bronze ingestion: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
 | 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |

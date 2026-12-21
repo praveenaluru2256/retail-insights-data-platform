@@ -1,8 +1,8 @@
 -- =============================================================
--- 01_create_control_tables.sql
--- Purpose : Metadata-driven framework control tables
--- Schema  : retail_insights.control
--- Where   : Databricks SQL Editor or notebooks/control/00_setup_control_framework.py
+-- 01_create_metadata_tables.sql
+-- Purpose : Metadata-driven framework metadata tables
+-- Schema  : retail_insights.metadata
+-- Where   : Databricks SQL Editor or notebooks/metadata/00_setup_metadata_framework.py
 -- Safe to re-run: yes (IF NOT EXISTS)
 --
 -- Relationships (informational constraints, enforced by the framework):
@@ -11,10 +11,13 @@
 --                                    1──* notification_log
 -- =============================================================
 
+CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
+  COMMENT 'Metadata framework - config, state, logs';
+
 -- -------------------------------------------------------------
 -- 1. object_config: one row per source object; drives every pipeline
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS retail_insights.control.object_config (
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
   object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (matches landing folder and file prefix)',
   source_system             STRING         NOT NULL COMMENT 'Source system, e.g. retail_pos',
@@ -47,7 +50,7 @@ COMMENT 'Framework configuration: one row per source object';
 -- -------------------------------------------------------------
 -- 2. object_state: current watermark / progress per object (1 row per object)
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS retail_insights.control.object_state (
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   last_full_load_date       DATE                    COMMENT 'load_date of the last successful full load',
   last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
@@ -60,14 +63,14 @@ CREATE TABLE IF NOT EXISTS retail_insights.control.object_state (
   updated_at                TIMESTAMP      NOT NULL,
   CONSTRAINT pk_object_state PRIMARY KEY (object_id),
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
-    REFERENCES retail_insights.control.object_config (object_id)
+    REFERENCES retail_insights.metadata.object_config (object_id)
 )
 COMMENT 'Framework state: watermarks and last run outcome per object';
 
 -- -------------------------------------------------------------
 -- 3. execution_log: one row per object, per layer, per attempt
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS retail_insights.control.execution_log (
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (one attempt of one object in one layer)',
   run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
@@ -94,7 +97,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.control.execution_log (
   executed_by               STRING,
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
   CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
-    REFERENCES retail_insights.control.object_config (object_id)
+    REFERENCES retail_insights.metadata.object_config (object_id)
 )
 CLUSTER BY (run_id, object_id)
 COMMENT 'Framework audit: one row per object, layer and attempt';
@@ -102,7 +105,7 @@ COMMENT 'Framework audit: one row per object, layer and attempt';
 -- -------------------------------------------------------------
 -- 4. error_log: file-level, data-quality and runtime errors
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS retail_insights.control.error_log (
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.error_log (
   error_id                  STRING         NOT NULL COMMENT 'UUID',
   execution_id              STRING                  COMMENT 'FK to execution_log (null if raised outside an execution)',
   run_id                    STRING         NOT NULL,
@@ -119,7 +122,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.control.error_log (
   created_at                TIMESTAMP      NOT NULL,
   CONSTRAINT pk_error_log PRIMARY KEY (error_id),
   CONSTRAINT fk_error_log_execution FOREIGN KEY (execution_id)
-    REFERENCES retail_insights.control.execution_log (execution_id)
+    REFERENCES retail_insights.metadata.execution_log (execution_id)
 )
 CLUSTER BY (run_id, object_id)
 COMMENT 'Framework errors: file validation, data quality and runtime failures';
@@ -127,7 +130,7 @@ COMMENT 'Framework errors: file validation, data quality and runtime failures';
 -- -------------------------------------------------------------
 -- 5. notification_log: every alert the framework raised
 -- -------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS retail_insights.control.notification_log (
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.notification_log (
   notification_id           STRING         NOT NULL COMMENT 'UUID',
   run_id                    STRING         NOT NULL,
   execution_id              STRING                  COMMENT 'FK to execution_log',
@@ -141,6 +144,6 @@ CREATE TABLE IF NOT EXISTS retail_insights.control.notification_log (
   created_at                TIMESTAMP      NOT NULL,
   CONSTRAINT pk_notification_log PRIMARY KEY (notification_id),
   CONSTRAINT fk_notification_log_execution FOREIGN KEY (execution_id)
-    REFERENCES retail_insights.control.execution_log (execution_id)
+    REFERENCES retail_insights.metadata.execution_log (execution_id)
 )
 COMMENT 'Framework notifications raised for failures, rejections and run summaries';

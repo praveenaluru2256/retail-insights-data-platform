@@ -1,4 +1,4 @@
-"""Environment settings and per-object configuration from control.object_config."""
+"""Environment settings and per-object configuration from metadata.object_config."""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ class FrameworkConfig:
 
     environment: str = "dev"
     catalog: str = "retail_insights"
-    control_schema: str = "control"
+    metadata_schema: str = "metadata"
     landing_root: str = "/Volumes/retail_insights/landing/raw_files"
     archive_prefix: str = "archive"
     error_prefix: str = "error"
 
     def table(self, name: str) -> str:
-        """Fully qualified control table name, e.g. retail_insights.control.execution_log."""
-        return f"{self.catalog}.{self.control_schema}.{name}"
+        """Fully qualified metadata table name, e.g. retail_insights.metadata.execution_log."""
+        return f"{self.catalog}.{self.metadata_schema}.{name}"
 
     def qualify(self, schema_table: str) -> str:
         """'bronze.customers' -> 'retail_insights.bronze.customers'."""
@@ -42,7 +42,7 @@ class FrameworkConfig:
         return cls(
             environment=raw.get("environment", cls.environment),
             catalog=db.get("catalog", cls.catalog),
-            control_schema=db.get("schemas", {}).get("control", cls.control_schema),
+            metadata_schema=db.get("schemas", {}).get("metadata", cls.metadata_schema),
             landing_root=storage.get("landing_root", cls.landing_root),
             archive_prefix=aws.get("archive_prefix", cls.archive_prefix),
             error_prefix=aws.get("error_prefix", cls.error_prefix),
@@ -51,7 +51,7 @@ class FrameworkConfig:
 
 @dataclass(frozen=True)
 class ObjectConfig:
-    """One row of control.object_config."""
+    """One row of metadata.object_config."""
 
     object_id: int
     object_name: str
