@@ -11,7 +11,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
-| 4.2 | File discovery + 8 file checks, bad files → `error/` | Planned |
+| 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Planned |
 | 4.4 | Archive, reruns, retries, recovery | Planned |
 | 4.5 | Stage validation, docs, PR | Planned |
@@ -89,10 +89,43 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 - Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
   table, so the LH block always stays first; columns are never dropped.
 
+## File checks before Stage (Phase 4.2)
+
+`notebooks/stage/01_validate_landing_files.py` uses `framework/landing.py`:
+
+1. **Discover** – every file under `raw/retail_pos/<object>/`, ordered by `load_date`, then
+   `full` before `incremental`, so deliveries are processed in the order they happened.
+2. **Check** – the 8 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
+   rule is reported, not just the first, so one fix-up covers them all.
+3. **Route** – a bad file moves to `error/<same sub-path>`; good files stay in `raw/` for the
+   Stage load. `archive/` is only used after a successful load (Phase 4.4).
+4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
+   `layer = STAGE`, `source_file` = original path) and one `notification_log` row per object.
+5. **S3** – Free Edition cannot write to S3, so the notebook prints the matching
+   `aws s3 mv` commands; run them in AWS CloudShell (no extra cost).
+
+| Setting | Effect |
+|---|---|
+| `dry_run = true` (default) | Report only: nothing moved, nothing logged |
+| `dry_run = false` | Move bad files, write error_log and notification_log |
+
+Re-runs are safe: a moved file is no longer in `raw/`, so it is never checked or logged twice.
+To re-deliver a fixed file, drop the corrected file into `raw/` and run again.
+
+Expected result on the generated data (5 bad files):
+
+| File | Failed check |
+|---|---|
+| `payments/…/load_date=2026-01-03/payment_20260103.csv` | 2 – entity ≠ folder |
+| `customers/…/load_date=2026-01-02/customers_20260231.csv` | 3 – not a real date |
+| `returns/…/load_date=2026-01-04/returns_20260105.json` | 4 – file date ≠ load_date |
+| `orders/…/load_date=2026-01-02/orders_20260102.csv` | 7 – csv, config expects parquet |
+| `stores/…/load_date=2026-01-06/stores_20260106.csv` | 8 – empty file |
+
 ## Setup
 
-Run `notebooks/stage/00_setup_stage_layer.py` from the Git folder, then
-`sql/validation/phase4_1_stage_design_checks.sql`.
+1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
+2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
 
 ## Troubleshooting
 

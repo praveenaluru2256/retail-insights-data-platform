@@ -16,6 +16,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class Layer:
+    STAGE = "STAGE"
     BRONZE = "BRONZE"
     SILVER = "SILVER"
     GOLD = "GOLD"
