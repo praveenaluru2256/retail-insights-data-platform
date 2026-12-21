@@ -60,5 +60,6 @@ public as a portfolio project once complete and reviewed.
 on feature branches, merged into `dev` by pull request, and promoted to `main` by pull request.
 See [`branching-strategy.md`](branching-strategy.md).
 
-**Note.** The initial foundation commit (`ce1c21f`) was pushed to `main` before this decision and
-is kept as the repository baseline; `dev` was branched from it. All later work follows this flow.
+**Note.** The foundation was first pushed directly to `main`. It was removed from `main`, which now
+holds only an empty `Initial commit`; `dev` and feature branches are built on that commit so pull
+requests into `main` share history. Code reaches `main` only by pull request from `dev`.
