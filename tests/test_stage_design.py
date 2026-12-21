@@ -140,3 +140,30 @@ def test_ddl_and_migration_define_the_same_new_columns():
     ddl = (Path(__file__).resolve().parents[1] / "sql/metadata/01_create_metadata_tables.sql").read_text()
     for c in OBJECT_CONFIG_V2_COLUMNS:
         assert f"{c.name}" in ddl and c.data_type in ddl
+
+
+def test_lh_source_file_name_and_loaded_dts_definitions():
+    from retail_insights.framework.stage import LH_STAGE_COLUMNS
+    d = {c.name: c.comment for c in LH_STAGE_COLUMNS}
+    assert "customers, products, orders" in d["lh_source_file_name"]
+    assert "Current timestamp" in d["lh_loaded_dts"]
+
+
+class _DescSpark(_FakeSpark):
+    def __init__(self, comments):
+        super().__init__([])
+        self._comments = comments
+
+    def sql(self, s, args=None):
+        self.sqls.append(s)
+        if s.startswith("DESCRIBE"):
+            rows = [{"col_name": k, "comment": v} for k, v in self._comments.items()]
+            return type("R", (), {"collect": lambda _self: rows})()
+
+
+def test_sync_column_comments_only_alters_changed_comments():
+    from retail_insights.framework.schema_evolution import sync_column_comments
+    spark = _DescSpark({"lh_row_id": "Record sequence number 1, 2, 3 ... within the load", "lh_batch_id": "old"})
+    from retail_insights.framework.stage import LH_STAGE_COLUMNS
+    assert sync_column_comments(spark, "t", LH_STAGE_COLUMNS[:2]) == ["lh_batch_id"]
+    assert spark.sqls[-1].startswith("ALTER TABLE t ALTER COLUMN `lh_batch_id` COMMENT")

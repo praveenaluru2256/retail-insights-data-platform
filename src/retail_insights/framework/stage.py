@@ -42,11 +42,11 @@ LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("lh_batch_id", "STRING", "One id per pipeline run; every row loaded by that run shares it"),
     ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
     ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
-    ColumnSpec("lh_source_file_name", "STRING", "Source file the row came from, e.g. customers_20260103.csv"),
+    ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
     ColumnSpec("lh_src_change_dts", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
     ColumnSpec("lh_delete_flag", "BOOLEAN", "false by default; true when the source deleted the record"),
     ColumnSpec("lh_delivery_mode", "STRING", "FULL (full snapshot) or INCREMENTAL"),
-    ColumnSpec("lh_loaded_dts", "TIMESTAMP", "When the row was written to Stage"),
+    ColumnSpec("lh_loaded_dts", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 

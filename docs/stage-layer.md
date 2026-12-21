@@ -28,11 +28,11 @@ business columns as delivered:
 | 2 | `lh_batch_id` | STRING | One id per pipeline run; all rows of that run share it (= `execution_log.run_id`) | `987654321` |
 | 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
-| 5 | `lh_source_file_name` | STRING | File the row came from | `customers_20260103.csv` |
+| 5 | `lh_source_file_name` | STRING | Source feed (object) the row came from; the exact file is in `metadata.execution_log.source_file` for the same `lh_batch_id` | `customers`, `products`, `orders` |
 | 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: `cdc_ts`, else `updated_at` | `2026-01-03 14:22:10` |
 | 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (`cdc_op = D`) | `false` |
 | 8 | `lh_delivery_mode` | STRING | `FULL` (full snapshot) or `INCREMENTAL` | `INCREMENTAL` |
-| 9 | `lh_loaded_dts` | TIMESTAMP | When the row was written to Stage | `2026-12-21 21:05:00` |
+| 9 | `lh_loaded_dts` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
 Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are deferred to later layers.
 
