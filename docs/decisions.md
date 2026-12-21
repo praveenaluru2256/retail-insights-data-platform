@@ -53,6 +53,19 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-006 – S3 bucket configuration
+**Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
+
+**Decision.** One private bucket, `praveen-retail-insights-raw-400399` in `us-east-2`: ACLs disabled,
+Block all public access on, versioning on, SSE-S3 encryption, and lifecycle rule
+`expire-noncurrent-versions-30d` (noncurrent versions deleted after 30 days, expired delete markers
+removed, incomplete multipart uploads aborted after 7 days). Layout: `raw/<source>/<entity>/` and `archive/`.
+
+**Why.** Versioning gives recovery from accidental overwrites; the lifecycle rule caps the cost of
+keeping old versions. SSE-S3 provides encryption at rest with no KMS charges.
+
+---
+
 ## ADR-005 – main / dev / feature branching
 **Date:** 2026-12-21 · **Phase:** 1 · **Status:** Accepted
 
