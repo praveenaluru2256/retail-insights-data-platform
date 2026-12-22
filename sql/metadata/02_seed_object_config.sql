@@ -3,7 +3,7 @@
 -- Purpose : Register the 10 retail source objects and initialise their state
 -- Safe to re-run: yes (MERGE). Re-running updates config; it never resets state.
 --
--- source_system = the system of record that owns the data (lands in lh_source_system):
+-- source_system = the system of record that owns the data (lands in LH_SOURCE_SYSTEM):
 --   SALESFORCE     CRM - customer master
 --   SALESFORCE_MC  Salesforce Marketing Cloud - promotions / campaigns
 --   SAP_S4HANA     ERP - product master

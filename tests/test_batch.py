@@ -1,4 +1,4 @@
-"""5-digit batch ids (lh_batch_id)."""
+"""5-digit batch ids (LH_BATCH_ID)."""
 
 import pytest
 

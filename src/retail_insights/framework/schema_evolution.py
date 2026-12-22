@@ -55,10 +55,10 @@ OBJECT_CONFIG_V2_COLUMNS = [
                "Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL"),
     ColumnSpec("stage_table", "STRING", "Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers"),
     ColumnSpec("change_ts_columns", "ARRAY<STRING>",
-               "Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])"),
+               "Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])"),
 ]
 
 # Phase 4.3 additions to metadata.execution_log (added in place on existing deployments)
 EXECUTION_LOG_V2_COLUMNS: list[ColumnSpec] = [
-    ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = lh_batch_id); NULL when nothing was loaded"),
+    ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded"),
 ]

@@ -8,10 +8,10 @@
 # MAGIC
 # MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
 # MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
-# MAGIC 3. Create one stage table per active object: the 9 **LH columns first**, then the
+# MAGIC 3. Create one stage table per active object: the 12 **LH columns first** (all column names UPPER CASE), then the
 # MAGIC    **business columns (STRING)** in source order, with the stage column standard applied:
-# MAGIC    `updated_at` → `lastmodifieddate`, new `systemmodifieddate` just before it, `cdc_op` / `cdc_ts` removed
-# MAGIC    (their values live in `lh_delete_flag` / `lh_src_change_dts`).
+# MAGIC    `updated_at` → `LASTMODIFIEDDATE`, new `SYSTEMMODIFIEDDATE` just before it, `cdc_op` / `cdc_ts` removed
+# MAGIC    (their values live in `LH_DELETE_FLAG` / `LH_SRC_CHANGE_DTS`).
 # MAGIC
 # MAGIC Business columns are read from the landing files themselves (CSV header, first JSON line, Parquet schema),
 # MAGIC so the stage table always matches what the source sends. **Safe to re-run.**
@@ -73,7 +73,7 @@ print("execution_log columns added:", added or "none (already up to date)")
 sync_column_comments(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 sync_column_comments(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 ensure_batch_log(spark, cfg)
-print(f"batch log: {cfg.table('batch_log')} (5-digit lh_batch_id per run)")
+print(f"batch log: {cfg.table('batch_log')} (5-digit LH_BATCH_ID per run)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
 
 objects = load_object_configs(spark, cfg)

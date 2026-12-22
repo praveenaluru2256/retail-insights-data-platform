@@ -10,12 +10,13 @@
 # MAGIC (e.g. `stage_salesforce.customers`, `stage_oracle_xstore.orders`):
 # MAGIC
 # MAGIC 1. **File checks** (Phase 4.2) run first, so a bad file can never reach Stage.
-# MAGIC 2. **Pending files** = valid files in `raw/` not yet loaded (no `SUCCEEDED` STAGE row in `execution_log`).
-# MAGIC    An empty stage table is always rebuilt from every valid file.
-# MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 9 **LH columns first**.
+# MAGIC 2. **Pending files** = valid files the stage table does not hold yet (no rows with that `LH_SOURCE_FILE_PATH`):
+# MAGIC    new files in `raw/`, or files in `archive/` after a rebuild / reset (catch-up). An empty stage table is
+# MAGIC    rebuilt from every valid file. `through_load_date` (optional) replays history up to that delivery date only.
+# MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 12 **LH columns first** (all column names UPPER CASE).
 # MAGIC 4. **One delivery mode per table** (`object_config.delivery_mode`): `INCREMENTAL` or `FULL_SNAPSHOT`.
 # MAGIC 5. **Batches**: the run gets a 5-digit batch id (10001, 10002, … from `metadata.batch_log`) **only if it
-# MAGIC    has new records**. New rows are **appended** under that `lh_batch_id`; rows of earlier batches are never
+# MAGIC    has new records**. New rows are **appended** under that `LH_BATCH_ID`; rows of earlier batches are never
 # MAGIC    replaced. A run with nothing new creates no batch id.
 # MAGIC 6. One `execution_log` row per file (batch_id, rows, rows flagged deleted, watermark); `object_state` advances.
 # MAGIC
@@ -30,8 +31,10 @@ dbutils.widgets.text("run_id", "{{job.run_id}}")
 dbutils.widgets.dropdown("reload_all", "false", ["false", "true"])
 dbutils.widgets.text("objects", "all")
 dbutils.widgets.dropdown("archive_loaded", "true", ["true", "false"])
+dbutils.widgets.text("through_load_date", "")   # optional YYYY-MM-DD: replay history only up to this delivery date
 RELOAD = dbutils.widgets.get("reload_all") == "true"
 ARCHIVE = dbutils.widgets.get("archive_loaded") == "true"
+THROUGH = dbutils.widgets.get("through_load_date").strip()
 ONLY = {o.strip() for o in dbutils.widgets.get("objects").split(",") if o.strip() and o.strip() != "all"}
 
 import os
@@ -71,7 +74,11 @@ ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 batch = LazyBatch(spark, cfg, ctx)               # 5-digit batch id, allocated only if there are new records
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
-print(f"run_id={ctx.run_id}  reload_all={RELOAD}  archive_loaded={ARCHIVE}  objects={sorted(ONLY) or 'all'}")
+if THROUGH:
+    import datetime as _dt
+    _dt.date.fromisoformat(THROUGH)    # fail fast on a bad date
+print(f"run_id={ctx.run_id}  reload_all={RELOAD}  archive_loaded={ARCHIVE}  objects={sorted(ONLY) or 'all'}  "
+      f"through_load_date={THROUGH or '-'}")
 
 # COMMAND ----------
 
@@ -94,12 +101,14 @@ for obj in load_object_configs(spark, cfg):
 
     # New files wait in raw/; already-loaded files sit in archive/ and are only read for a rebuild.
     files = checked.valid + discover_archived_files(cfg, obj)
+    if THROUGH:   # replay: deliveries after this date wait for the next run (keeps one batch per run)
+        files = [f for f in files if (f.load_date_text or "") <= THROUGH]
     business = [c for c in spark.table(spec.table).columns if c not in LH_NAMES]
     res = load_object_to_stage(spark, cfg, ctx, obj, files, stage_table=spec.table,
                                business_columns=business, reload=RELOAD, get_batch_id=batch)
 
     # Loaded files raw/ -> archive/ (a failed file stays in raw/ and is retried next run)
-    archived = archive_loaded_files(spark, cfg, obj, checked.valid) if ARCHIVE else {}
+    archived = archive_loaded_files(spark, cfg, obj, [f for f in files if f.area == "raw"]) if ARCHIVE else {}
     s3_commands += s3_move_commands(cfg, BUCKET, archived)
     results.append((obj.object_id, obj.object_name, spec.table, res.batch_id, len(checked.rejected),
                     res.files_pending, res.files_loaded, res.rows_loaded, res.rows_flagged_deleted,
@@ -140,15 +149,15 @@ assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT lh_batch_id, lh_delivery_mode, lh_delete_flag, count(*) AS row_count,
-           min(lh_row_id) AS first_row_id, max(lh_row_id) AS last_row_id,
-           min(lh_src_change_dts) AS min_change_dts, max(lh_src_change_dts) AS max_change_dts
+    SELECT LH_BATCH_ID, LH_LOAD_DATE, LH_LOAD_TYPE, LH_DELIVERY_MODE, LH_DELETE_FLAG, count(*) AS row_count,
+           min(LH_ROW_ID) AS first_row_id, max(LH_ROW_ID) AS last_row_id,
+           min(LH_SRC_CHANGE_DTS) AS min_change_dts, max(LH_SRC_CHANGE_DTS) AS max_change_dts
     FROM {cfg.catalog}.stage_salesforce.customers
     GROUP BY ALL ORDER BY ALL"""))
 
 # COMMAND ----------
 
-display(spark.sql(f"SELECT * FROM {cfg.catalog}.stage_salesforce.customers ORDER BY lh_row_id LIMIT 20"))
+display(spark.sql(f"SELECT * FROM {cfg.catalog}.stage_salesforce.customers ORDER BY LH_ROW_ID LIMIT 20"))
 
 # COMMAND ----------
 

@@ -173,3 +173,21 @@ def test_s3_move_commands_for_archive(cfg):
     moved = {"raw/retail_pos/orders/x.csv": f"{root}/archive/retail_pos/orders/x.csv"}
     assert s3_move_commands(cfg, "bkt", moved) == [
         "aws s3 mv s3://bkt/raw/retail_pos/orders/x.csv s3://bkt/archive/retail_pos/orders/x.csv"]
+
+
+def test_pending_files_catch_up_archived_files_missing_from_the_table(cfg):
+    """After a rebuild / reset the table is empty or partial: archived files it lacks are loaded again,
+    in delivery order (replay keeps one batch per run)."""
+    from retail_insights.framework.landing import discover_archived_files, move_to_archive
+    from retail_insights.framework.stage_load import pending_files
+    root = Path(cfg.landing_root)
+    obj = make_obj("orders", "csv")
+    d1 = INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv")
+    d2 = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
+    write(root, d1)
+    write(root, d2)
+    for f in discover_files(cfg, obj):
+        move_to_archive(cfg, f)                                   # both loaded earlier and archived
+    archived = discover_archived_files(cfg, obj)
+    assert [f.raw_rel_path for f in pending_files(archived, {d1})] == [d2]      # table holds day 1 only
+    assert pending_files(archived, {d1, d2}) == []                              # nothing to catch up

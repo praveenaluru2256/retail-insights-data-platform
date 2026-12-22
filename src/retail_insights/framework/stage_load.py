@@ -4,19 +4,19 @@ Per object, in delivery order (load_date, full before incremental), into
 stage_<system_of_record>.<object>:
 
     landing file ──► read as delivered (every business value as STRING)
-                 ──► column standard + the 9 LH columns (lh_delivery_mode = the table's mode)
-                 ──► APPEND under the run's batch id (lh_batch_id)
+                 ──► column standard (UPPER CASE names) + the 12 LH columns (LH_DELIVERY_MODE = the table's mode)
+                 ──► APPEND under the run's batch id (LH_BATCH_ID)
                  ──► execution_log row per file (batch_id, counts, watermark), object_state advanced
 
 Batches:
     * A run gets a batch id only if it has at least one new file (LazyBatch). No new records ->
       no new batch id.
-    * Rows of earlier batches are never replaced: each batch's rows stay with their lh_batch_id.
+    * Rows of earlier batches are never replaced: each batch's rows stay with their LH_BATCH_ID.
     * reload_all is the only exception: an explicit rebuild of the table from every valid file.
 
-A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again; after the
-load it is moved raw/ -> archive/ (archive_loaded_files). A rebuild (empty table or reload_all) reads the
-files in raw/ and archive/.
+A file is pending when the stage table does not hold it yet (no rows with its LH_SOURCE_FILE_PATH), wherever
+it sits: new files in raw/, or - after a rebuild or reset - files already in archive/ (catch-up). After the
+load, files that SUCCEEDED (execution_log) are moved raw/ -> archive/ (archive_loaded_files).
 If a file fails after its retries, the object's later files are not loaded, so deliveries are
 never applied out of order.
 """
@@ -43,9 +43,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 # ---------------------------------------------------------------------------- pure helpers
 def pending_files(files: Iterable[LandingFile], loaded: set[str], reload: bool = False) -> list[LandingFile]:
-    """Files still to load, keeping delivery order (identity = path under raw/, also for archived files).
+    """Files still to load, in delivery order. Identity = path under raw/ (also for archived files).
 
-    Archived files are only used for a rebuild (reload=True): they were loaded already.
+    loaded = the paths the stage table already holds (LH_SOURCE_FILE_PATH). reload=True returns every file.
     """
     unique: dict[str, LandingFile] = {}
     for f in files:                       # same delivery in raw/ and archive/ -> keep the raw/ copy
@@ -54,7 +54,14 @@ def pending_files(files: Iterable[LandingFile], loaded: set[str], reload: bool =
     files = delivery_order(list(unique.values()))
     if reload:
         return files
-    return [f for f in files if f.area == "raw" and f.raw_rel_path not in loaded]
+    return [f for f in files if f.raw_rel_path not in loaded]
+
+
+def files_in_table(spark: "SparkSession", stage_table: str) -> set[str]:
+    """Landing files (raw/... paths) the stage table already holds rows for."""
+    rows = spark.sql(f"SELECT DISTINCT LH_SOURCE_FILE_PATH FROM {stage_table} "
+                     f"WHERE LH_SOURCE_FILE_PATH IS NOT NULL").collect()
+    return {r[0] for r in rows}
 
 
 def archive_loaded_files(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
@@ -99,36 +106,41 @@ def read_as_delivered(spark: "SparkSession", path: str, fmt: str) -> "DataFrame"
 
 
 def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, delivery_mode: str,
-                   business_columns: list[str], row_offset: int = 0) -> "DataFrame":
-    """Return the stage layout: 9 LH columns first, then business columns (missing ones NULL).
+                   business_columns: list[str], row_offset: int = 0,
+                   source_file: LandingFile | None = None) -> "DataFrame":
+    """Return the stage layout: 12 LH columns first, then business columns (missing ones NULL).
 
     LH values are derived from the raw source columns (cdc_op, cdc_ts, updated_at) before the
-    business column standard renames / drops them (see stage.stage_business_columns).
+    business column standard renames / drops them (see stage.stage_business_columns). Source column
+    names are matched case-insensitively; stage names are UPPER CASE.
     """
     from pyspark.sql import functions as F
 
-    present = set(df.columns)
-    ts_cols = [c for c in obj.change_ts_columns if c in present]
+    present = {c.lower(): c for c in df.columns if c != "_src_row_num"}
+    ts_cols = [present[c.lower()] for c in obj.change_ts_columns if c.lower() in present]
     change_ts = (F.coalesce(*[F.expr(f"try_cast(`{c}` AS TIMESTAMP)") for c in ts_cols])
                  if ts_cols else F.lit(None).cast("timestamp"))
-    op_col = obj.cdc_op_column
-    delete_flag = (F.coalesce(F.upper(F.trim(F.col(op_col))) == F.lit((obj.cdc_delete_value or "D").upper()),
+    op_col = present.get((obj.cdc_op_column or "").lower())
+    delete_flag = (F.coalesce(F.upper(F.trim(F.col(f"`{op_col}`"))) == F.lit((obj.cdc_delete_value or "D").upper()),
                               F.lit(False))
-                   if op_col and op_col in present else F.lit(False))
-
+                   if op_col else F.lit(False))
+    f = source_file
     lh = [
-        (F.col("_src_row_num") + F.lit(row_offset)).cast("bigint").alias("lh_row_id"),
-        F.lit(int(batch_id)).cast("int").alias("lh_batch_id"),
-        F.col("_src_row_num").alias("lh_source_row_num"),
-        F.lit(obj.source_system).alias("lh_source_system"),
-        F.lit(obj.object_name).alias("lh_source_file_name"),
-        change_ts.alias("lh_src_change_dts"),
-        delete_flag.alias("lh_delete_flag"),
-        F.lit(delivery_mode).alias("lh_delivery_mode"),
-        F.current_timestamp().alias("lh_loaded_dts"),
+        (F.col("_src_row_num") + F.lit(row_offset)).cast("bigint").alias("LH_ROW_ID"),
+        F.lit(int(batch_id)).cast("int").alias("LH_BATCH_ID"),
+        F.col("_src_row_num").alias("LH_SOURCE_ROW_NUM"),
+        F.lit(obj.source_system).alias("LH_SOURCE_SYSTEM"),
+        F.lit(obj.object_name).alias("LH_SOURCE_FILE_NAME"),
+        change_ts.alias("LH_SRC_CHANGE_DTS"),
+        delete_flag.alias("LH_DELETE_FLAG"),
+        F.lit(delivery_mode).alias("LH_DELIVERY_MODE"),
+        F.lit(f.raw_rel_path if f else None).cast("string").alias("LH_SOURCE_FILE_PATH"),
+        F.lit(f.load_date if f else None).cast("date").alias("LH_LOAD_DATE"),
+        F.lit((f.load_type or "").upper() or None if f else None).cast("string").alias("LH_LOAD_TYPE"),
+        F.current_timestamp().alias("LH_LOADED_DTS"),
     ]
     def business(col: str):
-        sources = [src for src in stage_column_sources(col) if src in present]
+        sources = [present[src] for src in stage_column_sources(col) if src in present]
         if not sources:
             return F.lit(None).cast("string").alias(col)
         expr = F.col(f"`{sources[0]}`") if len(sources) == 1 else F.coalesce(*[F.col(f"`{x}`") for x in sources])
@@ -162,16 +174,17 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
 
     * A batch id is requested (get_batch_id) only when there is at least one new file, so a run
       that finds nothing new does not consume a batch number.
-    * New rows are APPENDED: rows of earlier batches keep their lh_batch_id. lh_row_id continues
+    * Pending = files the table does not hold yet (LH_SOURCE_FILE_PATH), in raw/ or archive/.
+    * New rows are APPENDED: rows of earlier batches keep their LH_BATCH_ID. LH_ROW_ID continues
       from the table's current maximum, so it stays unique within the table.
-    * reload=True is an explicit rebuild: the table is replaced by every valid file in raw/.
+    * reload=True is an explicit rebuild: the table is replaced by every valid file (raw/ + archive/).
     """
     from pyspark.sql import functions as F
 
     result = ObjectStageResult(obj.object_name)
     empty = spark.table(stage_table).limit(1).count() == 0
     # An empty table (new or rebuilt) is filled from every valid file; nothing to replace.
-    todo = pending_files(files, set() if (reload or empty) else loaded_files(spark, cfg, obj), reload or empty)
+    todo = pending_files(files, set() if (reload or empty) else files_in_table(spark, stage_table), reload or empty)
     result.files_pending = len(todo)
     if not todo:
         with ExecutionLogger(spark, cfg, ctx, obj, Layer.STAGE) as ex:
@@ -189,7 +202,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     if reload and not empty:
         row_offset = 0
     else:
-        row_offset = int(spark.sql(f"SELECT coalesce(max(lh_row_id), 0) FROM {stage_table}").first()[0])
+        row_offset = int(spark.sql(f"SELECT coalesce(max(LH_ROW_ID), 0) FROM {stage_table}").first()[0])
     written: dict[str, int] = {}
     for i, f in enumerate(todo):
         mode = resolve_delivery_mode(obj, f.load_type or "incremental")
@@ -204,18 +217,18 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                                [ColumnSpec(c, "STRING", business_column_comment(c)) for c in new_cols])
                 business_columns.extend(new_cols)
             df = add_lh_columns(raw, obj, batch_id=batch_id, delivery_mode=mode,
-                                business_columns=business_columns, row_offset=row_offset)
+                                business_columns=business_columns, row_offset=row_offset, source_file=f)
             writer = df.writeTo(stage_table)
             if replace:
                 writer.overwrite(F.lit(True))   # explicit rebuild (reload_all): atomic replace
             else:
                 if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
-                    spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
+                    spark.sql(f"DELETE FROM {stage_table} WHERE LH_BATCH_ID = :b AND LH_ROW_ID > :lo",
                               args={"b": batch_id, "lo": row_offset})
                 writer.append()                 # earlier batches are never replaced
             stats = spark.sql(
-                f"""SELECT count(*) AS n, count_if(lh_delete_flag) AS d, max(lh_src_change_dts) AS wm
-                    FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo""",
+                f"""SELECT count(*) AS n, count_if(LH_DELETE_FLAG) AS d, max(LH_SRC_CHANGE_DTS) AS wm
+                    FROM {stage_table} WHERE LH_BATCH_ID = :b AND LH_ROW_ID > :lo""",
                 args={"b": batch_id, "lo": row_offset},
             ).first()
             ex.counts.read = ex.counts.inserted = int(stats["n"])
@@ -234,7 +247,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         result.files_loaded += 1
         row_offset += written[f.raw_rel_path]
 
-    totals = spark.sql(f"SELECT count(*) n, count_if(lh_delete_flag) d FROM {stage_table} WHERE lh_batch_id = :b",
+    totals = spark.sql(f"SELECT count(*) n, count_if(LH_DELETE_FLAG) d FROM {stage_table} WHERE LH_BATCH_ID = :b",
                        args={"b": batch_id}).first()
     result.rows_loaded, result.rows_flagged_deleted = int(totals["n"]), int(totals["d"])
     result.status = Status.SUCCEEDED
