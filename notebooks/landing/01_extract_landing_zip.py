@@ -18,7 +18,7 @@
 # MAGIC └── error/                               <- files that failed the file checks (Phase 4.2)
 # MAGIC ```
 # MAGIC
-# MAGIC **Safe to re-run:** files that already exist with the same size in `raw/` or `archive/` are skipped.
+# MAGIC **Safe to re-run:** files that already exist with the same size in `raw/`, `archive/` (loaded) or `error/` (rejected) are skipped.
 # MAGIC **Daily deliveries:** set `zip_path` to the delivery zip, e.g. `_uploads/retail_pos_delivery_20260108.zip`
 # MAGIC (built with `python -m data_generator.delivery --day 8`).
 # MAGIC
@@ -68,6 +68,10 @@ def extract_landing_zip(zip_path: str, target_root: str, overwrite: bool = False
                 continue
             if not overwrite and os.path.exists(archived) and os.path.getsize(archived) == info.file_size:
                 stats["skipped_already_archived"] += 1   # loaded earlier - do not deliver it again
+                continue
+            rejected = f"{target_root}/error/{name.split('/', 1)[1]}"
+            if not overwrite and os.path.exists(rejected) and os.path.getsize(rejected) == info.file_size:
+                stats["skipped_already_rejected"] += 1   # failed the file checks earlier - keep it in error/
                 continue
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with zf.open(info) as src, open(dest, "wb") as dst:
