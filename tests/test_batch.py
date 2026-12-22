@@ -43,3 +43,27 @@ def test_lazy_batch_allocates_only_when_used_and_only_once():
     assert lazy.batch_id is None and calls == []          # no new records -> nothing allocated
     assert lazy() == 10003 and lazy() == 10003            # first object with new files allocates
     assert calls == ["r1"] and lazy.batch_id == 10003     # ... exactly once per run
+
+
+def test_lazy_batch_release_only_when_new_and_unused(monkeypatch):
+    from retail_insights.framework import batch as b
+    released = []
+    monkeypatch.setattr(b, "release_batch_if_unused", lambda spark, cfg, bid: released.append(bid) or True)
+    lazy = b.LazyBatch(None, None, RunContext.from_params(run_id="r"),
+                       allocator=lambda s, c, x: b.Batch(10004, x.run_id, True))
+    assert lazy.release_if_unused() is False                     # nothing allocated -> nothing to release
+    lazy()
+    assert lazy.release_if_unused() is True and released == [10004] and lazy.batch_id is None
+    again = b.LazyBatch(None, None, RunContext.from_params(run_id="r"),
+                        allocator=lambda s, c, x: b.Batch(10004, x.run_id, False))
+    again()
+    assert again.release_if_unused() is False                   # an existing batch is never released here
+
+
+def test_delivery_zip_contains_only_that_day(tmp_path):
+    import zipfile
+    from data_generator.delivery import build_delivery
+    zip_path, csv_path, files = build_delivery(1, tmp_path)
+    names = zipfile.ZipFile(zip_path).namelist()
+    assert names and all("load_type=incremental/load_date=2026-01-01/" in n for n in names)
+    assert len(names) == len(files) and csv_path.exists()

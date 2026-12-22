@@ -14,7 +14,9 @@ Batches:
     * Rows of earlier batches are never replaced: each batch's rows stay with their lh_batch_id.
     * reload_all is the only exception: an explicit rebuild of the table from every valid file.
 
-A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again.
+A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again; after the
+load it is moved raw/ -> archive/ (archive_loaded_files). A rebuild (empty table or reload_all) reads the
+files in raw/ and archive/.
 If a file fails after its retries, the object's later files are not loaded, so deliveries are
 never applied out of order.
 """
@@ -26,7 +28,7 @@ from typing import TYPE_CHECKING, Callable, Iterable
 
 from .config import FrameworkConfig, ObjectConfig
 from .execution import ExecutionLogger, Layer, Status
-from .landing import LandingFile
+from .landing import LandingFile, delivery_order, move_to_archive
 from .pipeline import LoadOutcome, run_object_load
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
@@ -41,8 +43,28 @@ if TYPE_CHECKING:  # pragma: no cover
 
 # ---------------------------------------------------------------------------- pure helpers
 def pending_files(files: Iterable[LandingFile], loaded: set[str], reload: bool = False) -> list[LandingFile]:
-    """Files still to load, keeping delivery order."""
-    return [f for f in files if reload or f.rel_path not in loaded]
+    """Files still to load, keeping delivery order (identity = path under raw/, also for archived files).
+
+    Archived files are only used for a rebuild (reload=True): they were loaded already.
+    """
+    unique: dict[str, LandingFile] = {}
+    for f in files:                       # same delivery in raw/ and archive/ -> keep the raw/ copy
+        if f.raw_rel_path not in unique or f.area == "raw":
+            unique[f.raw_rel_path] = f
+    files = delivery_order(list(unique.values()))
+    if reload:
+        return files
+    return [f for f in files if f.area == "raw" and f.raw_rel_path not in loaded]
+
+
+def archive_loaded_files(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
+                         files: Iterable[LandingFile]) -> dict[str, str]:
+    """Move files in raw/ that are loaded (SUCCEEDED in execution_log) to archive/. Returns rel_path -> dest.
+
+    A file that failed stays in raw/, so the next run picks it up again (recovery).
+    """
+    loaded = loaded_files(spark, cfg, obj)
+    return {f.rel_path: move_to_archive(cfg, f) for f in files if f.area == "raw" and f.raw_rel_path in loaded}
 
 
 def loaded_files(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig) -> set[str]:
@@ -200,17 +222,17 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
             ex.watermark_after = stats["wm"] if mode == DeliveryMode.INCREMENTAL else None
             ex.message = f"{mode} delivery -> {stage_table} batch {batch_id} ({'rebuild' if replace else 'append'})"
-            written[f.rel_path] = ex.counts.inserted
+            written[f.raw_rel_path] = ex.counts.inserted
 
         outcome = run_object_load(spark, cfg, ctx, obj, layer=Layer.STAGE, work=work,
-                                  load_type=f.load_type, load_date=f.load_date, source_file=f.rel_path)
+                                  load_type=f.load_type, load_date=f.load_date, source_file=f.raw_rel_path)
         result.outcomes.append(outcome)
         if outcome.status != Status.SUCCEEDED:
             result.status = Status.FAILED
             result.message = f"stopped at {f.file_name}: {outcome.message}"
             return result
         result.files_loaded += 1
-        row_offset += written[f.rel_path]
+        row_offset += written[f.raw_rel_path]
 
     totals = spark.sql(f"SELECT count(*) n, count_if(lh_delete_flag) d FROM {stage_table} WHERE lh_batch_id = :b",
                        args={"b": batch_id}).first()

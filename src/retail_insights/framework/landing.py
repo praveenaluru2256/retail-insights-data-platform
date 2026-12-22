@@ -57,6 +57,19 @@ class LandingFile:
         return not self.failures
 
     @property
+    def area(self) -> str:
+        """raw | archive | error - the top folder the file currently sits in."""
+        return self.rel_path.split("/", 1)[0]
+
+    @property
+    def raw_rel_path(self) -> str:
+        """Stable identity of the delivery: its path under raw/, wherever the file sits now.
+
+        execution_log.source_file stores this, so a file is still recognised after it is archived.
+        """
+        return self.rel_path if self.area == "raw" else "raw/" + self.rel_path.split("/", 1)[1]
+
+    @property
     def load_date(self) -> date | None:
         try:
             return date.fromisoformat(self.load_date_text) if self.load_date_text else None
@@ -71,10 +84,8 @@ def _partition_value(parts: list[str], key: str) -> str | None:
     return None
 
 
-def discover_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[LandingFile]:
-    """All files under the object's landing folder, oldest delivery first (full before incremental)."""
+def _walk(cfg: FrameworkConfig, obj: ObjectConfig, base: str) -> list[LandingFile]:
     root = cfg.landing_root.rstrip("/")
-    base = obj.landing_path(cfg)
     found: list[LandingFile] = []
     if not os.path.isdir(base):
         return found
@@ -90,8 +101,28 @@ def discover_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[LandingFile]
                 load_date_text=_partition_value(parts, "load_date"),
                 file_name=name, size=st.st_size, modified_at=datetime.fromtimestamp(st.st_mtime),
             ))
+    return found
+
+
+def delivery_order(files: list[LandingFile]) -> list[LandingFile]:
+    """Oldest delivery first; on the same day the full file before incremental files."""
     order = {"full": 0, "incremental": 1}
-    return sorted(found, key=lambda f: (f.load_date_text or "", order.get(f.load_type or "", 2), f.file_name))
+    return sorted(files, key=lambda f: (f.load_date_text or "", order.get(f.load_type or "", 2), f.file_name))
+
+
+def discover_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[LandingFile]:
+    """All files waiting in the object's raw/ folder, oldest delivery first (full before incremental)."""
+    return delivery_order(_walk(cfg, obj, obj.landing_path(cfg)))
+
+
+def _area_base(cfg: FrameworkConfig, obj: ObjectConfig, prefix: str) -> str:
+    sub = obj.landing_subpath.split("/", 1)[1] if obj.landing_subpath.startswith("raw/") else obj.landing_subpath
+    return f"{cfg.landing_root.rstrip('/')}/{prefix}/{sub}"
+
+
+def discover_archived_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[LandingFile]:
+    """Files already loaded and moved to archive/ (used to rebuild an empty or reloaded stage table)."""
+    return delivery_order(_walk(cfg, obj, _area_base(cfg, obj, cfg.archive_prefix)))
 
 
 def _real_date(yyyymmdd: str) -> date | None:
@@ -152,20 +183,37 @@ def validate_file(obj: ObjectConfig, f: LandingFile, today: date | None = None) 
     return sorted(fails, key=lambda x: x.check)
 
 
+def _target_path(cfg: FrameworkConfig, f: LandingFile, prefix: str) -> str:
+    """raw/<...> -> <prefix>/<...> keeping the full sub-path."""
+    sub = f.rel_path.split("/", 1)[1] if f.area in ("raw", "archive", "error") else f.rel_path
+    return f"{cfg.landing_root.rstrip('/')}/{prefix}/{sub}"
+
+
+def _move(cfg: FrameworkConfig, f: LandingFile, prefix: str) -> str:
+    dest = _target_path(cfg, f, prefix)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        os.remove(dest)          # a re-delivered file replaces the earlier copy
+    shutil.move(f.path, dest)
+    return dest
+
+
 def error_path(cfg: FrameworkConfig, f: LandingFile) -> str:
-    """raw/<...> -> error/<...> keeping the full sub-path."""
-    sub = f.rel_path.split("/", 1)[1] if f.rel_path.startswith("raw/") else f.rel_path
-    return f"{cfg.landing_root.rstrip('/')}/{cfg.error_prefix}/{sub}"
+    return _target_path(cfg, f, cfg.error_prefix)
 
 
 def move_to_error(cfg: FrameworkConfig, f: LandingFile) -> str:
     """Move a rejected file to error/ (overwrites an earlier copy with the same path)."""
-    dest = error_path(cfg, f)
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    if os.path.exists(dest):
-        os.remove(dest)
-    shutil.move(f.path, dest)
-    return dest
+    return _move(cfg, f, cfg.error_prefix)
+
+
+def archive_path(cfg: FrameworkConfig, f: LandingFile) -> str:
+    return _target_path(cfg, f, cfg.archive_prefix)
+
+
+def move_to_archive(cfg: FrameworkConfig, f: LandingFile) -> str:
+    """Move a successfully loaded file from raw/ to archive/ (same sub-path)."""
+    return _move(cfg, f, cfg.archive_prefix)
 
 
 @dataclass
@@ -202,8 +250,13 @@ def log_rejected_files(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCont
     return rows
 
 
-def s3_mirror_commands(cfg: FrameworkConfig, bucket: str, result: ValidationResult) -> list[str]:
-    """aws CLI commands that apply the same raw/ -> error/ moves in S3 (run in CloudShell)."""
+def s3_move_commands(cfg: FrameworkConfig, bucket: str, moved: dict[str, str]) -> list[str]:
+    """aws CLI commands that apply the same moves in S3 (run in CloudShell). moved: rel_path -> abs dest."""
     root = cfg.landing_root.rstrip("/") + "/"
     return [f"aws s3 mv s3://{bucket}/{src} s3://{bucket}/{dst.replace(root, '', 1)}"
-            for src, dst in result.moved.items()]
+            for src, dst in moved.items()]
+
+
+def s3_mirror_commands(cfg: FrameworkConfig, bucket: str, result: ValidationResult) -> list[str]:
+    """aws CLI commands that apply the same raw/ -> error/ moves in S3 (run in CloudShell)."""
+    return s3_move_commands(cfg, bucket, result.moved)
