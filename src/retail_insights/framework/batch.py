@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig
+from .schema_evolution import ColumnSpec
 from .run_context import RunContext
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -24,18 +25,23 @@ if TYPE_CHECKING:  # pragma: no cover
 FIRST_BATCH_ID = 10001
 LAST_BATCH_ID = 99999
 
-BATCH_LOG_DDL = """
-CREATE TABLE IF NOT EXISTS {table} (
-  batch_id     INT        NOT NULL COMMENT '5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id',
-  run_id       STRING     NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
-  job_id       STRING              COMMENT 'Databricks job id, NULL for interactive runs',
-  task_key     STRING              COMMENT 'Databricks task key, NULL for interactive runs',
-  executed_by  STRING              COMMENT 'User or service principal that started the run',
-  created_at   TIMESTAMP  NOT NULL COMMENT 'When the batch id was allocated',
-  CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
+BATCH_LOG_COMMENT = "One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)"
+BATCH_LOG_COLUMNS = [
+    ColumnSpec("batch_id", "INT NOT NULL",
+               "5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id"),
+    ColumnSpec("run_id", "STRING NOT NULL",
+               "Workflow / notebook run id the batch belongs to (= execution_log.run_id)"),
+    ColumnSpec("job_id", "STRING", "Databricks job id, NULL for interactive runs"),
+    ColumnSpec("task_key", "STRING", "Databricks task key, NULL for interactive runs"),
+    ColumnSpec("executed_by", "STRING", "User or service principal that started the run"),
+    ColumnSpec("created_at", "TIMESTAMP NOT NULL", "When the batch id was allocated"),
+]
+BATCH_LOG_DDL = (
+    "\nCREATE TABLE IF NOT EXISTS {table} (\n"
+    + "".join(f"  {c.name:<12} {c.data_type:<18} COMMENT '{c.comment}',\n" for c in BATCH_LOG_COLUMNS)
+    + "  CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)\n)\n"
+    + f"COMMENT '{BATCH_LOG_COMMENT}'\n"
 )
-COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)'
-"""
 
 
 def next_batch_id(current_max: int | None) -> int:
@@ -56,7 +62,13 @@ class Batch:
 
 
 def ensure_batch_log(spark: "SparkSession", cfg: FrameworkConfig) -> None:
-    spark.sql(BATCH_LOG_DDL.format(table=cfg.table("batch_log")))
+    """Create metadata.batch_log if missing and keep its descriptions identical to the DDL."""
+    from .schema_evolution import sync_column_comments
+
+    table = cfg.table("batch_log")
+    spark.sql(BATCH_LOG_DDL.format(table=table))
+    spark.sql(f"COMMENT ON TABLE {table} IS '{BATCH_LOG_COMMENT}'")
+    sync_column_comments(spark, table, BATCH_LOG_COLUMNS)
 
 
 def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext) -> Batch:
