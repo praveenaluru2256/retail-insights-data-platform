@@ -69,6 +69,9 @@ added = ensure_columns(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUM
 print("object_config columns added:", added or "none (already up to date)")
 added = ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 print("execution_log columns added:", added or "none (already up to date)")
+# Keep column descriptions of upgraded metadata tables identical to sql/metadata/01_create_metadata_tables.sql
+sync_column_comments(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
+sync_column_comments(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 ensure_batch_log(spark, cfg)
 print(f"batch log: {cfg.table('batch_log')} (5-digit lh_batch_id per run)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))

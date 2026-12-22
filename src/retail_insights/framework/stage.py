@@ -58,7 +58,7 @@ def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
 # LH columns used in the Stage layer, always the FIRST columns of every stage table, in this order.
 LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("lh_row_id", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; continues across batches"),
-    ColumnSpec("lh_batch_id", "INT", "5-digit batch number, one per pipeline run (10001, 10002, ...); see metadata.batch_log"),
+    ColumnSpec("lh_batch_id", "INT", "5-digit batch number of the run that loaded the row (10001, 10002, ...); see metadata.batch_log"),
     ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
     ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
     ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),

@@ -5,7 +5,8 @@
 -- Expected values come from data_generator/_metadata/files.csv (seed 42), excluding the 5 bad files.
 -- =============================================================
 
--- 1. Rows per stage table vs the source files. Expected: every row status = OK (10 rows, 66,241 total).
+-- 1. Rows per stage table vs the source files. Expected after the first batch (10001): every row
+--    status = OK (10 rows, 66,241 total). Later batches append rows, so filter on lh_batch_id = 10001.
 WITH expected(object_name, exp_rows, exp_deletes) AS (
   VALUES ('suppliers', 43, 0), ('stores', 27, 0), ('promotions', 26, 0), ('products', 337, 2),
          ('customers', 2171, 3), ('orders', 12621, 9), ('order_items', 28107, 20), ('payments', 12373, 9),
@@ -29,7 +30,8 @@ FROM expected e JOIN actual a USING (object_name)
 ORDER BY e.object_name;
 
 -- 2. LH columns are populated and lh_row_id is 1..n with no gaps or duplicates (customers).
---    Expected: one row; rows = max_row_id, distinct_row_ids = rows, all null counts 0, one batch.
+--    Expected: one row; rows = max_row_id, distinct_row_ids = rows, all null counts 0;
+--    batches = number of batches loaded so far (1 after the first load).
 SELECT count(*) AS rows, max(lh_row_id) AS max_row_id, count(DISTINCT lh_row_id) AS distinct_row_ids,
        count(DISTINCT lh_batch_id) AS batches,
        count_if(lh_batch_id IS NULL OR lh_source_row_num IS NULL OR lh_source_system IS NULL
