@@ -89,3 +89,25 @@ SELECT 'customers' AS tbl, min(c.lh_batch_id) AS lh_batch_id, length(cast(min(c.
        count(DISTINCT c.lh_batch_id) AS batches, max(b.run_id) AS run_id
 FROM retail_insights.stage_salesforce.customers c
 LEFT JOIN retail_insights.metadata.batch_log b ON b.batch_id = c.lh_batch_id;
+
+-- 10. Business column standard in every stage table.
+--     Expected (a): 0 rows - no updated_at / cdc_op / cdc_ts left.
+SELECT table_schema, table_name, column_name
+FROM retail_insights.information_schema.columns
+WHERE table_schema LIKE 'stage\\_%' AND column_name IN ('updated_at', 'cdc_op', 'cdc_ts');
+
+--     Expected (b): 10 rows, every one with position_ok = true (systemmodifieddate right before lastmodifieddate).
+SELECT table_schema, table_name,
+       max(CASE WHEN column_name = 'systemmodifieddate' THEN ordinal_position END) AS systemmodifieddate_pos,
+       max(CASE WHEN column_name = 'lastmodifieddate'   THEN ordinal_position END) AS lastmodifieddate_pos,
+       max(CASE WHEN column_name = 'systemmodifieddate' THEN ordinal_position END) + 1
+         = max(CASE WHEN column_name = 'lastmodifieddate' THEN ordinal_position END) AS position_ok
+FROM retail_insights.information_schema.columns
+WHERE table_schema LIKE 'stage\\_%'
+GROUP BY ALL ORDER BY ALL;
+
+--     Expected (c): values - systemmodifieddate = source cdc_ts on change rows, = lastmodifieddate on baseline rows.
+SELECT customer_id, lh_delete_flag, lh_src_change_dts, systemmodifieddate, lastmodifieddate
+FROM retail_insights.stage_salesforce.customers
+WHERE lh_row_id IN (1, 2, 2006, 2007) OR lh_delete_flag
+ORDER BY lh_row_id;

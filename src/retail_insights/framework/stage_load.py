@@ -28,7 +28,10 @@ from .landing import LandingFile
 from .pipeline import LoadOutcome, run_object_load
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
-from .stage import LH_STAGE_COLUMN_NAMES, DeliveryMode, resolve_delivery_mode
+from .stage import (
+    LH_STAGE_COLUMN_NAMES, DeliveryMode, business_column_comment, resolve_delivery_mode, stage_business_columns,
+    stage_column_sources,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
@@ -73,7 +76,11 @@ def read_as_delivered(spark: "SparkSession", path: str, fmt: str) -> "DataFrame"
 
 def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, delivery_mode: str,
                    business_columns: list[str], row_offset: int = 0) -> "DataFrame":
-    """Return the stage layout: 9 LH columns first, then business columns (missing ones NULL)."""
+    """Return the stage layout: 9 LH columns first, then business columns (missing ones NULL).
+
+    LH values are derived from the raw source columns (cdc_op, cdc_ts, updated_at) before the
+    business column standard renames / drops them (see stage.stage_business_columns).
+    """
     from pyspark.sql import functions as F
 
     present = set(df.columns)
@@ -96,7 +103,14 @@ def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, deliver
         F.lit(delivery_mode).alias("lh_delivery_mode"),
         F.current_timestamp().alias("lh_loaded_dts"),
     ]
-    biz = [F.col(f"`{c}`") if c in present else F.lit(None).cast("string").alias(c) for c in business_columns]
+    def business(col: str):
+        sources = [src for src in stage_column_sources(col) if src in present]
+        if not sources:
+            return F.lit(None).cast("string").alias(col)
+        expr = F.col(f"`{sources[0]}`") if len(sources) == 1 else F.coalesce(*[F.col(f"`{x}`") for x in sources])
+        return expr.cast("string").alias(col)
+
+    biz = [business(c) for c in business_columns]
     out = df.select(*lh, *biz)
     assert out.columns[: len(LH_STAGE_COLUMN_NAMES)] == LH_STAGE_COLUMN_NAMES
     return out
@@ -146,10 +160,11 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
 
         def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, first: bool = first) -> None:
             raw = read_as_delivered(spark, f.path, obj.source_format)
-            new_cols = [c for c in raw.columns if c != "_src_row_num" and c not in business_columns]
+            wanted = stage_business_columns([c for c in raw.columns if c != "_src_row_num"])
+            new_cols = [c for c in wanted if c not in business_columns]
             if new_cols:  # schema drift: add at the end, LH block stays first
                 ensure_columns(spark, stage_table,
-                               [ColumnSpec(c, "STRING", "Business column (as delivered)") for c in new_cols])
+                               [ColumnSpec(c, "STRING", business_column_comment(c)) for c in new_cols])
                 business_columns.extend(new_cols)
             df = add_lh_columns(raw, obj, batch_id=batch_id, delivery_mode=mode,
                                 business_columns=business_columns, row_offset=row_offset)

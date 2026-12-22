@@ -57,6 +57,23 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-016 – Stage business column standard (lastmodifieddate / systemmodifieddate, no CDC columns)
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
+
+**Decision.** Every stage table renames `updated_at` to `lastmodifieddate`, adds
+`systemmodifieddate` (source `cdc_ts`, else `updated_at`) directly before it, and drops the
+source CDC columns `cdc_op` and `cdc_ts`. Applied in the stage load; source files are unchanged.
+
+**Why.** One naming convention for audit timestamps across all source systems, matching the
+familiar Salesforce pair `LastModifiedDate` / `SystemModstamp`. The CDC columns are pipeline
+metadata, not business data: their information is kept in the LH columns (`lh_delete_flag`,
+`lh_src_change_dts`) and in `systemmodifieddate`, so nothing is lost by removing them.
+
+**Note.** Stage is no longer byte-for-byte "as delivered" for these columns; every other business
+column still is. Renames/drops are not additive, so setup rebuilds the tables and the load refills them.
+
+---
+
 ## ADR-015 – 5-digit batch ids for lh_batch_id
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
 

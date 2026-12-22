@@ -70,6 +70,48 @@ LH_STAGE_COLUMNS: list[ColumnSpec] = [
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 
 
+# ---------------------------------------------------------------------------- business column standard
+# Applied to every stage table on load. The source files are not changed.
+#   updated_at            -> lastmodifieddate        (rename)
+#   systemmodifieddate    =  cdc_ts, else updated_at (new, placed right before lastmodifieddate)
+#   cdc_op, cdc_ts        -> dropped from business columns; their information lives in
+#                            lh_delete_flag (cdc_op = D) and lh_src_change_dts (cdc_ts)
+STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "lastmodifieddate"}
+STAGE_DROPPED_COLUMNS: tuple[str, ...] = ("cdc_op", "cdc_ts")
+SYSTEM_MODIFIED_COLUMN = "systemmodifieddate"
+SYSTEM_MODIFIED_SOURCES: tuple[str, ...] = ("cdc_ts", "updated_at")   # first non-null wins
+LAST_MODIFIED_COLUMN = "lastmodifieddate"
+
+
+def stage_business_columns(source_columns: list[str]) -> list[str]:
+    """Stage business columns for the given source columns, in order.
+
+    Drops the CDC columns, renames updated_at, and inserts systemmodifieddate right before
+    lastmodifieddate (at the end when the source has no updated_at but has a CDC timestamp).
+    """
+    out: list[str] = []
+    has_system_source = any(c in source_columns for c in SYSTEM_MODIFIED_SOURCES)
+    for col in source_columns:
+        if col in STAGE_DROPPED_COLUMNS or col == SYSTEM_MODIFIED_COLUMN:
+            continue
+        name = STAGE_COLUMN_RENAMES.get(col, col)
+        if name == LAST_MODIFIED_COLUMN and has_system_source and SYSTEM_MODIFIED_COLUMN not in out:
+            out.append(SYSTEM_MODIFIED_COLUMN)
+        if name not in out:
+            out.append(name)
+    if has_system_source and SYSTEM_MODIFIED_COLUMN not in out:
+        out.append(SYSTEM_MODIFIED_COLUMN)
+    return out
+
+
+def stage_column_sources(stage_column: str) -> tuple[str, ...]:
+    """Source column(s) a stage business column is read from (first non-null wins)."""
+    if stage_column == SYSTEM_MODIFIED_COLUMN:
+        return SYSTEM_MODIFIED_SOURCES
+    reverse = {v: k for k, v in STAGE_COLUMN_RENAMES.items()}
+    return (reverse.get(stage_column, stage_column),)
+
+
 def _list_data_files(root: str) -> list[str]:
     out = []
     for dirpath, _, files in os.walk(root):
@@ -126,7 +168,7 @@ class StageTableSpec:
         return [*LH_STAGE_COLUMN_NAMES, *self.business_columns]
 
     def business_column_specs(self) -> list[ColumnSpec]:
-        return [ColumnSpec(c, "STRING", "Business column (as delivered)") for c in self.business_columns]
+        return [ColumnSpec(c, "STRING", business_column_comment(c)) for c in self.business_columns]
 
     def create_ddl(self, obj: ObjectConfig) -> str:
         cols = ",\n  ".join(c.ddl() for c in [*LH_STAGE_COLUMNS, *self.business_column_specs()])
@@ -139,6 +181,31 @@ class StageTableSpec:
             f"'retail_insights.source_system' = '{obj.source_system}', "
             f"'retail_insights.delivery_mode' = '{table_delivery_mode(obj)}')"
         )
+
+
+def business_column_comment(column: str) -> str:
+    if column == SYSTEM_MODIFIED_COLUMN:
+        return "When the source system last modified the record (source cdc_ts, else updated_at)"
+    if column == LAST_MODIFIED_COLUMN:
+        return "When the record was last modified in the source (source column updated_at)"
+    return "Business column (as delivered)"
+
+
+def layout_needs_rebuild(spark, table: str, spec: "StageTableSpec") -> list[str]:
+    """Reasons the existing table cannot be evolved in place (empty = OK or additive only).
+
+    Additive = the existing columns are exactly the leading columns of the spec (new ones go at
+    the end). Renames, drops, re-ordering or LH type changes need a rebuild; stage only holds
+    reloadable copies of landing files, so that is safe.
+    """
+    actual = [f.name for f in spark.table(table).schema.fields]
+    reasons = [f"LH type change {t}" for t in lh_type_mismatches(spark, table)]
+    if actual != spec.all_columns[: len(actual)]:
+        removed = [c for c in actual if c not in spec.all_columns]
+        added = [c for c in spec.all_columns if c not in actual]
+        reasons.append(f"column layout change (removed {removed}, added {added})" if removed or added
+                       else "column order change")
+    return reasons
 
 
 def lh_type_mismatches(spark, table: str) -> list[str]:
@@ -154,4 +221,4 @@ def lh_type_mismatches(spark, table: str) -> list[str]:
 
 def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:
     return StageTableSpec(cfg.qualify(obj.stage_table or f"{stage_schema_name(obj.source_system)}.{obj.object_name}"),
-                          discover_business_columns(cfg, obj))
+                          stage_business_columns(discover_business_columns(cfg, obj)))

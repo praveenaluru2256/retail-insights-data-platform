@@ -9,7 +9,9 @@
 # MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
 # MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
 # MAGIC 3. Create one stage table per active object: the 9 **LH columns first**, then the
-# MAGIC    **business columns as delivered (STRING)** in source order.
+# MAGIC    **business columns (STRING)** in source order, with the stage column standard applied:
+# MAGIC    `updated_at` → `lastmodifieddate`, new `systemmodifieddate` just before it, `cdc_op` / `cdc_ts` removed
+# MAGIC    (their values live in `lh_delete_flag` / `lh_src_change_dts`).
 # MAGIC
 # MAGIC Business columns are read from the landing files themselves (CSV header, first JSON line, Parquet schema),
 # MAGIC so the stage table always matches what the source sends. **Safe to re-run.**
@@ -51,7 +53,7 @@ from retail_insights.framework import ensure_batch_log  # noqa: E402
 from retail_insights.framework.schema_evolution import (  # noqa: E402
     EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
 )
-from retail_insights.framework.stage import lh_type_mismatches  # noqa: E402
+from retail_insights.framework.stage import layout_needs_rebuild  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print("repo root:", REPO_ROOT)
@@ -98,9 +100,9 @@ for obj in objects:
     spec = stage_table_spec(cfg, obj)
     if RECREATE:
         spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
-    elif spark.catalog.tableExists(spec.table) and (changed := lh_type_mismatches(spark, spec.table)):
-        # Non-additive LH change (e.g. lh_batch_id STRING -> INT): rebuild; the next load refills it.
-        print(f"{spec.table}: LH type change {changed} -> recreating (reloaded by 02_load_stage)")
+    elif spark.catalog.tableExists(spec.table) and (changed := layout_needs_rebuild(spark, spec.table, spec)):
+        # Non-additive change (rename / drop / LH type): rebuild; 02_load_stage refills the empty table.
+        print(f"{spec.table}: {'; '.join(changed)} -> recreating (reloaded by 02_load_stage)")
         spark.sql(f"DROP TABLE {spec.table}")
     spark.sql(spec.create_ddl(obj))
     # Existing table + new source column (schema drift) -> add it, never drop anything

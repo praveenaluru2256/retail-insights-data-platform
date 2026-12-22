@@ -17,8 +17,9 @@ WHERE is_active
 ORDER BY load_order, object_id;
 
 -- 3. Ten stage tables, each with business columns + exactly 9 LH columns
---    Expected business columns (incl. cdc_op, cdc_ts): suppliers 13, stores 15, promotions 12,
---    products 15, customers 18, orders 16, order_items 12, payments 11, returns 14, inventory 11
+--    Expected business columns (standard applied: no updated_at / cdc_op / cdc_ts; with
+--    systemmodifieddate + lastmodifieddate): suppliers 12, stores 14, promotions 11, products 14,
+--    customers 17, orders 15, order_items 11, payments 10, returns 13, inventory 10
 SELECT table_name,
        count_if(NOT startswith(column_name, 'lh_')) AS business_columns,
        count_if(startswith(column_name, 'lh_'))     AS lh_columns,

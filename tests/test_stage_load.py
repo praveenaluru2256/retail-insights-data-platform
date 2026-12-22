@@ -7,7 +7,7 @@ import pytest
 
 from retail_insights.framework.config import ObjectConfig
 from retail_insights.framework.landing import LandingFile
-from retail_insights.framework.stage import LH_STAGE_COLUMN_NAMES
+from retail_insights.framework.stage import LH_STAGE_COLUMN_NAMES, stage_business_columns
 from retail_insights.framework.stage_load import add_lh_columns, pending_files, read_as_delivered
 
 pyspark = pytest.importorskip("pyspark")
@@ -40,7 +40,8 @@ ROWS = pd.DataFrame({
     "cdc_op": ["I", "U", "D", "d"],
     "cdc_ts": ["2026-01-02T08:05:00", None, "2026-01-02T10:00:00", "2026-01-02T11:05:00"],
 })
-BUSINESS = ["customer_id", "email", "zip", "updated_at", "cdc_op", "cdc_ts", "loyalty_tier"]
+SOURCE = ["customer_id", "email", "zip", "updated_at", "cdc_op", "cdc_ts", "loyalty_tier"]
+BUSINESS = stage_business_columns(SOURCE)   # standard applied: rename, systemmodifieddate, CDC columns dropped
 
 
 @pytest.mark.parametrize("fmt", ["csv", "json", "parquet"])
@@ -83,6 +84,12 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
     assert [r[k]["lh_delete_flag"] for k in ("C001", "C002", "C003", "C004")] == [False, False, True, True]
     assert all(x["lh_loaded_dts"] is not None for x in r.values())
     assert r["C001"]["loyalty_tier"] is None            # column not in this file -> NULL
+    # business column standard
+    assert BUSINESS == ["customer_id", "email", "zip", "systemmodifieddate", "lastmodifieddate", "loyalty_tier"]
+    assert not {"updated_at", "cdc_op", "cdc_ts"} & set(out.columns)
+    assert r["C001"]["lastmodifieddate"] == "2026-01-02T08:00:00"       # = source updated_at
+    assert r["C001"]["systemmodifieddate"] == "2026-01-02T08:05:00"     # = source cdc_ts
+    assert r["C002"]["systemmodifieddate"] == "2026-01-02T09:30:00"     # cdc_ts NULL -> updated_at
 
 
 def test_full_file_without_cdc_columns(spark, tmp_path: Path):
@@ -96,7 +103,8 @@ def test_full_file_without_cdc_columns(spark, tmp_path: Path):
     assert rows[2]["lh_src_change_dts"] is None          # 'not-a-date' and no cdc_ts
     assert {x["lh_batch_id"] for x in rows} == {10002}
     assert dict(out.dtypes)["lh_batch_id"] == "int"
-    assert rows[0]["cdc_op"] is None and {x["lh_delivery_mode"] for x in rows} == {"FULL_SNAPSHOT"}
+    assert {x["lh_delivery_mode"] for x in rows} == {"FULL_SNAPSHOT"}
+    assert rows[0]["systemmodifieddate"] == rows[0]["lastmodifieddate"] == "2026-01-02T08:00:00"  # no cdc_ts
 
 
 def test_pending_files_skips_loaded_unless_reload():

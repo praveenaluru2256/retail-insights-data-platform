@@ -29,8 +29,8 @@ business columns as delivered:
 | 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `lh_source_file_name` | STRING | Source feed (object) the row came from; the exact file is in `metadata.execution_log.source_file` for the same `lh_batch_id` | `customers`, `products`, `orders` |
-| 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: `cdc_ts`, else `updated_at` | `2026-01-03 14:22:10` |
-| 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (`cdc_op = D`) | `false` |
+| 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
+| 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (source `cdc_op = D`) | `false` |
 | 8 | `lh_delivery_mode` | STRING | The table's single delivery mode: `FULL_SNAPSHOT` or `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `lh_loaded_dts` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
@@ -91,24 +91,38 @@ same system share a schema. The name comes from `object_config.stage_table`
 - All 10 sources send CDC feeds today, so all tables are `INCREMENTAL`. Switching a table to
   `FULL_SNAPSHOT` is a config change (plus the source sending complete extracts).
 
-## Business columns delivered by the sources
+## Business columns (stage column standard)
 
-Every object already carries its keys, audit timestamps and delta (change) columns:
+The sources deliver keys, `created_at`, `updated_at` and – in incremental files – the CDC columns
+`cdc_op` / `cdc_ts`. Every stage table applies one standard on load (source files are unchanged):
 
-| Object | Ids (PK first, then FKs) | Created / last modified | Delta columns |
-|---|---|---|---|
-| customers | customer_id | created_at, updated_at | cdc_op, cdc_ts |
-| products | product_id, supplier_id | created_at, updated_at | cdc_op, cdc_ts |
-| stores | store_id | created_at, updated_at | cdc_op, cdc_ts |
-| suppliers | supplier_id | created_at, updated_at | cdc_op, cdc_ts |
-| promotions | promotion_id | created_at, updated_at | cdc_op, cdc_ts |
-| orders | order_id, customer_id, store_id, promotion_id | created_at, updated_at | cdc_op, cdc_ts |
-| order_items | order_item_id, order_id, product_id | created_at, updated_at | cdc_op, cdc_ts |
-| payments | payment_id, order_id | created_at, updated_at | cdc_op, cdc_ts |
-| inventory | store_id + product_id | created_at, updated_at | cdc_op, cdc_ts |
-| returns | return_id, order_id, order_item_id, product_id, customer_id | created_at, updated_at | cdc_op, cdc_ts |
+| Source column | Stage column | Rule |
+|---|---|---|
+| `updated_at` | `lastmodifieddate` | rename |
+| `cdc_ts`, else `updated_at` | `systemmodifieddate` | new column, placed right before `lastmodifieddate` |
+| `cdc_op` | – | removed; `cdc_op = 'D'` → `lh_delete_flag = true` |
+| `cdc_ts` | – | removed; feeds `systemmodifieddate` and `lh_src_change_dts` |
 
-`cdc_op` / `cdc_ts` exist only in incremental files and are NULL for full snapshots.
+So `systemmodifieddate` is when the source system last touched the record (like Salesforce
+`SystemModstamp`) and `lastmodifieddate` is the record's own last-modified time (`LastModifiedDate`).
+On baseline (full) rows, which have no `cdc_ts`, the two are equal.
+
+| Table | Ids (PK first, then FKs) | Audit columns in stage |
+|---|---|---|
+| customers | customer_id | created_at, systemmodifieddate, lastmodifieddate |
+| products | product_id, supplier_id | created_at, systemmodifieddate, lastmodifieddate |
+| stores | store_id | created_at, systemmodifieddate, lastmodifieddate |
+| suppliers | supplier_id | created_at, systemmodifieddate, lastmodifieddate |
+| promotions | promotion_id | created_at, systemmodifieddate, lastmodifieddate |
+| orders | order_id, customer_id, store_id, promotion_id | created_at, systemmodifieddate, lastmodifieddate |
+| order_items | order_item_id, order_id, product_id | created_at, systemmodifieddate, lastmodifieddate |
+| payments | payment_id, order_id | created_at, systemmodifieddate, lastmodifieddate |
+| inventory | store_id + product_id | created_at, systemmodifieddate, lastmodifieddate |
+| returns | return_id, order_id, order_item_id, product_id, customer_id | created_at, systemmodifieddate, lastmodifieddate |
+
+The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPPED_COLUMNS`,
+`SYSTEM_MODIFIED_*`). The setup notebook rebuilds any table whose layout no longer matches
+(rename / drop is not additive) and the next load refills it.
 
 ## Stage behaviour
 
@@ -116,8 +130,7 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 - Holds **only the latest run**: each run replaces the table with its newly discovered files
   (Phase 4.3). History lives in `archive/` and, later, in Bronze.
 - Column order: the 9 LH columns first, then business columns generated from the landing files
-  (CSV header, first JSON line, Parquet schema) in source order. Columns that only appear in
-  incremental files (`cdc_op`, `cdc_ts`) are included and are NULL for full loads.
+  (CSV header, first JSON line, Parquet schema) in source order, with the column standard above.
 - Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
   table, so the LH block always stays first; columns are never dropped.
 
