@@ -26,7 +26,7 @@ LAST_BATCH_ID = 99999
 
 BATCH_LOG_DDL = """
 CREATE TABLE IF NOT EXISTS {table} (
-  batch_id     INT        NOT NULL COMMENT '5-digit batch number, one per pipeline run (10001, 10002, ...); = lh_batch_id',
+  batch_id     INT        NOT NULL COMMENT '5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id',
   run_id       STRING     NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
   job_id       STRING              COMMENT 'Databricks job id, NULL for interactive runs',
   task_key     STRING              COMMENT 'Databricks task key, NULL for interactive runs',
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS {table} (
   created_at   TIMESTAMP  NOT NULL COMMENT 'When the batch id was allocated',
   CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
 )
-COMMENT 'One row per pipeline run: maps the run id to its 5-digit batch id (lh_batch_id)'
+COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)'
 """
 
 

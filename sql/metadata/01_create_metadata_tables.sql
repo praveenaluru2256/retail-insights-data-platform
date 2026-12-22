@@ -5,10 +5,18 @@
 -- Where   : Databricks SQL Editor or notebooks/metadata/00_setup_metadata_framework.py
 -- Safe to re-run: yes (IF NOT EXISTS)
 --
+-- Tables: object_config, object_state, execution_log, error_log, notification_log, batch_log
+--
 -- Relationships (informational constraints, enforced by the framework):
 --   object_config 1──1 object_state
 --   object_config 1──* execution_log 1──* error_log
 --                                    1──* notification_log
+--   batch_log     1──* execution_log (batch_id)   - one 5-digit batch per run that loaded new records
+--
+-- Columns added after the first release are kept at the END of their table so a fresh deployment
+-- has the same column order as an upgraded one (upgrades: framework.schema_evolution.ensure_columns):
+--   object_config.delivery_mode, stage_table, change_ts_columns   (Phase 4.1)
+--   execution_log.batch_id                                        (Phase 4.3)
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
@@ -26,7 +34,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   landing_subpath           STRING         NOT NULL COMMENT 'Path under landing_root, e.g. raw/retail_pos/customers',
   file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
   primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
-  watermark_column          STRING                  COMMENT 'Column used for incremental watermark (cdc_ts / updated_at)',
+  watermark_column          STRING                  COMMENT 'Source column used for the record watermark (cdc_ts)',
   cdc_op_column             STRING                  COMMENT 'CDC operation column in incremental files (I/U/D)',
   cdc_delete_value          STRING                  COMMENT 'Value of cdc_op_column that means delete',
   bronze_table              STRING         NOT NULL COMMENT 'Target Bronze table (schema.table)',
@@ -44,7 +52,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
   delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL',
-  stage_table               STRING                  COMMENT 'Target Stage table (schema.table)',
+  stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
 )
@@ -76,13 +84,12 @@ COMMENT 'Framework state: watermarks and last run outcome per object';
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (one attempt of one object in one layer)',
   run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
-  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = lh_batch_id)',
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL,
   layer                     STRING         NOT NULL COMMENT 'STAGE | BRONZE | SILVER | GOLD',
   load_type                 STRING                  COMMENT 'full | incremental',
-  load_date                 DATE                    COMMENT 'load_date partition being processed',
-  source_file               STRING                  COMMENT 'File processed (Bronze) or source table (Silver/Gold)',
+  load_date                 DATE                    COMMENT 'load_date folder of the file being processed',
+  source_file               STRING                  COMMENT 'File processed (Stage, path under the landing volume) or source table (Bronze/Silver/Gold)',
   attempt                   INT            NOT NULL COMMENT '1 = first try; >1 = retry',
   status                    STRING         NOT NULL COMMENT 'RUNNING | SUCCEEDED | FAILED | SKIPPED',
   start_ts                  TIMESTAMP      NOT NULL,
@@ -91,7 +98,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   rows_read                 BIGINT,
   rows_inserted             BIGINT,
   rows_updated              BIGINT,
-  rows_deleted              BIGINT,
+  rows_deleted              BIGINT                  COMMENT 'Stage: rows the source flagged as deleted (lh_delete_flag)',
   rows_rejected             BIGINT,
   watermark_before          TIMESTAMP,
   watermark_after           TIMESTAMP,
@@ -99,6 +106,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   job_id                    STRING,
   task_key                  STRING,
   executed_by               STRING,
+  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = lh_batch_id); NULL when nothing was loaded',
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
   CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
@@ -153,10 +161,10 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.notification_log (
 COMMENT 'Framework notifications raised for failures, rejections and run summaries';
 
 -- -------------------------------------------------------------
--- 6. batch_log: one 5-digit batch id per pipeline run (10001, 10002, ...) = lh_batch_id
+-- 6. batch_log: one 5-digit batch id per run that loaded new records (10001, 10002, ...) = lh_batch_id
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
-  batch_id                  INT            NOT NULL COMMENT '5-digit batch number, one per pipeline run (10001, 10002, ...); = lh_batch_id',
+  batch_id                  INT            NOT NULL COMMENT '5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id',
   run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
   job_id                    STRING                  COMMENT 'Databricks job id, NULL for interactive runs',
   task_key                  STRING                  COMMENT 'Databricks task key, NULL for interactive runs',
@@ -164,4 +172,4 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
   created_at                TIMESTAMP      NOT NULL COMMENT 'When the batch id was allocated',
   CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
 )
-COMMENT 'One row per pipeline run: maps the run id to its 5-digit batch id (lh_batch_id)';
+COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)';
