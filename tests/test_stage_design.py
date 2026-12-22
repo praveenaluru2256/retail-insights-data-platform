@@ -195,8 +195,8 @@ class _DescSpark(_FakeSpark):
 
 def test_sync_column_comments_only_alters_changed_comments():
     from retail_insights.framework.schema_evolution import sync_column_comments
-    spark = _DescSpark({"lh_row_id": "Record sequence number 1, 2, 3 ... within the load", "lh_batch_id": "old"})
     from retail_insights.framework.stage import LH_STAGE_COLUMNS
+    spark = _DescSpark({"lh_row_id": LH_STAGE_COLUMNS[0].comment, "lh_batch_id": "old"})
     assert sync_column_comments(spark, "t", LH_STAGE_COLUMNS[:2]) == ["lh_batch_id"]
     assert spark.sqls[-1].startswith("ALTER TABLE t ALTER COLUMN `lh_batch_id` COMMENT")
 
