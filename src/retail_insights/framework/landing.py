@@ -1,4 +1,4 @@
-"""Landing files: discovery, the 8 file-level checks, and routing of bad files to error/.
+"""Landing files: discovery, the 9 file-level checks, and routing of bad files to error/.
 
 Expected layout (under FrameworkConfig.landing_root):
 
@@ -104,7 +104,7 @@ def _real_date(yyyymmdd: str) -> date | None:
 
 
 def validate_file(obj: ObjectConfig, f: LandingFile, today: date | None = None) -> list[CheckFailure]:
-    """Apply the 8 file-level checks. Returns every failed check (empty list = valid)."""
+    """Apply the 9 file-level checks. Returns every failed check (empty list = valid)."""
     today = today or date.today()
     fails: list[CheckFailure] = []
 
@@ -140,6 +140,15 @@ def validate_file(obj: ObjectConfig, f: LandingFile, today: date | None = None) 
     # 8. not empty
     if f.size == 0:
         fail(8, "File is empty (0 bytes)")
+    # 9. load_type fits the table's single delivery mode (FULL_SNAPSHOT tables accept only full files)
+    if f.load_type in LOAD_TYPES:
+        from .stage import accepts_load_type, table_delivery_mode
+        try:
+            if not accepts_load_type(obj, f.load_type):
+                fail(9, f"load_type={f.load_type} file cannot be loaded into a "
+                        f"{table_delivery_mode(obj)} table")
+        except ValueError as exc:  # unsupported delivery_mode in config
+            fail(9, str(exc))
     return sorted(fails, key=lambda x: x.check)
 
 

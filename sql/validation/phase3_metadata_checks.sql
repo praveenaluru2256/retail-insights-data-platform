@@ -4,7 +4,8 @@
 -- Where   : Databricks SQL Editor (Serverless Starter Warehouse)
 -- =============================================================
 
--- 1. Five metadata tables exist
+-- 1. Six metadata tables exist: batch_log, error_log, execution_log, notification_log,
+--    object_config, object_state
 SELECT table_name, comment
 FROM retail_insights.information_schema.tables
 WHERE table_schema = 'metadata'
@@ -48,3 +49,22 @@ SELECT object_name, layer, status, start_ts, rows_inserted, rows_updated, rows_d
 FROM retail_insights.metadata.execution_log
 QUALIFY row_number() OVER (PARTITION BY object_id, layer ORDER BY start_ts DESC) = 1
 ORDER BY object_name, layer;
+
+-- 7. Columns added after the first release are present (expect 4 rows):
+--    object_config.delivery_mode / stage_table / change_ts_columns, execution_log.batch_id
+SELECT table_name, column_name, data_type, comment
+FROM retail_insights.information_schema.columns
+WHERE table_schema = 'metadata'
+  AND ((table_name = 'object_config' AND column_name IN ('delivery_mode', 'stage_table', 'change_ts_columns'))
+    OR (table_name = 'execution_log' AND column_name = 'batch_id'))
+ORDER BY table_name, column_name;
+
+-- 8. batch_log: 5-digit ids, no gaps, one row per run (expect 0 rows)
+SELECT batch_id, run_id
+FROM (
+  SELECT batch_id, run_id,
+         row_number() OVER (ORDER BY batch_id)  AS seq,
+         count(*)     OVER (PARTITION BY run_id) AS rows_for_run
+  FROM retail_insights.metadata.batch_log
+)
+WHERE batch_id NOT BETWEEN 10001 AND 99999 OR batch_id <> 10000 + seq OR rows_for_run > 1;

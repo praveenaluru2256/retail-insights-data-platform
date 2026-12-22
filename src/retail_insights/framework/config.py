@@ -94,11 +94,19 @@ class ObjectConfig:
         else:
             data["change_ts_columns"] = list(data["change_ts_columns"])
         if not data.get("stage_table"):
-            data["stage_table"] = f"stage.{data['object_name']}"
+            data["stage_table"] = f"{stage_schema_name(data.get('source_system'))}.{data['object_name']}"
         return cls(**data)
 
     def landing_path(self, cfg: FrameworkConfig) -> str:
         return f"{cfg.landing_root.rstrip('/')}/{self.landing_subpath}"
+
+
+def stage_schema_name(source_system: str | None) -> str:
+    """Stage schema per system of record: SALESFORCE -> stage_salesforce, SAP_S4HANA -> stage_sap_s4hana."""
+    import re
+
+    system = re.sub(r"[^a-z0-9]+", "_", (source_system or "unknown").lower()).strip("_")
+    return f"stage_{system}"
 
 
 def load_object_configs(

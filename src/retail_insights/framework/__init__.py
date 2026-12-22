@@ -15,11 +15,15 @@ per-table logic:
     schema_evolution ensure_columns (additive ALTER TABLE)
     stage         LH columns, delivery modes, stage table DDL
     landing       file discovery, 8 file checks, error/ routing
+    stage_load    landing -> stage load with LH columns
+    batch         5-digit batch ids (metadata.batch_log)
 """
 
-from .config import FrameworkConfig, ObjectConfig, load_object_configs
+from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_schema_name
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
+from .batch import Batch, LazyBatch, allocate_batch, ensure_batch_log, next_batch_id
+from .stage_load import ObjectStageResult, add_lh_columns, load_object_to_stage, read_as_delivered
 from .landing import (
     LandingFile, ValidationResult, discover_files, log_rejected_files, s3_mirror_commands, validate_file,
     validate_object_files,
@@ -29,22 +33,28 @@ from .pipeline import LoadOutcome, run_object_load
 from .retry import RetryExhausted, run_with_retry
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
-from .stage import LH_STAGE_COLUMNS, DeliveryMode, resolve_delivery_mode, stage_table_spec
+from .stage import (
+    LH_STAGE_COLUMNS, DeliveryMode, accepts_load_type, resolve_delivery_mode, stage_table_spec,
+    table_delivery_mode,
+)
 from .sql_runner import run_sql_file, split_sql_statements
 from .state import get_state, mark_failure, mark_success
 
 __all__ = [
-    "FrameworkConfig", "ObjectConfig", "load_object_configs",
+    "FrameworkConfig", "ObjectConfig", "load_object_configs", "stage_schema_name",
     "ErrorType", "Severity", "log_error", "log_errors_df",
     "ExecutionLogger", "Layer", "Status",
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
     "validate_file", "validate_object_files",
+    "Batch", "LazyBatch", "allocate_batch", "ensure_batch_log", "next_batch_id",
+    "ObjectStageResult", "add_lh_columns", "load_object_to_stage", "read_as_delivered",
     "notify",
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",
     "RunContext",
     "ColumnSpec", "ensure_columns",
-    "LH_STAGE_COLUMNS", "DeliveryMode", "resolve_delivery_mode", "stage_table_spec",
+    "LH_STAGE_COLUMNS", "DeliveryMode", "accepts_load_type", "resolve_delivery_mode", "stage_table_spec",
+    "table_delivery_mode",
     "run_sql_file", "split_sql_statements",
     "get_state", "mark_failure", "mark_success",
 ]

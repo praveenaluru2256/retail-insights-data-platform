@@ -4,13 +4,13 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # Phase 4.2 – Find landing files and run the 8 file checks
+# MAGIC # Phase 4.2 – Find landing files and run the 9 file checks
 # MAGIC
 # MAGIC For every active object in `metadata.object_config`:
 # MAGIC
 # MAGIC 1. **Find** every file under `raw/retail_pos/<object>/load_type=…/load_date=…/`.
-# MAGIC 2. **Check** each file against the 8 file-level rules (name, entity, real date, date = folder,
-# MAGIC    load_date not in the future, load_type, format, not empty).
+# MAGIC 2. **Check** each file against the 9 file-level rules (name, entity, real date, date = folder,
+# MAGIC    load_date not in the future, load_type, format, not empty, load_type fits the table's delivery mode).
 # MAGIC 3. **Bad files** move to `error/<same sub-path>` and every failed rule is written to
 # MAGIC    `metadata.error_log` (`FILE_VALIDATION`, `FILE_CHECK_<n>`). One notification per object with rejects.
 # MAGIC 4. **Good files** stay in `raw/` for the Stage load (Phase 4.3).
