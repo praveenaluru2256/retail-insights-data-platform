@@ -130,6 +130,11 @@ def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
     ddl = spec.create_ddl(cust)
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage_salesforce.customers (")
     assert "'retail_insights.delivery_mode' = 'INCREMENTAL'" in ddl
+    # business column standard
+    biz = spec.business_columns
+    assert not {"updated_at", "cdc_op", "cdc_ts"} & set(biz)
+    assert biz.index("systemmodifieddate") + 1 == biz.index("lastmodifieddate")
+    assert "`systemmodifieddate` STRING" in ddl and "`lastmodifieddate` STRING" in ddl
     assert "`customer_id` STRING" in ddl and "`zip_code` STRING" in ddl
     assert "`lh_src_change_dts` TIMESTAMP" in ddl and "`lh_delete_flag` BOOLEAN" in ddl
     assert "`lh_row_id` BIGINT" in ddl
@@ -194,3 +199,23 @@ def test_sync_column_comments_only_alters_changed_comments():
     from retail_insights.framework.stage import LH_STAGE_COLUMNS
     assert sync_column_comments(spark, "t", LH_STAGE_COLUMNS[:2]) == ["lh_batch_id"]
     assert spark.sqls[-1].startswith("ALTER TABLE t ALTER COLUMN `lh_batch_id` COMMENT")
+
+
+@pytest.mark.parametrize("source,expected", [
+    (["id", "name", "created_at", "updated_at", "cdc_op", "cdc_ts"],
+     ["id", "name", "created_at", "systemmodifieddate", "lastmodifieddate"]),
+    (["id", "updated_at", "status"], ["id", "systemmodifieddate", "lastmodifieddate", "status"]),
+    (["id", "cdc_ts"], ["id", "systemmodifieddate"]),
+    (["id", "name"], ["id", "name"]),
+])
+def test_stage_business_column_standard(source, expected):
+    from retail_insights.framework.stage import stage_business_columns
+    assert stage_business_columns(source) == expected
+
+
+@pytest.mark.parametrize("name", sorted(ENTITY_FORMATS))
+def test_every_stage_table_follows_the_column_standard(landing, name):
+    spec = stage_table_spec(landing, obj(name))
+    biz = spec.business_columns
+    assert not {"updated_at", "cdc_op", "cdc_ts"} & set(biz)
+    assert biz.index("systemmodifieddate") + 1 == biz.index("lastmodifieddate")
