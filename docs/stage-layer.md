@@ -66,6 +66,10 @@ Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are d
 | 2nd | none | – (none created) | unchanged |
 | 3rd | 1 new customers file | 10002 | customers rows of 10001 kept + new rows with `lh_batch_id = 10002` |
 
+To restart numbering in dev (next load = 10001), run `notebooks/stage/90_reset_stage_batches.py`
+with `confirm_reset = RESET`: it empties the stage tables (reloaded from landing), clears
+`batch_log` and blanks old `execution_log.batch_id` values for STAGE.
+
 ```sql
 SELECT lh_batch_id, count(*) FROM retail_insights.stage_salesforce.customers GROUP BY lh_batch_id ORDER BY 1;
 SELECT * FROM retail_insights.metadata.batch_log ORDER BY batch_id;
