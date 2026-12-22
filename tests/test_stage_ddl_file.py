@@ -33,7 +33,7 @@ def test_stage_ddl_file_covers_every_seeded_object():
         assert f"CREATE TABLE IF NOT EXISTS retail_insights.{table} (" in sql
     assert sql.count("CREATE TABLE IF NOT EXISTS") == 10
     assert "`cdc_op`" not in sql and "`cdc_ts`" not in sql and "`updated_at`" not in sql
-    assert sql.count("`lh_batch_id` INT") == 10
+    assert sql.count("`LH_BATCH_ID` INT") == 10
 
 
 def test_setup_ddl_creates_every_stage_schema():

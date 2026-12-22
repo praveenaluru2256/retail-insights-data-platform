@@ -15,8 +15,9 @@ from retail_insights.framework.stage import (
     LH_STAGE_COLUMN_NAMES, DeliveryMode, discover_business_columns, stage_table_spec,
 )
 
-EXPECTED_LH = ["lh_row_id", "lh_batch_id", "lh_source_row_num", "lh_source_system", "lh_source_file_name",
-               "lh_src_change_dts", "lh_delete_flag", "lh_delivery_mode", "lh_loaded_dts"]
+EXPECTED_LH = ["LH_ROW_ID", "LH_BATCH_ID", "LH_SOURCE_ROW_NUM", "LH_SOURCE_SYSTEM", "LH_SOURCE_FILE_NAME",
+               "LH_SRC_CHANGE_DTS", "LH_DELETE_FLAG", "LH_DELIVERY_MODE", "LH_SOURCE_FILE_PATH", "LH_LOAD_DATE",
+               "LH_LOAD_TYPE", "LH_LOADED_DTS"]
 
 
 def test_seed_assigns_a_system_of_record_per_object():
@@ -88,10 +89,10 @@ def test_stage_schema_per_system_of_record(system, schema):
 def test_lh_columns_are_typed_as_agreed():
     from retail_insights.framework.stage import LH_STAGE_COLUMNS
     types = {c.name: c.data_type for c in LH_STAGE_COLUMNS}
-    assert types["lh_row_id"] == types["lh_source_row_num"] == "BIGINT"
-    assert types["lh_delete_flag"] == "BOOLEAN"
-    assert types["lh_batch_id"] == "INT"
-    assert types["lh_src_change_dts"] == types["lh_loaded_dts"] == "TIMESTAMP"
+    assert types["LH_ROW_ID"] == types["LH_SOURCE_ROW_NUM"] == "BIGINT"
+    assert types["LH_DELETE_FLAG"] == "BOOLEAN"
+    assert types["LH_BATCH_ID"] == "INT"
+    assert types["LH_SRC_CHANGE_DTS"] == types["LH_LOADED_DTS"] == "TIMESTAMP"
 
 
 def test_unknown_delivery_mode_is_rejected():
@@ -125,20 +126,22 @@ def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
     cust = obj("customers", source_system="SALESFORCE", stage_table="stage_salesforce.customers")
     spec = stage_table_spec(landing, cust)
     assert spec.table == "retail_insights.stage_salesforce.customers"
-    assert spec.all_columns[:9] == EXPECTED_LH
-    assert spec.all_columns[9] == "customer_id"
+    assert spec.all_columns[:12] == EXPECTED_LH
+    assert spec.all_columns[12] == "CUSTOMER_ID"
+    assert all(c == c.upper() for c in spec.all_columns)          # every header UPPER CASE
     ddl = spec.create_ddl(cust)
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage_salesforce.customers (")
     assert "'retail_insights.delivery_mode' = 'INCREMENTAL'" in ddl
     # business column standard
     biz = spec.business_columns
-    assert not {"updated_at", "cdc_op", "cdc_ts"} & set(biz)
-    assert biz.index("systemmodifieddate") + 1 == biz.index("lastmodifieddate")
-    assert "`systemmodifieddate` STRING" in ddl and "`lastmodifieddate` STRING" in ddl
-    assert "`customer_id` STRING" in ddl and "`zip_code` STRING" in ddl
-    assert "`lh_src_change_dts` TIMESTAMP" in ddl and "`lh_delete_flag` BOOLEAN" in ddl
-    assert "`lh_row_id` BIGINT" in ddl
-    assert ddl.index("`lh_loaded_dts`") < ddl.index("`customer_id`")
+    assert not {"UPDATED_AT", "CDC_OP", "CDC_TS"} & set(biz)
+    assert biz.index("SYSTEMMODIFIEDDATE") + 1 == biz.index("LASTMODIFIEDDATE")
+    assert "`SYSTEMMODIFIEDDATE` STRING" in ddl and "`LASTMODIFIEDDATE` STRING" in ddl
+    assert "`CUSTOMER_ID` STRING" in ddl and "`ZIP_CODE` STRING" in ddl
+    assert "`LH_LOAD_DATE` DATE" in ddl and "`LH_SOURCE_FILE_PATH` STRING" in ddl and "`LH_LOAD_TYPE` STRING" in ddl
+    assert "`LH_SRC_CHANGE_DTS` TIMESTAMP" in ddl and "`LH_DELETE_FLAG` BOOLEAN" in ddl
+    assert "`LH_ROW_ID` BIGINT" in ddl
+    assert ddl.index("`LH_LOAD_TYPE`") < ddl.index("`LH_LOADED_DTS`") < ddl.index("`CUSTOMER_ID`")
     assert "'retail_insights.layer' = 'stage'" in ddl
 
 
@@ -177,8 +180,8 @@ def test_ddl_and_migration_define_the_same_new_columns():
 def test_lh_source_file_name_and_loaded_dts_definitions():
     from retail_insights.framework.stage import LH_STAGE_COLUMNS
     d = {c.name: c.comment for c in LH_STAGE_COLUMNS}
-    assert "customers, products, orders" in d["lh_source_file_name"]
-    assert "Current timestamp" in d["lh_loaded_dts"]
+    assert "customers, products, orders" in d["LH_SOURCE_FILE_NAME"]
+    assert "Current timestamp" in d["LH_LOADED_DTS"]
 
 
 class _DescSpark(_FakeSpark):
@@ -196,17 +199,18 @@ class _DescSpark(_FakeSpark):
 def test_sync_column_comments_only_alters_changed_comments():
     from retail_insights.framework.schema_evolution import sync_column_comments
     from retail_insights.framework.stage import LH_STAGE_COLUMNS
-    spark = _DescSpark({"lh_row_id": LH_STAGE_COLUMNS[0].comment, "lh_batch_id": "old"})
-    assert sync_column_comments(spark, "t", LH_STAGE_COLUMNS[:2]) == ["lh_batch_id"]
-    assert spark.sqls[-1].startswith("ALTER TABLE t ALTER COLUMN `lh_batch_id` COMMENT")
+    spark = _DescSpark({"LH_ROW_ID": LH_STAGE_COLUMNS[0].comment, "LH_BATCH_ID": "old"})
+    assert sync_column_comments(spark, "t", LH_STAGE_COLUMNS[:2]) == ["LH_BATCH_ID"]
+    assert spark.sqls[-1].startswith("ALTER TABLE t ALTER COLUMN `LH_BATCH_ID` COMMENT")
 
 
 @pytest.mark.parametrize("source,expected", [
     (["id", "name", "created_at", "updated_at", "cdc_op", "cdc_ts"],
-     ["id", "name", "created_at", "systemmodifieddate", "lastmodifieddate"]),
-    (["id", "updated_at", "status"], ["id", "systemmodifieddate", "lastmodifieddate", "status"]),
-    (["id", "cdc_ts"], ["id", "systemmodifieddate"]),
-    (["id", "name"], ["id", "name"]),
+     ["ID", "NAME", "CREATED_AT", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE"]),
+    (["id", "updated_at", "status"], ["ID", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE", "STATUS"]),
+    (["id", "cdc_ts"], ["ID", "SYSTEMMODIFIEDDATE"]),
+    (["id", "name"], ["ID", "NAME"]),
+    (["Id", "Updated_At", "CDC_OP"], ["ID", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE"]),   # any source case
 ])
 def test_stage_business_column_standard(source, expected):
     from retail_insights.framework.stage import stage_business_columns
@@ -217,5 +221,5 @@ def test_stage_business_column_standard(source, expected):
 def test_every_stage_table_follows_the_column_standard(landing, name):
     spec = stage_table_spec(landing, obj(name))
     biz = spec.business_columns
-    assert not {"updated_at", "cdc_op", "cdc_ts"} & set(biz)
-    assert biz.index("systemmodifieddate") + 1 == biz.index("lastmodifieddate")
+    assert not {"UPDATED_AT", "CDC_OP", "CDC_TS"} & set(biz)
+    assert biz.index("SYSTEMMODIFIEDDATE") + 1 == biz.index("LASTMODIFIEDDATE")

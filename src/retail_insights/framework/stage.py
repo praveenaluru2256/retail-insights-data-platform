@@ -56,45 +56,58 @@ def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
 
 
 # LH columns used in the Stage layer, always the FIRST columns of every stage table, in this order.
+# All stage column names (LH and business) are UPPER CASE.
 LH_STAGE_COLUMNS: list[ColumnSpec] = [
-    ColumnSpec("lh_row_id", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; continues across batches"),
-    ColumnSpec("lh_batch_id", "INT", "5-digit batch number of the run that loaded the row (10001, 10002, ...); see metadata.batch_log"),
-    ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
-    ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
-    ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
-    ColumnSpec("lh_src_change_dts", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
-    ColumnSpec("lh_delete_flag", "BOOLEAN", "false by default; true when the source deleted the record"),
-    ColumnSpec("lh_delivery_mode", "STRING", "Delivery mode of this table: FULL_SNAPSHOT or INCREMENTAL (one per table)"),
-    ColumnSpec("lh_loaded_dts", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
+    ColumnSpec("LH_ROW_ID", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; continues across batches"),
+    ColumnSpec("LH_BATCH_ID", "INT", "5-digit batch number of the run that loaded the row (10001, 10002, ...); see metadata.batch_log"),
+    ColumnSpec("LH_SOURCE_ROW_NUM", "BIGINT", "Row number inside the source file (1 = first data row)"),
+    ColumnSpec("LH_SOURCE_SYSTEM", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
+    ColumnSpec("LH_SOURCE_FILE_NAME", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
+    ColumnSpec("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
+    ColumnSpec("LH_DELETE_FLAG", "BOOLEAN", "false by default; true when the source deleted the record"),
+    ColumnSpec("LH_DELIVERY_MODE", "STRING", "Delivery mode of this table: FULL_SNAPSHOT or INCREMENTAL (one per table)"),
+    ColumnSpec("LH_SOURCE_FILE_PATH", "STRING", "Exact landing file the row came from, as raw/<source>/<object>/load_type=../load_date=../<file> "
+               "(same as execution_log.source_file; kept after the file is archived)"),
+    ColumnSpec("LH_LOAD_DATE", "DATE", "Delivery date of the source file (load_date folder)"),
+    ColumnSpec("LH_LOAD_TYPE", "STRING", "Load type of the source file: FULL or INCREMENTAL (an INCREMENTAL table starts with a FULL file)"),
+    ColumnSpec("LH_LOADED_DTS", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 
 
 # ---------------------------------------------------------------------------- business column standard
 # Applied to every stage table on load. The source files are not changed.
-#   updated_at            -> lastmodifieddate        (rename)
-#   systemmodifieddate    =  cdc_ts, else updated_at (new, placed right before lastmodifieddate)
+#   column names          -> UPPER CASE (customer_id -> CUSTOMER_ID)
+#   updated_at            -> LASTMODIFIEDDATE        (rename)
+#   SYSTEMMODIFIEDDATE    =  cdc_ts, else updated_at (new, placed right before LASTMODIFIEDDATE)
 #   cdc_op, cdc_ts        -> dropped from business columns; their information lives in
-#                            lh_delete_flag (cdc_op = D) and lh_src_change_dts (cdc_ts)
-STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "lastmodifieddate"}
+#                            LH_DELETE_FLAG (cdc_op = D) and LH_SRC_CHANGE_DTS (cdc_ts)
+# Source column names are matched case-insensitively.
+STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "LASTMODIFIEDDATE"}
 STAGE_DROPPED_COLUMNS: tuple[str, ...] = ("cdc_op", "cdc_ts")
-SYSTEM_MODIFIED_COLUMN = "systemmodifieddate"
+SYSTEM_MODIFIED_COLUMN = "SYSTEMMODIFIEDDATE"
 SYSTEM_MODIFIED_SOURCES: tuple[str, ...] = ("cdc_ts", "updated_at")   # first non-null wins
-LAST_MODIFIED_COLUMN = "lastmodifieddate"
+LAST_MODIFIED_COLUMN = "LASTMODIFIEDDATE"
+
+
+def stage_column_name(source_column: str) -> str:
+    """Stage name of a source column: renamed per the standard, UPPER CASE."""
+    return STAGE_COLUMN_RENAMES.get(source_column.lower(), source_column).upper()
 
 
 def stage_business_columns(source_columns: list[str]) -> list[str]:
-    """Stage business columns for the given source columns, in order.
+    """Stage business columns (UPPER CASE) for the given source columns, in order.
 
-    Drops the CDC columns, renames updated_at, and inserts systemmodifieddate right before
-    lastmodifieddate (at the end when the source has no updated_at but has a CDC timestamp).
+    Drops the CDC columns, renames updated_at, and inserts SYSTEMMODIFIEDDATE right before
+    LASTMODIFIEDDATE (at the end when the source has no updated_at but has a CDC timestamp).
     """
     out: list[str] = []
-    has_system_source = any(c in source_columns for c in SYSTEM_MODIFIED_SOURCES)
+    lowered = [c.lower() for c in source_columns]
+    has_system_source = any(c in lowered for c in SYSTEM_MODIFIED_SOURCES)
     for col in source_columns:
-        if col in STAGE_DROPPED_COLUMNS or col == SYSTEM_MODIFIED_COLUMN:
+        if col.lower() in STAGE_DROPPED_COLUMNS or col.upper() == SYSTEM_MODIFIED_COLUMN:
             continue
-        name = STAGE_COLUMN_RENAMES.get(col, col)
+        name = stage_column_name(col)
         if name == LAST_MODIFIED_COLUMN and has_system_source and SYSTEM_MODIFIED_COLUMN not in out:
             out.append(SYSTEM_MODIFIED_COLUMN)
         if name not in out:
@@ -105,11 +118,14 @@ def stage_business_columns(source_columns: list[str]) -> list[str]:
 
 
 def stage_column_sources(stage_column: str) -> tuple[str, ...]:
-    """Source column(s) a stage business column is read from (first non-null wins)."""
-    if stage_column == SYSTEM_MODIFIED_COLUMN:
+    """Source column name(s), lower case, a stage business column is read from (first non-null wins).
+
+    Match them case-insensitively against the file's columns.
+    """
+    if stage_column.upper() == SYSTEM_MODIFIED_COLUMN:
         return SYSTEM_MODIFIED_SOURCES
     reverse = {v: k for k, v in STAGE_COLUMN_RENAMES.items()}
-    return (reverse.get(stage_column, stage_column),)
+    return (reverse.get(stage_column.upper(), stage_column.lower()),)
 
 
 def _list_data_files(root: str) -> list[str]:
@@ -140,19 +156,22 @@ def _columns_from_file(path: str, fmt: str) -> list[str]:
 
 
 def discover_business_columns(cfg: FrameworkConfig, obj: ObjectConfig, max_files: int = 50) -> list[str]:
-    """Union of columns across the object's landing files, in first-seen source order.
+    """Union of columns across the object's landing files (raw/ and archive/), in first-seen source order.
 
     Only files whose extension matches the configured format are inspected, so a misnamed
     file (e.g. orders_20260102.csv) cannot change the stage schema.
     """
     root = obj.landing_path(cfg)
-    files = [f for f in _list_data_files(root) if f.endswith(f".{obj.source_format}")][:max_files]
+    sub = obj.landing_subpath.split("/", 1)[1] if obj.landing_subpath.startswith("raw/") else obj.landing_subpath
+    archive = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{sub}"   # loaded files (Phase 4.4)
+    files = [f for r in (root, archive) for f in _list_data_files(r)
+             if f.endswith(f".{obj.source_format}")][:max_files]
     if not files:
-        raise FileNotFoundError(f"No {obj.source_format} files found under {root}")
+        raise FileNotFoundError(f"No {obj.source_format} files found under {root} or {archive}")
     seen: dict[str, None] = {}
     for f in files:
         for col in _columns_from_file(f, obj.source_format):
-            if col.startswith("lh_"):
+            if col.lower().startswith("lh_"):
                 raise ValueError(f"{f}: source column '{col}' clashes with reserved lh_ prefix")
             seen.setdefault(col, None)
     return list(seen)

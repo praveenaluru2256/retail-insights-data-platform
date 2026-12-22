@@ -26,39 +26,44 @@ FROM retail_insights.information_schema.schemata s
 WHERE s.schema_name LIKE 'stage\\_%'
 ORDER BY s.schema_name;
 
--- 3. Ten stage tables, each with business columns + exactly 9 LH columns
+-- 3. Ten stage tables, each with business columns + exactly 12 LH columns (all names UPPER CASE)
 --    Expected business columns (standard applied: no updated_at / cdc_op / cdc_ts; with
---    systemmodifieddate + lastmodifieddate): suppliers 12, stores 14, promotions 11, products 14,
+--    SYSTEMMODIFIEDDATE + LASTMODIFIEDDATE): suppliers 12, stores 14, promotions 11, products 14,
 --    customers 17, orders 15, order_items 11, payments 10, returns 13, inventory 10
 SELECT table_name,
-       count_if(NOT startswith(column_name, 'lh_')) AS business_columns,
-       count_if(startswith(column_name, 'lh_'))     AS lh_columns,
-       count_if(NOT startswith(column_name, 'lh_') AND data_type <> 'STRING') AS non_string_business_cols
+       count_if(NOT startswith(lower(column_name), 'lh_')) AS business_columns,
+       count_if(startswith(lower(column_name), 'lh_'))     AS lh_columns,
+       count_if(NOT startswith(lower(column_name), 'lh_') AND data_type <> 'STRING') AS non_string_business_cols
 FROM retail_insights.information_schema.columns
 WHERE table_schema LIKE 'stage\\_%'
 GROUP BY table_name
 ORDER BY table_name;
 
--- 4. LH columns are positions 0-8 in every stage table (expect 0 rows)
+-- 4. LH columns are positions 0-11 in every stage table (expect 0 rows)
 SELECT table_name, column_name, ordinal_position
 FROM retail_insights.information_schema.columns
-WHERE table_schema LIKE 'stage\\_%' AND startswith(column_name, 'lh_') AND ordinal_position > 8;
+WHERE table_schema LIKE 'stage\\_%' AND startswith(lower(column_name), 'lh_') AND ordinal_position > 11;
 
--- 5. Column layout of stage_salesforce.customers: 9 LH columns, then customer_id ... and the column
---    standard at the end: created_at, systemmodifieddate, lastmodifieddate (lh_batch_id INT)
+-- 5. Column layout of stage_salesforce.customers: 12 LH columns, then CUSTOMER_ID ... and the column
+--    standard at the end: CREATED_AT, SYSTEMMODIFIEDDATE, LASTMODIFIEDDATE (LH_BATCH_ID INT)
 SELECT ordinal_position, column_name, data_type
 FROM retail_insights.information_schema.columns
 WHERE table_schema LIKE 'stage\\_%' AND table_name = 'customers'
 ORDER BY ordinal_position;
 
--- 6. Matches sql/stage/01_create_stage_tables.sql (generated): lh_batch_id is INT, every other
+-- 6. Matches sql/stage/01_create_stage_tables.sql (generated): LH_BATCH_ID is INT, every other
 --    business column STRING (expect 0 rows)
 SELECT table_schema, table_name, column_name, data_type
 FROM retail_insights.information_schema.columns
 WHERE table_schema LIKE 'stage\\_%'
-  AND ((column_name = 'lh_batch_id' AND data_type <> 'INT')
-    OR (NOT startswith(column_name, 'lh_') AND data_type <> 'STRING'));
+  AND ((upper(column_name) = 'LH_BATCH_ID' AND data_type <> 'INT')
+    OR (NOT startswith(lower(column_name), 'lh_') AND data_type <> 'STRING'));
 
 -- 7. Row counts (0 right after setup; loaded by Phase 4.3)
 SELECT 'customers' AS stage_table, count(*) AS rows FROM retail_insights.stage_salesforce.customers
 UNION ALL SELECT 'orders', count(*) FROM retail_insights.stage_oracle_xstore.orders;
+
+-- 9. Every stage column name is UPPER CASE (expect 0 rows)
+SELECT table_schema, table_name, column_name
+FROM retail_insights.information_schema.columns
+WHERE table_schema LIKE 'stage\\_%' AND column_name <> upper(column_name);
