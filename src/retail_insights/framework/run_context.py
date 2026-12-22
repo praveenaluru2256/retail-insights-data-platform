@@ -20,6 +20,7 @@ class RunContext:
     job_id: str | None = None
     task_key: str | None = None
     executed_by: str | None = None
+    batch_id: int | None = None  # 5-digit batch number (metadata.batch_log), set by with_batch()
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     @classmethod
@@ -41,3 +42,9 @@ class RunContext:
             task_key=clean(task_key),
             executed_by=user,
         )
+
+    def with_batch(self, batch_id: int) -> "RunContext":
+        """Copy of this context carrying the run's 5-digit batch id."""
+        from dataclasses import replace
+
+        return replace(self, batch_id=int(batch_id))

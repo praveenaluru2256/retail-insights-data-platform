@@ -78,15 +78,16 @@ class ExecutionLogger:
         self.spark.sql(
             f"""
             INSERT INTO {self.cfg.table('execution_log')}
-              (execution_id, run_id, object_id, object_name, layer, load_type, load_date, source_file,
+              (execution_id, run_id, batch_id, object_id, object_name, layer, load_type, load_date, source_file,
                attempt, status, start_ts, watermark_before, job_id, task_key, executed_by)
-            VALUES (:execution_id, :run_id, :object_id, :object_name, :layer, :load_type,
+            VALUES (:execution_id, :run_id, :batch_id, :object_id, :object_name, :layer, :load_type,
                     CAST(:load_date AS DATE), :source_file, :attempt, 'RUNNING', current_timestamp(),
                     CAST(:watermark_before AS TIMESTAMP), :job_id, :task_key, :executed_by)
             """,
             args={
                 "execution_id": self.execution_id,
                 "run_id": self.ctx.run_id,
+                "batch_id": self.ctx.batch_id,
                 "object_id": self.obj.object_id,
                 "object_name": self.obj.object_name,
                 "layer": self.layer,

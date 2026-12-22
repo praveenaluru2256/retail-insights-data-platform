@@ -57,6 +57,77 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-016 – Stage business column standard (lastmodifieddate / systemmodifieddate, no CDC columns)
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
+
+**Decision.** Every stage table renames `updated_at` to `lastmodifieddate`, adds
+`systemmodifieddate` (source `cdc_ts`, else `updated_at`) directly before it, and drops the
+source CDC columns `cdc_op` and `cdc_ts`. Applied in the stage load; source files are unchanged.
+
+**Why.** One naming convention for audit timestamps across all source systems, matching the
+familiar Salesforce pair `LastModifiedDate` / `SystemModstamp`. The CDC columns are pipeline
+metadata, not business data: their information is kept in the LH columns (`lh_delete_flag`,
+`lh_src_change_dts`) and in `systemmodifieddate`, so nothing is lost by removing them.
+
+**Note.** Stage is no longer byte-for-byte "as delivered" for these columns; every other business
+column still is. Renames/drops are not additive, so setup rebuilds the tables and the load refills them.
+
+---
+
+## ADR-015 – 5-digit batch ids for lh_batch_id
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
+
+**Decision.** `lh_batch_id` is an INT batch number from a new `metadata.batch_log` table
+(10001, 10002, …), allocated once per pipeline run **that has new records** (no new files → no
+batch id) and mapped there to the run id. New rows are appended under the new batch; rows of
+earlier batches are never replaced (only an explicit `reload_all` rebuilds a table). The same
+number is written to `execution_log.batch_id`. Allocation is idempotent per run, numbers are
+never reused, and the allocator refuses to go past 99999.
+
+**Why.** A short, sequential batch number is readable in reconciliations and support tickets
+("batch 10042") and sorts in load order; long job run ids / UUIDs stay available through
+`batch_log` for lineage. Changing the type from STRING to INT is not additive, so the setup
+notebook rebuilds stage tables whose LH types differ and the load refills them.
+
+---
+
+## ADR-014 – Stage schema per system of record; one delivery mode per table
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (supersedes the single `stage` schema of ADR-011)
+
+**Decision.** Stage tables live in `retail_insights.stage_<system_of_record>` (e.g.
+`stage_salesforce.customers`, `stage_oracle_xstore.orders`); tables from the same system share a
+schema, table names stay the object names. Every table has exactly one delivery mode in
+`object_config.delivery_mode`: `INCREMENTAL` (baseline + CDC changes, rows accumulate within the
+run) or `FULL_SNAPSHOT` (every delivery replaces the table; only `load_type=full` files accepted,
+enforced by file check 9). `lh_delivery_mode` therefore has one value per table.
+
+**Why.** Grouping by system of record mirrors how source ownership, access and onboarding are
+managed (one schema to grant per source team); one mode per table makes the Bronze merge rule
+unambiguous per table. All 10 current feeds are CDC, so all are INCREMENTAL.
+
+**Migration.** New schemas and tables created from config, loaded (an empty stage table is
+always rebuilt from every valid file), validated against the manifest, then the old `stage`
+schema dropped.
+
+---
+
+## ADR-013 – Stage load: per-file executions, overwrite-then-append per run
+**Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted (validated)
+
+**Decision.** Each valid file is one `run_object_load` call (one `execution_log` row, retries,
+state update). Files are read as delivered (all STRING), the LH columns are added in front, and
+the stage table is replaced atomically by the run's first file (`writeTo().overwrite(true)`) and
+appended to by the rest. Already-loaded files are found from `execution_log` (STAGE, SUCCEEDED).
+
+**Why.** Per-file logging gives exact lineage (`lh_batch_id` + `execution_log.source_file`) and
+file-level reruns; STRING columns mean Stage never rejects or alters source values (typing and
+quality rules belong to Bronze/Silver); overwrite-then-append keeps Stage equal to one batch.
+
+**Validated.** 65/65 files SUCCEEDED, 66,241 rows and 43 delete flags, all 10 objects equal to
+the generator manifest; customers FULL 2,005 (`lh_row_id` 1–2005) + INCREMENTAL 166.
+
+---
+
 ## ADR-012 – File checks in Python on the volume; S3 kept in step from CloudShell
 **Date:** 2026-12-21 · **Phase:** 4.2 · **Status:** Accepted (validated)
 

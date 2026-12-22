@@ -1,6 +1,6 @@
 # Stage Layer
 
-`landing` (files) ─► **`stage`** (Delta, current delivery) ─► `bronze` ─► `silver` ─► `gold`
+`landing` (files) ─► **`stage_<system>`** (Delta, latest run) ─► `bronze` ─► `silver` ─► `gold`
 
 Stage is the first table copy of what the source delivered: a fixed set of LH (lineage /
 housekeeping) columns **first**, then the business columns **exactly as delivered** (all
@@ -11,8 +11,8 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
-| 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
-| 4.3 | Landing → Stage load for every delivery mode | Planned |
+| 4.2 | File discovery + 9 file checks, bad files → `error/` | Done |
+| 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Archive, reruns, retries, recovery | Planned |
 | 4.5 | Stage validation, docs, PR | Planned |
 | 4.6+ | Stage → Bronze | Planned |
@@ -24,14 +24,14 @@ business columns as delivered:
 
 | # | Column | Type | Value | Example |
 |---|---|---|---|---|
-| 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … within the load | `1`, `2`, `3` |
-| 2 | `lh_batch_id` | STRING | One id per pipeline run; all rows of that run share it (= `execution_log.run_id`) | `987654321` |
+| 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … unique within the table; a new batch continues from the current maximum | `1`, `2`, `3` |
+| 2 | `lh_batch_id` | INT | 5-digit batch number, one per pipeline run (10001, 10002, …) from `metadata.batch_log`, which maps it to the run id; also `execution_log.batch_id` | `10001` |
 | 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `lh_source_file_name` | STRING | Source feed (object) the row came from; the exact file is in `metadata.execution_log.source_file` for the same `lh_batch_id` | `customers`, `products`, `orders` |
-| 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: `cdc_ts`, else `updated_at` | `2026-01-03 14:22:10` |
-| 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (`cdc_op = D`) | `false` |
-| 8 | `lh_delivery_mode` | STRING | `FULL` (full snapshot) or `INCREMENTAL` | `INCREMENTAL` |
+| 6 | `lh_src_change_dts` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
+| 7 | `lh_delete_flag` | BOOLEAN | `false` by default; `true` when the source deleted the record (source `cdc_op = D`) | `false` |
+| 8 | `lh_delivery_mode` | STRING | The table's single delivery mode: `FULL_SNAPSHOT` or `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `lh_loaded_dts` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
 Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are deferred to later layers.
@@ -49,43 +49,102 @@ Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are d
 | payments | `ADYEN` | Payment gateway |
 | inventory | `MANHATTAN_WMS` | Warehouse management |
 
-## Delivery modes
+## Batch ids (`lh_batch_id`)
 
-| Mode | Source sends | Stage | Bronze (later) |
+- A run gets the next 5-digit number from `metadata.batch_log` (10001, 10002, …) **only when it has
+  new records** to load. A run that finds no new files creates no batch id.
+- The new rows are **appended** with that `lh_batch_id`; rows of earlier batches are **never
+  replaced**. Stage therefore keeps every batch, and `lh_row_id` keeps counting up across batches.
+- The same number is `execution_log.batch_id`; `batch_log` maps it to the run id.
+- Numbers are never reused and the allocator fails rather than go past 99999.
+- `reload_all = true` is the one exception: an explicit rebuild that replaces each table with every
+  valid file in `raw/` under a new batch.
+
+| Run | New files? | Batch | Stage |
 |---|---|---|---|
-| `FULL` | full snapshot: every row, every delivery | load all rows, `lh_delete_flag = false` | replace; keys missing from the snapshot = deletes |
-| `INCREMENTAL` | only rows that are new, changed or deleted since the last delivery | load rows; `lh_delete_flag = true` where `cdc_op = D` | upsert by `primary_keys`, apply deletes |
+| 1st | 65 files | 10001 | 66,241 rows, all `lh_batch_id = 10001` |
+| 2nd | none | – (none created) | unchanged |
+| 3rd | 1 new customers file | 10002 | customers rows of 10001 kept + new rows with `lh_batch_id = 10002` |
 
-`object_config.delivery_mode` is the default (`INCREMENTAL` for all objects). Files under
-`load_type=full` are always `FULL`. `CDC` / `DELTA` are accepted as aliases of `INCREMENTAL`.
+To restart numbering in dev (next load = 10001), run `notebooks/stage/90_reset_stage_batches.py`
+with `confirm_reset = RESET`: it empties the stage tables (reloaded from landing), clears
+`batch_log` and blanks old `execution_log.batch_id` values for STAGE.
 
-## Business columns delivered by the sources
+```sql
+SELECT lh_batch_id, count(*) FROM retail_insights.stage_salesforce.customers GROUP BY lh_batch_id ORDER BY 1;
+SELECT * FROM retail_insights.metadata.batch_log ORDER BY batch_id;
+```
 
-Every object already carries its keys, audit timestamps and delta (change) columns:
+## Stage schemas (one per system of record)
 
-| Object | Ids (PK first, then FKs) | Created / last modified | Delta columns |
-|---|---|---|---|
-| customers | customer_id | created_at, updated_at | cdc_op, cdc_ts |
-| products | product_id, supplier_id | created_at, updated_at | cdc_op, cdc_ts |
-| stores | store_id | created_at, updated_at | cdc_op, cdc_ts |
-| suppliers | supplier_id | created_at, updated_at | cdc_op, cdc_ts |
-| promotions | promotion_id | created_at, updated_at | cdc_op, cdc_ts |
-| orders | order_id, customer_id, store_id, promotion_id | created_at, updated_at | cdc_op, cdc_ts |
-| order_items | order_item_id, order_id, product_id | created_at, updated_at | cdc_op, cdc_ts |
-| payments | payment_id, order_id | created_at, updated_at | cdc_op, cdc_ts |
-| inventory | store_id + product_id | created_at, updated_at | cdc_op, cdc_ts |
-| returns | return_id, order_id, order_item_id, product_id, customer_id | created_at, updated_at | cdc_op, cdc_ts |
+Catalog `retail_insights`; schema `stage_<system_of_record>`; table = object name. Tables from the
+same system share a schema. The name comes from `object_config.stage_table`
+(`stage_` + lower-case `source_system`).
 
-`cdc_op` / `cdc_ts` exist only in incremental files and are NULL for full snapshots.
+| Schema | Tables | Delivery mode |
+|---|---|---|
+| `stage_salesforce` | customers | INCREMENTAL |
+| `stage_salesforce_mc` | promotions | INCREMENTAL |
+| `stage_sap_s4hana` | products | INCREMENTAL |
+| `stage_sap_ariba` | suppliers | INCREMENTAL |
+| `stage_workday` | stores | INCREMENTAL |
+| `stage_oracle_xstore` | orders, order_items, returns | INCREMENTAL |
+| `stage_adyen` | payments | INCREMENTAL |
+| `stage_manhattan_wms` | inventory | INCREMENTAL |
+
+## Delivery modes – one per table
+
+| Mode | Source sends | Files accepted | Stage load | Bronze (later) |
+|---|---|---|---|---|
+| `INCREMENTAL` | an initial full baseline, then only new / changed / deleted rows (CDC) | `load_type=full` (baseline) and `load_type=incremental` | append under the run's batch | upsert by `primary_keys`, apply deletes |
+| `FULL_SNAPSHOT` | the complete data set on every delivery | `load_type=full` only (file check 9 rejects anything else) | append under the run's batch; the latest snapshot = the highest `lh_batch_id` | replace; keys missing from the snapshot = deletes |
+
+- `object_config.delivery_mode` holds the mode; every row of the table carries the same
+  `lh_delivery_mode` (the baseline file of an INCREMENTAL table is INCREMENTAL too).
+- Aliases: `CDC` / `DELTA` → `INCREMENTAL`; `FULL` / `SNAPSHOT` → `FULL_SNAPSHOT`.
+- All 10 sources send CDC feeds today, so all tables are `INCREMENTAL`. Switching a table to
+  `FULL_SNAPSHOT` is a config change (plus the source sending complete extracts).
+
+## Business columns (stage column standard)
+
+The sources deliver keys, `created_at`, `updated_at` and – in incremental files – the CDC columns
+`cdc_op` / `cdc_ts`. Every stage table applies one standard on load (source files are unchanged):
+
+| Source column | Stage column | Rule |
+|---|---|---|
+| `updated_at` | `lastmodifieddate` | rename |
+| `cdc_ts`, else `updated_at` | `systemmodifieddate` | new column, placed right before `lastmodifieddate` |
+| `cdc_op` | – | removed; `cdc_op = 'D'` → `lh_delete_flag = true` |
+| `cdc_ts` | – | removed; feeds `systemmodifieddate` and `lh_src_change_dts` |
+
+So `systemmodifieddate` is when the source system last touched the record (like Salesforce
+`SystemModstamp`) and `lastmodifieddate` is the record's own last-modified time (`LastModifiedDate`).
+On baseline (full) rows, which have no `cdc_ts`, the two are equal.
+
+| Table | Ids (PK first, then FKs) | Audit columns in stage |
+|---|---|---|
+| customers | customer_id | created_at, systemmodifieddate, lastmodifieddate |
+| products | product_id, supplier_id | created_at, systemmodifieddate, lastmodifieddate |
+| stores | store_id | created_at, systemmodifieddate, lastmodifieddate |
+| suppliers | supplier_id | created_at, systemmodifieddate, lastmodifieddate |
+| promotions | promotion_id | created_at, systemmodifieddate, lastmodifieddate |
+| orders | order_id, customer_id, store_id, promotion_id | created_at, systemmodifieddate, lastmodifieddate |
+| order_items | order_item_id, order_id, product_id | created_at, systemmodifieddate, lastmodifieddate |
+| payments | payment_id, order_id | created_at, systemmodifieddate, lastmodifieddate |
+| inventory | store_id + product_id | created_at, systemmodifieddate, lastmodifieddate |
+| returns | return_id, order_id, order_item_id, product_id, customer_id | created_at, systemmodifieddate, lastmodifieddate |
+
+The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPPED_COLUMNS`,
+`SYSTEM_MODIFIED_*`). The setup notebook rebuilds any table whose layout no longer matches
+(rename / drop is not additive) and the next load refills it.
 
 ## Stage behaviour
 
-- One table per object: `retail_insights.stage.<object>` (`object_config.stage_table`).
-- Holds **only the current delivery**: each run replaces the object's stage rows with the newly
-  discovered files (Phase 4.3). History lives in `archive/` and, later, in Bronze.
+- One table per object: `retail_insights.stage_<system>.<object>` (`object_config.stage_table`).
+- Keeps **every batch**: each run that has new files appends them under a new `lh_batch_id`;
+  earlier batches are never replaced. Bronze (Phase 4.6) reads the batches it has not yet processed.
 - Column order: the 9 LH columns first, then business columns generated from the landing files
-  (CSV header, first JSON line, Parquet schema) in source order. Columns that only appear in
-  incremental files (`cdc_op`, `cdc_ts`) are included and are NULL for full loads.
+  (CSV header, first JSON line, Parquet schema) in source order, with the column standard above.
 - Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
   table, so the LH block always stays first; columns are never dropped.
 
@@ -95,7 +154,7 @@ Every object already carries its keys, audit timestamps and delta (change) colum
 
 1. **Discover** – every file under `raw/retail_pos/<object>/`, ordered by `load_date`, then
    `full` before `incremental`, so deliveries are processed in the order they happened.
-2. **Check** – the 8 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
+2. **Check** – the 9 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
    rule is reported, not just the first, so one fix-up covers them all.
 3. **Route** – a bad file moves to `error/<same sub-path>`; good files stay in `raw/` for the
    Stage load. `archive/` is only used after a successful load (Phase 4.4).
@@ -122,10 +181,56 @@ Expected result on the generated data (5 bad files):
 | `orders/…/load_date=2026-01-02/orders_20260102.csv` | 7 – csv, config expects parquet |
 | `stores/…/load_date=2026-01-06/stores_20260106.csv` | 8 – empty file |
 
+## Loading Stage (Phase 4.3)
+
+`notebooks/stage/02_load_stage.py` uses `framework/stage_load.py`:
+
+1. Runs the 4.2 file checks first (a bad file can never reach Stage).
+2. **Pending files** = valid files in `raw/` with no `SUCCEEDED` STAGE row in `execution_log`
+   (`reload_all = true` ignores that and reloads everything still in `raw/`).
+3. Reads each file **as delivered** – CSV/JSON/Parquet, every business value cast to STRING
+   (leading zeros, bad dates and odd values are kept exactly as sent).
+4. Adds the 9 LH columns in front:
+
+| Column | Value |
+|---|---|
+| `lh_row_id` | 1, 2, 3 … across the run's files for the table (baseline file first) |
+| `lh_batch_id` | 5-digit batch number allocated for the run (`metadata.batch_log`: batch_id ↔ run_id) |
+| `lh_source_row_num` | data row number inside the file |
+| `lh_source_system` | `object_config.source_system` |
+| `lh_source_file_name` | object name (`customers`, …); the physical file is `execution_log.source_file` |
+| `lh_src_change_dts` | first parseable of `change_ts_columns` (`cdc_ts`, then `updated_at`) |
+| `lh_delete_flag` | `cdc_op = 'D'` (any case), otherwise false |
+| `lh_delivery_mode` | the table's single mode (`object_config.delivery_mode`) |
+| `lh_loaded_dts` | `current_timestamp()` |
+
+5. New files are **appended** under the run's batch id; earlier batches stay. An empty stage
+   table (new or rebuilt) is loaded from every valid file. `reload_all` rebuilds explicitly.
+6. One `execution_log` row per file: `rows_inserted`, `rows_deleted` (= rows the source flagged
+   deleted), `watermark_after` (INCREMENTAL only). `object_state` advances; watermarks never go back.
+7. A file that fails after retries stops that object's later files (no out-of-order deliveries);
+   other objects carry on and the notebook fails at the end.
+
+Result on the generated data (65 files, 66,241 rows, 43 deletes):
+
+| Table | Files | Rows | Flagged deleted |
+|---|---|---|---|
+| stage_sap_ariba.suppliers | 3 | 43 | 0 |
+| stage_workday.stores | 3 | 27 | 0 |
+| stage_salesforce_mc.promotions | 3 | 26 | 0 |
+| stage_sap_s4hana.products | 8 | 337 | 2 |
+| stage_salesforce.customers | 8 | 2,171 | 3 |
+| stage_oracle_xstore.orders | 8 | 12,621 | 9 |
+| stage_oracle_xstore.order_items | 8 | 28,107 | 20 |
+| stage_adyen.payments | 8 | 12,373 | 9 |
+| stage_oracle_xstore.returns | 8 | 1,345 | 0 |
+| stage_manhattan_wms.inventory | 8 | 9,191 | 0 |
+
 ## Setup
 
 1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
 2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
+3. `notebooks/stage/02_load_stage.py`, then `sql/validation/phase4_3_stage_load_checks.sql`.
 
 ## Troubleshooting
 
