@@ -1,26 +1,28 @@
-"""Phase 4.3 - load valid landing files into the Stage tables.
+"""Phase 4.3 - load new valid landing files into the Stage tables.
 
 Per object, in delivery order (load_date, full before incremental), into
-stage_<system_of_record>.<object>. Each table has ONE delivery mode:
-
-    INCREMENTAL    first file of the run OVERWRITES, later files APPEND
-                   -> the table holds every delivery of the run (baseline + changes)
-    FULL_SNAPSHOT  every file OVERWRITES
-                   -> the table holds the latest complete snapshot
+stage_<system_of_record>.<object>:
 
     landing file ──► read as delivered (every business value as STRING)
-                 ──► add the 9 LH columns (lh_delivery_mode = the table's mode)
-                 ──► write as above
-                 ──► execution_log row per file (counts, watermark), object_state advanced
-A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again
-unless reload=True or the stage table is empty. If a file fails after its retries, the object's later files are not loaded,
-so deliveries are never applied out of order.
+                 ──► column standard + the 9 LH columns (lh_delivery_mode = the table's mode)
+                 ──► APPEND under the run's batch id (lh_batch_id)
+                 ──► execution_log row per file (batch_id, counts, watermark), object_state advanced
+
+Batches:
+    * A run gets a batch id only if it has at least one new file (LazyBatch). No new records ->
+      no new batch id.
+    * Rows of earlier batches are never replaced: each batch's rows stay with their lh_batch_id.
+    * reload_all is the only exception: an explicit rebuild of the table from every valid file.
+
+A file already loaded successfully (execution_log, layer STAGE, SUCCEEDED) is not loaded again.
+If a file fails after its retries, the object's later files are not loaded, so deliveries are
+never applied out of order.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from .config import FrameworkConfig, ObjectConfig
 from .execution import ExecutionLogger, Layer, Status
@@ -125,40 +127,53 @@ class ObjectStageResult:
     rows_loaded: int = 0
     rows_flagged_deleted: int = 0
     status: str = Status.SKIPPED
+    batch_id: int | None = None
     outcomes: list[LoadOutcome] = field(default_factory=list)
     message: str | None = None
 
 
 def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, obj: ObjectConfig,
                          files: list[LandingFile], *, stage_table: str, business_columns: list[str],
-                         reload: bool = False) -> ObjectStageResult:
-    """Load the object's valid files (already checked in 4.2) into its stage table."""
+                         reload: bool = False,
+                         get_batch_id: Callable[[], int] | None = None) -> ObjectStageResult:
+    """Load the object's new valid files (already checked in 4.2) into its stage table.
+
+    * A batch id is requested (get_batch_id) only when there is at least one new file, so a run
+      that finds nothing new does not consume a batch number.
+    * New rows are APPENDED: rows of earlier batches keep their lh_batch_id. lh_row_id continues
+      from the table's current maximum, so it stays unique within the table.
+    * reload=True is an explicit rebuild: the table is replaced by every valid file in raw/.
+    """
     from pyspark.sql import functions as F
 
-    if ctx.batch_id is None:
-        raise ValueError("ctx.batch_id is not set: call allocate_batch() and ctx.with_batch() first")
-    batch_id = ctx.batch_id
     result = ObjectStageResult(obj.object_name)
-    # A new or emptied stage table (e.g. after a re-structure) is always rebuilt from every valid file.
-    if not reload and spark.table(stage_table).limit(1).count() == 0:
-        reload = True
-    todo = pending_files(files, set() if reload else loaded_files(spark, cfg, obj), reload)
+    empty = spark.table(stage_table).limit(1).count() == 0
+    # An empty table (new or rebuilt) is filled from every valid file; nothing to replace.
+    todo = pending_files(files, set() if (reload or empty) else loaded_files(spark, cfg, obj), reload or empty)
     result.files_pending = len(todo)
     if not todo:
         with ExecutionLogger(spark, cfg, ctx, obj, Layer.STAGE) as ex:
-            ex.skip("No new files to load")
+            ex.skip("No new files to load - no batch id used")
         result.message = "no new files"
         return result
 
-    row_offset = 0
+    if get_batch_id is not None:
+        ctx = ctx.with_batch(get_batch_id())
+    if ctx.batch_id is None:
+        raise ValueError("No batch id: pass get_batch_id (e.g. LazyBatch) or a ctx with batch_id")
+    batch_id = ctx.batch_id
+    result.batch_id = batch_id
+
+    if reload and not empty:
+        row_offset = 0
+    else:
+        row_offset = int(spark.sql(f"SELECT coalesce(max(lh_row_id), 0) FROM {stage_table}").first()[0])
     written: dict[str, int] = {}
     for i, f in enumerate(todo):
         mode = resolve_delivery_mode(obj, f.load_type or "incremental")
-        first = i == 0 or mode == DeliveryMode.FULL_SNAPSHOT   # snapshot: every delivery replaces
-        if first:
-            row_offset = 0
+        replace = reload and not empty and i == 0          # only an explicit rebuild replaces rows
 
-        def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, first: bool = first) -> None:
+        def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, replace: bool = replace) -> None:
             raw = read_as_delivered(spark, f.path, obj.source_format)
             wanted = stage_business_columns([c for c in raw.columns if c != "_src_row_num"])
             new_cols = [c for c in wanted if c not in business_columns]
@@ -169,13 +184,13 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             df = add_lh_columns(raw, obj, batch_id=batch_id, delivery_mode=mode,
                                 business_columns=business_columns, row_offset=row_offset)
             writer = df.writeTo(stage_table)
-            if first:
-                writer.overwrite(F.lit(True))   # atomic replace
+            if replace:
+                writer.overwrite(F.lit(True))   # explicit rebuild (reload_all): atomic replace
             else:
                 if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
                     spark.sql(f"DELETE FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo",
                               args={"b": batch_id, "lo": row_offset})
-                writer.append()
+                writer.append()                 # earlier batches are never replaced
             stats = spark.sql(
                 f"""SELECT count(*) AS n, count_if(lh_delete_flag) AS d, max(lh_src_change_dts) AS wm
                     FROM {stage_table} WHERE lh_batch_id = :b AND lh_row_id > :lo""",
@@ -184,7 +199,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             ex.counts.read = ex.counts.inserted = int(stats["n"])
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
             ex.watermark_after = stats["wm"] if mode == DeliveryMode.INCREMENTAL else None
-            ex.message = f"{mode} delivery -> {stage_table} ({'overwrite' if first else 'append'})"
+            ex.message = f"{mode} delivery -> {stage_table} batch {batch_id} ({'rebuild' if replace else 'append'})"
             written[f.rel_path] = ex.counts.inserted
 
         outcome = run_object_load(spark, cfg, ctx, obj, layer=Layer.STAGE, work=work,

@@ -24,7 +24,7 @@ business columns as delivered:
 
 | # | Column | Type | Value | Example |
 |---|---|---|---|---|
-| 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … within the load | `1`, `2`, `3` |
+| 1 | `lh_row_id` | BIGINT | Record sequence 1, 2, 3 … unique within the table; a new batch continues from the current maximum | `1`, `2`, `3` |
 | 2 | `lh_batch_id` | INT | 5-digit batch number, one per pipeline run (10001, 10002, …) from `metadata.batch_log`, which maps it to the run id; also `execution_log.batch_id` | `10001` |
 | 3 | `lh_source_row_num` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `lh_source_system` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
@@ -51,14 +51,24 @@ Other LH columns (`lh_execution_id`, `lh_record_hash`, `lh_key_hash`, …) are d
 
 ## Batch ids (`lh_batch_id`)
 
-Every pipeline run is given the next 5-digit number in `metadata.batch_log` (10001, 10002, …).
-That number is `lh_batch_id` on every row the run loads and `batch_id` on its `execution_log`
-rows; `batch_log` maps it to the run id (job run id or `manual-<uuid>`). Asking again for the same
-run returns the same number, numbers are never reused, and the allocator fails rather than go
-past 99999.
+- A run gets the next 5-digit number from `metadata.batch_log` (10001, 10002, …) **only when it has
+  new records** to load. A run that finds no new files creates no batch id.
+- The new rows are **appended** with that `lh_batch_id`; rows of earlier batches are **never
+  replaced**. Stage therefore keeps every batch, and `lh_row_id` keeps counting up across batches.
+- The same number is `execution_log.batch_id`; `batch_log` maps it to the run id.
+- Numbers are never reused and the allocator fails rather than go past 99999.
+- `reload_all = true` is the one exception: an explicit rebuild that replaces each table with every
+  valid file in `raw/` under a new batch.
+
+| Run | New files? | Batch | Stage |
+|---|---|---|---|
+| 1st | 65 files | 10001 | 66,241 rows, all `lh_batch_id = 10001` |
+| 2nd | none | – (none created) | unchanged |
+| 3rd | 1 new customers file | 10002 | customers rows of 10001 kept + new rows with `lh_batch_id = 10002` |
 
 ```sql
-SELECT b.batch_id, b.run_id, b.created_at FROM retail_insights.metadata.batch_log b ORDER BY b.batch_id;
+SELECT lh_batch_id, count(*) FROM retail_insights.stage_salesforce.customers GROUP BY lh_batch_id ORDER BY 1;
+SELECT * FROM retail_insights.metadata.batch_log ORDER BY batch_id;
 ```
 
 ## Stage schemas (one per system of record)
@@ -82,8 +92,8 @@ same system share a schema. The name comes from `object_config.stage_table`
 
 | Mode | Source sends | Files accepted | Stage load | Bronze (later) |
 |---|---|---|---|---|
-| `INCREMENTAL` | an initial full baseline, then only new / changed / deleted rows (CDC) | `load_type=full` (baseline) and `load_type=incremental` | first file of the run overwrites, later files append | upsert by `primary_keys`, apply deletes |
-| `FULL_SNAPSHOT` | the complete data set on every delivery | `load_type=full` only (file check 9 rejects anything else) | every file overwrites: the table is the latest snapshot | replace; keys missing from the snapshot = deletes |
+| `INCREMENTAL` | an initial full baseline, then only new / changed / deleted rows (CDC) | `load_type=full` (baseline) and `load_type=incremental` | append under the run's batch | upsert by `primary_keys`, apply deletes |
+| `FULL_SNAPSHOT` | the complete data set on every delivery | `load_type=full` only (file check 9 rejects anything else) | append under the run's batch; the latest snapshot = the highest `lh_batch_id` | replace; keys missing from the snapshot = deletes |
 
 - `object_config.delivery_mode` holds the mode; every row of the table carries the same
   `lh_delivery_mode` (the baseline file of an INCREMENTAL table is INCREMENTAL too).
@@ -127,8 +137,8 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 ## Stage behaviour
 
 - One table per object: `retail_insights.stage_<system>.<object>` (`object_config.stage_table`).
-- Holds **only the latest run**: each run replaces the table with its newly discovered files
-  (Phase 4.3). History lives in `archive/` and, later, in Bronze.
+- Keeps **every batch**: each run that has new files appends them under a new `lh_batch_id`;
+  earlier batches are never replaced. Bronze (Phase 4.6) reads the batches it has not yet processed.
 - Column order: the 9 LH columns first, then business columns generated from the landing files
   (CSV header, first JSON line, Parquet schema) in source order, with the column standard above.
 - Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
@@ -190,9 +200,8 @@ Expected result on the generated data (5 bad files):
 | `lh_delivery_mode` | the table's single mode (`object_config.delivery_mode`) |
 | `lh_loaded_dts` | `current_timestamp()` |
 
-5. INCREMENTAL: first file of the run **overwrites** (atomic), later files **append**.
-   FULL_SNAPSHOT: every file **overwrites**. Either way the table holds one `lh_batch_id`.
-   An empty stage table (new or rebuilt) is always loaded from every valid file.
+5. New files are **appended** under the run's batch id; earlier batches stay. An empty stage
+   table (new or rebuilt) is loaded from every valid file. `reload_all` rebuilds explicitly.
 6. One `execution_log` row per file: `rows_inserted`, `rows_deleted` (= rows the source flagged
    deleted), `watermark_after` (INCREMENTAL only). `object_state` advances; watermarks never go back.
 7. A file that fails after retries stops that object's later files (no out-of-order deliveries);

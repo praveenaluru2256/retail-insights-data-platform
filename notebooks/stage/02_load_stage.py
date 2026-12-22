@@ -13,15 +13,13 @@
 # MAGIC 2. **Pending files** = valid files in `raw/` not yet loaded (no `SUCCEEDED` STAGE row in `execution_log`).
 # MAGIC    An empty stage table is always rebuilt from every valid file.
 # MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 9 **LH columns first**.
-# MAGIC 4. **One delivery mode per table** (`object_config.delivery_mode`):
-# MAGIC    * `INCREMENTAL` – first file of the run overwrites, later files append (baseline + changes).
-# MAGIC    * `FULL_SNAPSHOT` – every file overwrites (latest complete snapshot).
-# MAGIC 5. One `execution_log` row per file (rows, rows flagged deleted, watermark); `object_state` is advanced.
+# MAGIC 4. **One delivery mode per table** (`object_config.delivery_mode`): `INCREMENTAL` or `FULL_SNAPSHOT`.
+# MAGIC 5. **Batches**: the run gets a 5-digit batch id (10001, 10002, … from `metadata.batch_log`) **only if it
+# MAGIC    has new records**. New rows are **appended** under that `lh_batch_id`; rows of earlier batches are never
+# MAGIC    replaced. A run with nothing new creates no batch id.
+# MAGIC 6. One `execution_log` row per file (batch_id, rows, rows flagged deleted, watermark); `object_state` advances.
 # MAGIC
-# MAGIC Every run gets a **5-digit batch id** (10001, 10002, …) from `metadata.batch_log`: it is `lh_batch_id` on
-# MAGIC every row and `batch_id` in `execution_log`; `batch_log` maps it to the run id.
-# MAGIC
-# MAGIC Re-running loads nothing new (SKIPPED). `reload_all = true` reloads every valid file in `raw/`.
+# MAGIC `reload_all = true` is an explicit rebuild: each table is replaced by every valid file in `raw/` (new batch).
 
 # COMMAND ----------
 
@@ -52,7 +50,7 @@ for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("ret
     del sys.modules[_m]
 
 from retail_insights.framework import (  # noqa: E402
-    LH_STAGE_COLUMNS, FrameworkConfig, RunContext, allocate_batch, ensure_columns, load_object_configs,
+    LH_STAGE_COLUMNS, FrameworkConfig, LazyBatch, RunContext, ensure_columns, load_object_configs,
     load_object_to_stage, log_rejected_files, stage_table_spec, validate_object_files,
 )
 from retail_insights.framework.schema_evolution import EXECUTION_LOG_V2_COLUMNS  # noqa: E402
@@ -60,11 +58,9 @@ from retail_insights.framework.schema_evolution import EXECUTION_LOG_V2_COLUMNS 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
-batch = allocate_batch(spark, cfg, ctx)          # 5-digit batch id for this run -> lh_batch_id
-ctx = ctx.with_batch(batch.batch_id)
+batch = LazyBatch(spark, cfg, ctx)               # 5-digit batch id, allocated only if there are new records
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
-print(f"lh_batch_id = {ctx.batch_id}  ({'new' if batch.is_new else 'existing'} batch for run_id {ctx.run_id})  "
-      f"reload_all={RELOAD}  objects={sorted(ONLY) or 'all'}")
+print(f"run_id={ctx.run_id}  reload_all={RELOAD}  objects={sorted(ONLY) or 'all'}")
 
 # COMMAND ----------
 
@@ -86,16 +82,20 @@ for obj in load_object_configs(spark, cfg):
 
     business = [c for c in spark.table(spec.table).columns if c not in LH_NAMES]
     res = load_object_to_stage(spark, cfg, ctx, obj, checked.valid, stage_table=spec.table,
-                               business_columns=business, reload=RELOAD)
-    results.append((obj.object_id, obj.object_name, spec.table, len(checked.rejected), res.files_pending,
-                    res.files_loaded, res.rows_loaded, res.rows_flagged_deleted, res.status, res.message))
+                               business_columns=business, reload=RELOAD, get_batch_id=batch)
+    results.append((obj.object_id, obj.object_name, spec.table, res.batch_id, len(checked.rejected),
+                    res.files_pending, res.files_loaded, res.rows_loaded, res.rows_flagged_deleted,
+                    res.status, res.message))
     print(f"{obj.object_name:<12} {res.status:<9} files={res.files_loaded}/{res.files_pending} "
           f"rows={res.rows_loaded} deletes={res.rows_flagged_deleted} {res.message or ''}")
 
-display(spark.createDataFrame(results, "object_id INT, object_name STRING, stage_table STRING, files_rejected INT, "
+display(spark.createDataFrame(results, "object_id INT, object_name STRING, stage_table STRING, batch_id INT, "
+                                       "files_rejected INT, "
                                        "files_pending INT, files_loaded INT, rows_loaded BIGINT, "
                                        "rows_flagged_deleted BIGINT, status STRING, message STRING"))
-failed = [r[1] for r in results if r[8] == "FAILED"]
+print(f"NEW BATCH {batch.batch_id} created for run {ctx.run_id}" if batch.batch_id
+      else "No new records in any object -> no batch id created; earlier batches untouched")
+failed = [r[1] for r in results if r[9] == "FAILED"]
 assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 
 # COMMAND ----------
@@ -106,7 +106,7 @@ assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT lh_delivery_mode, lh_delete_flag, count(*) AS row_count,
+    SELECT lh_batch_id, lh_delivery_mode, lh_delete_flag, count(*) AS row_count,
            min(lh_row_id) AS first_row_id, max(lh_row_id) AS last_row_id,
            min(lh_src_change_dts) AS min_change_dts, max(lh_src_change_dts) AS max_change_dts
     FROM {cfg.catalog}.stage_salesforce.customers
@@ -124,3 +124,13 @@ display(spark.sql(f"""
     FROM {cfg.table('execution_log')}
     WHERE run_id = :run_id AND layer = 'STAGE'
     ORDER BY object_name, load_date, load_type""", args={"run_id": ctx.run_id}))
+
+# COMMAND ----------
+
+display(spark.sql(f"""
+    SELECT b.batch_id, b.run_id, b.created_at,
+           count(e.execution_id) AS files_loaded, sum(e.rows_inserted) AS rows_loaded
+    FROM {cfg.table('batch_log')} b
+    LEFT JOIN {cfg.table('execution_log')} e
+      ON e.batch_id = b.batch_id AND e.layer = 'STAGE' AND e.status = 'SUCCEEDED'
+    GROUP BY ALL ORDER BY b.batch_id"""))

@@ -78,7 +78,9 @@ column still is. Renames/drops are not additive, so setup rebuilds the tables an
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
 
 **Decision.** `lh_batch_id` is an INT batch number from a new `metadata.batch_log` table
-(10001, 10002, …), allocated once per pipeline run and mapped there to the run id. The same
+(10001, 10002, …), allocated once per pipeline run **that has new records** (no new files → no
+batch id) and mapped there to the run id. New rows are appended under the new batch; rows of
+earlier batches are never replaced (only an explicit `reload_all` rebuilds a table). The same
 number is written to `execution_log.batch_id`. Allocation is idempotent per run, numbers are
 never reused, and the allocator refuses to go past 99999.
 
