@@ -130,3 +130,46 @@ def test_dry_run_moves_nothing(cfg):
     write(root, rel, "")
     res = validate_object_files(cfg, obj, move_rejected=False, today=TODAY)
     assert len(res.rejected) == 1 and res.moved == {} and (root / rel).exists()
+
+
+# ---------------------------------------------------------------- Phase 4.4: archive
+def test_archive_moves_file_keeping_subpath_and_identity(cfg):
+    from retail_insights.framework.landing import discover_archived_files, move_to_archive
+    root = Path(cfg.landing_root)
+    obj = make_obj("orders", "csv")
+    rel = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
+    write(root, rel)
+    [f] = discover_files(cfg, obj)
+    assert f.area == "raw" and f.raw_rel_path == rel
+    dest = move_to_archive(cfg, f)
+    assert dest == str(root / "archive" / rel.removeprefix("raw/")) and not (root / rel).exists()
+    assert discover_files(cfg, obj) == []
+    [a] = discover_archived_files(cfg, obj)
+    assert a.area == "archive" and a.raw_rel_path == rel          # same identity after archiving
+
+
+def test_pending_files_skip_archived_unless_rebuild_and_prefer_raw_copy(cfg):
+    from retail_insights.framework.landing import discover_archived_files, move_to_archive
+    from retail_insights.framework.stage_load import pending_files
+    root = Path(cfg.landing_root)
+    obj = make_obj("orders", "csv")
+    d1 = INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv")
+    d2 = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
+    write(root, d1)
+    write(root, d2)
+    move_to_archive(cfg, discover_files(cfg, obj)[0])              # day 1 loaded + archived
+    files = discover_files(cfg, obj) + discover_archived_files(cfg, obj)
+    assert [f.raw_rel_path for f in pending_files(files, {d1})] == [d2]          # normal run: new file only
+    rebuild = pending_files(files, set(), reload=True)                         # rebuild: both, in order
+    assert [f.raw_rel_path for f in rebuild] == [d1, d2] and [f.area for f in rebuild] == ["archive", "raw"]
+    write(root, d1, "id\n9\n")                                                  # re-delivered day 1 in raw/
+    files = discover_files(cfg, obj) + discover_archived_files(cfg, obj)
+    assert [f.area for f in pending_files(files, set(), reload=True)] == ["raw", "raw"]
+
+
+def test_s3_move_commands_for_archive(cfg):
+    from retail_insights.framework.landing import s3_move_commands
+    root = cfg.landing_root.rstrip("/")
+    moved = {"raw/retail_pos/orders/x.csv": f"{root}/archive/retail_pos/orders/x.csv"}
+    assert s3_move_commands(cfg, "bkt", moved) == [
+        "aws s3 mv s3://bkt/raw/retail_pos/orders/x.csv s3://bkt/archive/retail_pos/orders/x.csv"]

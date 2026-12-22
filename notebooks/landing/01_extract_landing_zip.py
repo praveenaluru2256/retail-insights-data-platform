@@ -14,11 +14,13 @@
 # MAGIC /Volumes/retail_insights/landing/raw_files/
 # MAGIC ├── _uploads/retail_pos_landing.zip      <- uploaded through Catalog Explorer
 # MAGIC ├── raw/retail_pos/<entity>/load_type=.../load_date=.../<entity>_YYYYMMDD.<ext>
-# MAGIC ├── archive/                             <- filled by Bronze (Phase 4)
-# MAGIC └── error/                               <- filled by Bronze (Phase 4)
+# MAGIC ├── archive/                             <- loaded files (Phase 4.4)
+# MAGIC └── error/                               <- files that failed the file checks (Phase 4.2)
 # MAGIC ```
 # MAGIC
-# MAGIC **Safe to re-run:** files that already exist with the same size are skipped.
+# MAGIC **Safe to re-run:** files that already exist with the same size in `raw/` or `archive/` are skipped.
+# MAGIC **Daily deliveries:** set `zip_path` to the delivery zip, e.g. `_uploads/retail_pos_delivery_20260108.zip`
+# MAGIC (built with `python -m data_generator.delivery --day 8`).
 # MAGIC
 # MAGIC **Run on:** Serverless compute.
 
@@ -60,8 +62,12 @@ def extract_landing_zip(zip_path: str, target_root: str, overwrite: bool = False
                 stats["skipped_unsafe"] += 1
                 continue
             dest = f"{target_root}/{name}"
+            archived = f"{target_root}/archive/{name.split('/', 1)[1]}"
             if not overwrite and os.path.exists(dest) and os.path.getsize(dest) == info.file_size:
                 stats["skipped_existing"] += 1
+                continue
+            if not overwrite and os.path.exists(archived) and os.path.getsize(archived) == info.file_size:
+                stats["skipped_already_archived"] += 1   # loaded earlier - do not deliver it again
                 continue
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with zf.open(info) as src, open(dest, "wb") as dst:

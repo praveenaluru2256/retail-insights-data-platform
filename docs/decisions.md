@@ -57,6 +57,22 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-017 – Archive after load; files keep their raw/ identity; failures stay in raw/
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** After each stage load, files whose load SUCCEEDED move `raw/` → `archive/` (same
+sub-path, S3 mirrored from CloudShell). `execution_log.source_file` always holds the `raw/...` path,
+so a file is recognised as loaded wherever it sits. A file that fails after retries stays in `raw/`
+and is the only pending file on the next run. Rebuilds read `raw/` + `archive/`. A run that loads
+nothing releases its batch id. Daily deliveries are produced by `data_generator.delivery`.
+
+**Why.** `raw/` then means "waiting to be loaded", which makes the next run's work and any backlog
+visible at a glance; recovery needs no manual bookkeeping (fix the file, rerun); archived files
+remain the replayable source for rebuilds; batch numbers stay gap-free and only exist for runs that
+loaded records.
+
+---
+
 ## ADR-016 – Stage business column standard (lastmodifieddate / systemmodifieddate, no CDC columns)
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
 

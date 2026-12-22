@@ -22,10 +22,13 @@ per-table logic:
 from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_schema_name
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
-from .batch import Batch, LazyBatch, allocate_batch, ensure_batch_log, next_batch_id
-from .stage_load import ObjectStageResult, add_lh_columns, load_object_to_stage, read_as_delivered
+from .batch import Batch, LazyBatch, allocate_batch, ensure_batch_log, next_batch_id, release_batch_if_unused
+from .stage_load import (
+    ObjectStageResult, add_lh_columns, archive_loaded_files, load_object_to_stage, read_as_delivered,
+)
 from .landing import (
-    LandingFile, ValidationResult, discover_files, log_rejected_files, s3_mirror_commands, validate_file,
+    LandingFile, ValidationResult, discover_archived_files, discover_files, log_rejected_files, move_to_archive,
+    s3_mirror_commands, s3_move_commands, validate_file,
     validate_object_files,
 )
 from .notifications import notify
@@ -46,8 +49,9 @@ __all__ = [
     "ExecutionLogger", "Layer", "Status",
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
     "validate_file", "validate_object_files",
-    "Batch", "LazyBatch", "allocate_batch", "ensure_batch_log", "next_batch_id",
-    "ObjectStageResult", "add_lh_columns", "load_object_to_stage", "read_as_delivered",
+    "Batch", "LazyBatch", "allocate_batch", "release_batch_if_unused", "ensure_batch_log", "next_batch_id",
+    "ObjectStageResult", "add_lh_columns", "archive_loaded_files", "load_object_to_stage", "read_as_delivered",
+    "discover_archived_files", "move_to_archive", "s3_move_commands",
     "notify",
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",

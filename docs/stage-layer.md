@@ -13,7 +13,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
 | 4.2 | File discovery + 9 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Done |
-| 4.4 | Archive, reruns, retries, recovery | Planned |
+| 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
 | 4.6+ | Stage → Bronze | Planned |
 
@@ -157,7 +157,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 2. **Check** – the 9 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
    rule is reported, not just the first, so one fix-up covers them all.
 3. **Route** – a bad file moves to `error/<same sub-path>`; good files stay in `raw/` for the
-   Stage load. `archive/` is only used after a successful load (Phase 4.4).
+   Stage load. `archive/` holds files after a successful load (Phase 4.4).
 4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
    `layer = STAGE`, `source_file` = original path) and one `notification_log` row per object.
 5. **S3** – Free Edition cannot write to S3, so the notebook prints the matching
@@ -226,11 +226,43 @@ Result on the generated data (65 files, 66,241 rows, 43 deletes):
 | stage_oracle_xstore.returns | 8 | 1,345 | 0 |
 | stage_manhattan_wms.inventory | 8 | 9,191 | 0 |
 
+## Daily deliveries, archive and recovery (Phase 4.4)
+
+**Life of a file**
+
+```
+S3 / volume raw/ ──file checks──► bad  ─► error/<sub-path>         (4.2, error_log FILE_VALIDATION)
+                          └─────► good ─► stage load ─► SUCCEEDED ─► archive/<sub-path>
+                                                     └► FAILED    ─► stays in raw/, retried next run
+```
+
+1. **New delivery** – `python -m data_generator.delivery --day N` builds one day's files
+   (`retail_pos_delivery_YYYYMMDD.zip`, consistent with the history: same seed, days 1..N-1 reproduced
+   byte for byte). Upload it to S3 (CloudShell: `unzip` into the bucket layout) and to the volume's
+   `_uploads/`, then run `notebooks/landing/01_extract_landing_zip.py` with that `zip_path`.
+2. **Load** – `02_load_stage` loads only the new files, under the next batch id; tables without new
+   files are skipped. Earlier batches are untouched; `lh_row_id` continues.
+3. **Archive** – after the load every loaded file moves `raw/` → `archive/` (same sub-path) and the
+   matching `aws s3 mv` commands are printed for CloudShell. `execution_log.source_file` keeps the
+   `raw/...` path, so an archived file is still recognised as loaded. The extract notebook skips files
+   that are already archived, so re-extracting a zip never re-delivers them.
+4. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
+5. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then
+   logged (`error_log` WARNING per attempt + CRITICAL, `notification_log`), `object_state` records the
+   failure, and the object's later files wait. The file **stays in `raw/`**; other objects carry on.
+   If a run loads nothing at all, its batch id is released so numbering stays gap-free.
+6. **Recovery** – fix or re-deliver the file in `raw/` and run `02_load_stage` again: only that file is
+   pending; it loads under the next batch id and is archived.
+7. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `raw/` + `archive/`.
+
+`notebooks/stage/03_recovery_drill.py` rehearses steps 5–6 (`mode = break`, load, `mode = restore`, load).
+
 ## Setup
 
 1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
 2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
 3. `notebooks/stage/02_load_stage.py`, then `sql/validation/phase4_3_stage_load_checks.sql`.
+4. New delivery: `01_extract_landing_zip.py` → `02_load_stage.py`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
 
 ## Troubleshooting
 

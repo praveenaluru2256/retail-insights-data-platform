@@ -19,14 +19,19 @@
 # MAGIC    replaced. A run with nothing new creates no batch id.
 # MAGIC 6. One `execution_log` row per file (batch_id, rows, rows flagged deleted, watermark); `object_state` advances.
 # MAGIC
-# MAGIC `reload_all = true` is an explicit rebuild: each table is replaced by every valid file in `raw/` (new batch).
+# MAGIC 7. **Archive**: every loaded file moves `raw/` → `archive/` (same sub-path); a failed file stays in `raw/` and is
+# MAGIC    retried on the next run (recovery). The matching `aws s3 mv` commands are printed for CloudShell.
+# MAGIC
+# MAGIC `reload_all = true` is an explicit rebuild: each table is replaced by every valid file in `raw/` and `archive/`.
 
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")
 dbutils.widgets.dropdown("reload_all", "false", ["false", "true"])
 dbutils.widgets.text("objects", "all")
+dbutils.widgets.dropdown("archive_loaded", "true", ["true", "false"])
 RELOAD = dbutils.widgets.get("reload_all") == "true"
+ARCHIVE = dbutils.widgets.get("archive_loaded") == "true"
 ONLY = {o.strip() for o in dbutils.widgets.get("objects").split(",") if o.strip() and o.strip() != "all"}
 
 import os
@@ -49,18 +54,24 @@ if os.path.join(REPO_ROOT, "src") not in sys.path:
 for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("retail_insights.")]:
     del sys.modules[_m]
 
+import yaml  # noqa: E402
+
 from retail_insights.framework import (  # noqa: E402
-    LH_STAGE_COLUMNS, FrameworkConfig, LazyBatch, RunContext, ensure_columns, load_object_configs,
-    load_object_to_stage, log_rejected_files, stage_table_spec, validate_object_files,
+    LH_STAGE_COLUMNS, FrameworkConfig, LazyBatch, RunContext, archive_loaded_files, discover_archived_files,
+    ensure_columns, load_object_configs, load_object_to_stage, log_rejected_files, s3_move_commands,
+    stage_table_spec, validate_object_files,
 )
 from retail_insights.framework.schema_evolution import EXECUTION_LOG_V2_COLUMNS  # noqa: E402
 
-cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
+CONFIG_PATH = os.path.join(REPO_ROOT, "config", "environments", "dev.yaml")
+cfg = FrameworkConfig.from_yaml(CONFIG_PATH)
+with open(CONFIG_PATH) as fh:
+    BUCKET = yaml.safe_load(fh)["aws"]["bucket"]
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 batch = LazyBatch(spark, cfg, ctx)               # 5-digit batch id, allocated only if there are new records
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
-print(f"run_id={ctx.run_id}  reload_all={RELOAD}  objects={sorted(ONLY) or 'all'}")
+print(f"run_id={ctx.run_id}  reload_all={RELOAD}  archive_loaded={ARCHIVE}  objects={sorted(ONLY) or 'all'}")
 
 # COMMAND ----------
 
@@ -69,7 +80,7 @@ print(f"run_id={ctx.run_id}  reload_all={RELOAD}  objects={sorted(ONLY) or 'all'
 
 # COMMAND ----------
 
-results = []
+results, s3_commands = [], []
 for obj in load_object_configs(spark, cfg):
     if ONLY and obj.object_name not in ONLY:
         continue
@@ -79,23 +90,46 @@ for obj in load_object_configs(spark, cfg):
     checked = validate_object_files(cfg, obj)              # 4.2 guard: bad files -> error/ + error_log
     if checked.rejected:
         log_rejected_files(spark, cfg, ctx, obj, checked)
+        s3_commands += s3_move_commands(cfg, BUCKET, checked.moved)
 
+    # New files wait in raw/; already-loaded files sit in archive/ and are only read for a rebuild.
+    files = checked.valid + discover_archived_files(cfg, obj)
     business = [c for c in spark.table(spec.table).columns if c not in LH_NAMES]
-    res = load_object_to_stage(spark, cfg, ctx, obj, checked.valid, stage_table=spec.table,
+    res = load_object_to_stage(spark, cfg, ctx, obj, files, stage_table=spec.table,
                                business_columns=business, reload=RELOAD, get_batch_id=batch)
+
+    # Loaded files raw/ -> archive/ (a failed file stays in raw/ and is retried next run)
+    archived = archive_loaded_files(spark, cfg, obj, checked.valid) if ARCHIVE else {}
+    s3_commands += s3_move_commands(cfg, BUCKET, archived)
     results.append((obj.object_id, obj.object_name, spec.table, res.batch_id, len(checked.rejected),
                     res.files_pending, res.files_loaded, res.rows_loaded, res.rows_flagged_deleted,
-                    res.status, res.message))
+                    len(archived), res.status, res.message))
     print(f"{obj.object_name:<12} {res.status:<9} files={res.files_loaded}/{res.files_pending} "
-          f"rows={res.rows_loaded} deletes={res.rows_flagged_deleted} {res.message or ''}")
+          f"rows={res.rows_loaded} deletes={res.rows_flagged_deleted} archived={len(archived)} {res.message or ''}")
 
+if batch.release_if_unused():
+    print("Nothing was loaded -> the batch id was released (the next run with new records gets it)")
 display(spark.createDataFrame(results, "object_id INT, object_name STRING, stage_table STRING, batch_id INT, "
-                                       "files_rejected INT, "
-                                       "files_pending INT, files_loaded INT, rows_loaded BIGINT, "
-                                       "rows_flagged_deleted BIGINT, status STRING, message STRING"))
+                                       "files_rejected INT, files_pending INT, files_loaded INT, rows_loaded BIGINT, "
+                                       "rows_flagged_deleted BIGINT, files_archived INT, status STRING, message STRING"))
 print(f"NEW BATCH {batch.batch_id} created for run {ctx.run_id}" if batch.batch_id
-      else "No new records in any object -> no batch id created; earlier batches untouched")
-failed = [r[1] for r in results if r[9] == "FAILED"]
+      else "No new records loaded -> no batch id created; earlier batches untouched")
+failed = [r[1] for r in results if r[10] == "FAILED"]
+if failed:
+    print(f"FAILED objects: {failed} - their failed file stays in raw/ and is retried on the next run "
+          f"(see metadata.error_log). S3 commands for the moves that did happen are below.")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Keep S3 in step
+# MAGIC
+# MAGIC Free Edition cannot write to S3, so the same raw/ → archive/ (and raw/ → error/) moves are applied in S3 with
+# MAGIC these commands in AWS CloudShell. They contain only bucket paths, no credentials.
+
+# COMMAND ----------
+
+print("\n".join(s3_commands) if s3_commands else "Nothing to move in S3 for this run.")
 assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 
 # COMMAND ----------

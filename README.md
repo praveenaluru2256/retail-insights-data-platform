@@ -171,6 +171,15 @@ commands in AWS CloudShell so S3 matches. Checks:
 Run `notebooks/stage/02_load_stage.py`, then
 [`sql/validation/phase4_3_stage_load_checks.sql`](sql/validation/phase4_3_stage_load_checks.sql).
 
+### Step 9 – Daily delivery, archive and recovery (Phase 4.4)
+1. `python -m data_generator.delivery --day 8 --output-dir ./deliveries` → `retail_pos_delivery_20260108.zip`.
+2. Upload the zip to S3 (CloudShell) and to `/Volumes/retail_insights/landing/raw_files/_uploads/`.
+3. Run `notebooks/landing/01_extract_landing_zip.py` (`zip_path` = the delivery zip).
+4. Run `notebooks/stage/02_load_stage.py` → new batch, loaded files archived; run the printed
+   `aws s3 mv` commands in CloudShell.
+5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
+Recovery rehearsal: `notebooks/stage/03_recovery_drill.py`.
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
@@ -197,7 +206,7 @@ pytest -q
 | 4.1 | Stage design: schema, delivery modes, LH columns, stage tables | Done |
 | 4.2 | File discovery and validation, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Done |
-| 4.4 | Archive, reruns and recovery | Planned |
+| 4.4 | Daily deliveries, archive, reruns and recovery | Done |
 | 4.5 | Stage validation and PR | Planned |
 | 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |

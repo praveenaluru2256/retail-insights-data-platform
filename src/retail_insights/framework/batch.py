@@ -93,6 +93,21 @@ def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext)
     return Batch(batch_id, ctx.run_id, True)
 
 
+def release_batch_if_unused(spark: "SparkSession", cfg: FrameworkConfig, batch_id: int) -> bool:
+    """Delete a batch that has no SUCCEEDED execution; its failed executions keep run_id but lose batch_id."""
+    used = spark.sql(
+        f"SELECT count(*) FROM {cfg.table('execution_log')} WHERE batch_id = :b AND status = 'SUCCEEDED'",
+        args={"b": batch_id}).first()[0]
+    if used:
+        return False
+    is_latest = spark.sql(f"SELECT max(batch_id) = :b FROM {cfg.table('batch_log')}", args={"b": batch_id}).first()[0]
+    if not is_latest:                       # never punch a hole in the middle of the sequence
+        return False
+    spark.sql(f"UPDATE {cfg.table('execution_log')} SET batch_id = NULL WHERE batch_id = :b", args={"b": batch_id})
+    spark.sql(f"DELETE FROM {cfg.table('batch_log')} WHERE batch_id = :b", args={"b": batch_id})
+    return True
+
+
 class LazyBatch:
     """Allocates the run's batch id on first use only.
 
@@ -113,3 +128,16 @@ class LazyBatch:
     @property
     def batch_id(self) -> int | None:
         return self.batch.batch_id if self.batch else None
+
+    def release_if_unused(self) -> bool:
+        """Give the number back if the run loaded nothing under it (e.g. its only file failed).
+
+        Keeps the rule "a batch id only when new records are loaded": the next run gets the same number.
+        Returns True when the batch was released.
+        """
+        if self.batch is None or not self.batch.is_new:
+            return False
+        if release_batch_if_unused(self._spark, self._cfg, self.batch.batch_id):
+            self.batch = None
+            return True
+        return False
