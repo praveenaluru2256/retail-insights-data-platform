@@ -49,7 +49,8 @@ Design choices:
 - Mixed formats (CSV, JSON, Parquet) deliberately exercise the framework's format handling.
 
 The Unity Catalog volume `retail_insights.landing.raw_files` shows exactly this layout. On Free Edition it is
-kept in step by `get_increment_stage` (S3 → volume before the load, archive/error moves → S3 after); on a paid workspace it is an external volume on the
+kept in step by `put_delivery_s3` (writes each delivery to S3 and the volume, and first applies the previous
+load's archive/error moves to S3); the Stage models read only the volume; on a paid workspace it is an external volume on the
 bucket – see [s3-volume-sync.md](s3-volume-sync.md).
 
 ### File naming convention

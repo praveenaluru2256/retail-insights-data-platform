@@ -70,8 +70,8 @@ def pending_files(files: Iterable[LandingFile], loaded: set[str], reload: bool =
 
 def files_in_table(spark: "SparkSession", stage_table: str) -> set[str]:
     """Archive paths of the deliveries the stage table already holds rows for."""
-    rows = spark.sql(f"SELECT DISTINCT LH_SOURCE_FILE_PATH FROM {stage_table} "
-                     f"WHERE LH_SOURCE_FILE_PATH IS NOT NULL").collect()
+    rows = (spark.table(stage_table).where("LH_SOURCE_FILE_PATH IS NOT NULL")
+            .select("LH_SOURCE_FILE_PATH").distinct().collect())
     return {r[0] for r in rows}
 
 
@@ -81,6 +81,20 @@ DEFAULT_DELTA_COLUMN = "LASTMODIFIEDDATE"
 def delta_column(obj: ObjectConfig) -> str:
     """Stage column the watermark is compared with (object_config.watermark_column), UPPER CASE."""
     return (obj.watermark_column or DEFAULT_DELTA_COLUMN).strip().upper()
+
+
+def F_max_epoch(column: str):
+    """max(epoch seconds of a STRING date column) as a DataFrame expression."""
+    from pyspark.sql import functions as F
+
+    return F.max(epoch_seconds(column))
+
+
+def epoch_seconds(column: str):
+    """Epoch seconds of a STRING date column (NULL when the value is not a date)."""
+    from pyspark.sql import functions as F
+
+    return F.unix_timestamp(F.expr(f"try_cast(`{column}` AS TIMESTAMP)"))
 
 
 def epoch_to_datetime(epoch: int | None) -> datetime | None:
@@ -97,13 +111,16 @@ def files_without_new_rows(spark: "SparkSession", cfg: FrameworkConfig, obj: Obj
     They hold no rows, so files_in_table() cannot see them; without this they would be read again
     from archive/ on every run.
     """
-    created = spark.sql(f"DESCRIBE DETAIL {stage_table}").first()["createdAt"]
-    rows = spark.sql(
-        f"""SELECT DISTINCT source_file FROM {cfg.table('execution_log')}
-            WHERE object_id = :oid AND layer = :layer AND status = 'SUCCEEDED' AND source_file IS NOT NULL
-              AND rows_inserted = 0 AND start_ts >= CAST(:created AS TIMESTAMP)""",
-        args={"oid": obj.object_id, "layer": Layer.STAGE, "created": str(created)},
-    ).collect()
+    from pyspark.sql import functions as F
+
+    from delta.tables import DeltaTable
+
+    created = DeltaTable.forName(spark, stage_table).detail().select("createdAt").first()[0]
+    rows = (spark.table(cfg.table("execution_log"))
+            .where((F.col("object_id") == obj.object_id) & (F.col("layer") == Layer.STAGE)
+                   & (F.col("status") == "SUCCEEDED") & F.col("source_file").isNotNull()
+                   & (F.col("rows_inserted") == 0) & (F.col("start_ts") >= F.lit(created)))
+            .select("source_file").distinct().collect())
     return {r[0] for r in rows}
 
 
@@ -121,9 +138,10 @@ def start_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConf
     if epoch is not None:
         return int(epoch)
     col = delta_column(obj)
-    if col not in spark.table(stage_table).columns:
+    df = spark.table(stage_table)
+    if col not in df.columns:
         return 0
-    value = spark.sql(f"SELECT max(unix_timestamp(try_cast(`{col}` AS TIMESTAMP))) FROM {stage_table}").first()[0]
+    value = df.select(F_max_epoch(col)).first()[0]
     return int(value or 0)
 
 
@@ -142,11 +160,12 @@ def archive_loaded_files(cfg: FrameworkConfig, targets: dict[str, str]) -> dict[
 
 
 def loaded_files(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig) -> set[str]:
-    rows = spark.sql(
-        f"""SELECT DISTINCT source_file FROM {cfg.table('execution_log')}
-            WHERE object_id = :oid AND layer = :layer AND status = 'SUCCEEDED' AND source_file IS NOT NULL""",
-        args={"oid": obj.object_id, "layer": Layer.STAGE},
-    ).collect()
+    from pyspark.sql import functions as F
+
+    rows = (spark.table(cfg.table("execution_log"))
+            .where((F.col("object_id") == obj.object_id) & (F.col("layer") == Layer.STAGE)
+                   & (F.col("status") == "SUCCEEDED") & F.col("source_file").isNotNull())
+            .select("source_file").distinct().collect())
     return {r[0] for r in rows}
 
 
@@ -253,7 +272,8 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
 
     run_date = run_date or date.today()
     result = ObjectStageResult(obj.object_name)
-    empty = spark.table(stage_table).limit(1).count() == 0
+    target = spark.table(stage_table)
+    empty = target.limit(1).count() == 0
     fresh = reload or empty
     # An empty table (new or rebuilt) is filled from every valid file; nothing to replace.
     loaded = set() if fresh else files_in_table(spark, stage_table) | files_without_new_rows(spark, cfg, obj, stage_table)
@@ -280,7 +300,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     if reload and not empty:
         row_offset = 0
     else:
-        row_offset = int(spark.sql(f"SELECT coalesce(max(LH_ROW_ID), 0) FROM {stage_table}").first()[0])
+        row_offset = int(target.agg(F.coalesce(F.max("LH_ROW_ID"), F.lit(0))).first()[0])
     written: dict[str, tuple[int, int, int]] = {}     # identity -> (rows loaded, watermark after, max LH_ROW_ID)
     planned: set[str] = set()
     for i, f in enumerate(todo):
@@ -307,7 +327,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                                 business_columns=business_columns, row_offset=row_offset,
                                 source_file_path=identity, load_date=load_dt)
             # Delta column filter: SELECT * ... WHERE epoch(delta column) > watermark
-            epoch = F.unix_timestamp(F.expr(f"try_cast(`{delta}` AS TIMESTAMP)"))
+            epoch = epoch_seconds(delta)
             df = df.where(epoch.isNull() | (epoch > F.lit(int(wm))))
             rows_in_file = raw.count()
             writer = df.writeTo(stage_table)
@@ -315,15 +335,15 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                 writer.overwrite(F.lit(True))   # explicit rebuild (reload_all): atomic replace
             else:
                 if ex.attempt > 1:  # retry-safe: remove what a failed earlier attempt may have written
-                    spark.sql(f"DELETE FROM {stage_table} WHERE LH_BATCH_ID = :b AND LH_ROW_ID > :lo",
-                              args={"b": batch_id, "lo": row_offset})
+                    from delta.tables import DeltaTable
+                    DeltaTable.forName(spark, stage_table).delete(
+                        (F.col("LH_BATCH_ID") == batch_id) & (F.col("LH_ROW_ID") > row_offset))
                 writer.append()                 # earlier batches are never replaced
-            stats = spark.sql(
-                f"""SELECT count(*) AS n, count_if(LH_DELETE_FLAG) AS d, max(LH_ROW_ID) AS hi,
-                           max(unix_timestamp(try_cast(`{delta}` AS TIMESTAMP))) AS wm_epoch
-                    FROM {stage_table} WHERE LH_BATCH_ID = :b AND LH_ROW_ID > :lo""",
-                args={"b": batch_id, "lo": row_offset},
-            ).first()
+            stats = (spark.table(stage_table)
+                     .where((F.col("LH_BATCH_ID") == batch_id) & (F.col("LH_ROW_ID") > row_offset))
+                     .agg(F.count(F.lit(1)).alias("n"), F.count_if(F.col("LH_DELETE_FLAG")).alias("d"),
+                          F.max("LH_ROW_ID").alias("hi"), F_max_epoch(delta).alias("wm_epoch"))
+                     .first())
             n = int(stats["n"])
             wm_after = max(int(wm), int(stats["wm_epoch"] or 0))
             ex.counts.read, ex.counts.inserted = rows_in_file, n
@@ -352,8 +372,8 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         if f.area == "raw":
             result.archive_targets[f.rel_path] = identity
 
-    totals = spark.sql(f"SELECT count(*) n, count_if(LH_DELETE_FLAG) d FROM {stage_table} WHERE LH_BATCH_ID = :b",
-                       args={"b": batch_id}).first()
+    totals = (spark.table(stage_table).where(F.col("LH_BATCH_ID") == batch_id)
+              .agg(F.count(F.lit(1)).alias("n"), F.count_if(F.col("LH_DELETE_FLAG")).alias("d")).first())
     result.rows_loaded, result.rows_flagged_deleted = int(totals["n"]), int(totals["d"])
     result.watermark_after = watermark
     if result.rows_loaded == 0:

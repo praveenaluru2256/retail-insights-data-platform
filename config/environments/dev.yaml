@@ -14,9 +14,9 @@ databricks:
   landing_volume: raw_files
 
 storage:
-  # Where ingestion reads source files from. The S3 bucket is the source; get_increment_stage copies its
-  # raw/ files into this UC volume and applies the archive/error moves back to S3 (boto3 + secret scope),
-  # because Free Edition cannot use S3 external locations. On a paid workspace this becomes an
+  # Where ingestion reads source files from. notebooks/landing/put_delivery_s3 writes every delivery to the S3
+  # bucket (system of record) and to this UC volume, and applies the volume's archive/error moves back to S3
+  # (boto3 + secret scope), because Free Edition cannot use S3 external locations. Stage reads only this volume. On a paid workspace this becomes an
   # EXTERNAL volume on the bucket (docs/s3-volume-sync.md) and nothing else changes.
   landing_root: /Volumes/retail_insights/landing/raw_files
 

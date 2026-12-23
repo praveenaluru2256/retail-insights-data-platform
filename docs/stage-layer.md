@@ -16,7 +16,34 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
 | 4.4c | Delta column watermark: `LASTMODIFIEDDATE` > `last_watermark_epoch` | Done |
+| 4.4d | One model per table (DDL file + notebook) + reusable macro `get_increment_stage`; no S3 in Stage | Done |
 | 4.6+ | Stage → Bronze | Planned |
+
+## Models and macros (dbt style)
+
+Every stage table is its own **model**; the logic lives once in a reusable **macro**.
+
+```
+sql/stage/<schema>/<table>.sql                      DDL of the table (10 files)
+notebooks/stage/models/<schema>/<table>.py          model: %run ../../_bootstrap, then run_model("<table>")
+notebooks/stage/_bootstrap.py                       shared parameters + imports (like dbt project config)
+notebooks/stage/run_stage.py                        runner: prepare once, then every model in load_order
+src/retail_insights/macros/stage.py                 get_increment_stage(spark, "<table>") - the macro
+src/retail_insights/framework/*.py                  building blocks the macro uses (DataFrames)
+```
+
+`get_increment_stage(spark, "customers")`:
+
+| Step | Function | Does |
+|---|---|---|
+| 1 | `create_stage_table` | runs `sql/stage/stage_salesforce/customers.sql` (IF NOT EXISTS); drops excluded columns in place; `full_refresh` drops first |
+| 2 | `validate_object_files` | `raw/salesforce/customers.*` – name, format, not empty; bad → `error/` + `error_log` |
+| 3 | `load_object_to_stage` | each file → DataFrame (`spark.read`), LH columns (`select`), `where(epoch(LASTMODIFIEDDATE) > watermark)`, `writeTo(...).append()`, stats with `agg()` |
+| 4 | `archive_loaded_files` | loaded files `raw/` → `archive/salesforce/YYYY/MM/DD/` |
+
+Run one table: open its model and **Run all**. Run all tables: `notebooks/stage/run_stage` (`objects` = `all`
+or e.g. `customers,orders`). All models of one run share the run id, so they share one 5-digit batch.
+No model touches S3 – `put_delivery_s3` keeps S3 in step.
 
 ## LH columns in Stage
 
@@ -61,8 +88,8 @@ SCD2 `LH_EFFECTIVE_FROM_DTS`, `LH_EFFECTIVE_TO_DTS`, `LH_IS_CURRENT`.
   replaced**. Stage therefore keeps every batch, and `LH_ROW_ID` keeps counting up across batches.
 - The same number is `execution_log.batch_id`; `batch_log` maps it to the run id.
 - Numbers are never reused and the allocator fails rather than go past 99999.
-- `reload_all = true` is the one exception: an explicit rebuild that replaces each table with every
-  valid file in `raw/` under a new batch.
+- `full_refresh = true` is the one exception: the table is dropped, recreated from its DDL file and
+  reloaded from every archived file under a new batch.
 
 | Run | New files? | Batch | Stage |
 |---|---|---|---|
@@ -71,7 +98,7 @@ SCD2 `LH_EFFECTIVE_FROM_DTS`, `LH_EFFECTIVE_TO_DTS`, `LH_IS_CURRENT`.
 | 3rd | 1 new customers file | 10002 | customers rows of 10001 kept + new rows with `LH_BATCH_ID = 10002` |
 
 Batch numbers are never reused. To restart numbering in dev, empty the stage tables and `metadata.batch_log`
-in the SQL Editor; the next `get_increment_stage` run reloads from `archive/` (use `through_load_date` to replay
+in the SQL Editor; the next `run_stage` run reloads from `archive/` (use `through_load_date` to replay
 history in its original batches).
 
 ```sql
@@ -157,7 +184,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 
 ## File checks before Stage (Phase 4.2)
 
-`notebooks/stage/get_increment_stage.py` uses `framework/landing.py`:
+Every model (macro step 2) uses `framework/landing.py`; `run_stage` also checks files that belong to no table:
 
 1. **Discover** – per object the files `raw/<system>/<object>.*`; plus files that belong to no configured
    object (unknown name, dated name, sub-folder, unknown system folder).
@@ -167,7 +194,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
    in `raw/` for the Stage load.
 4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
    `source_file` = original path; `object_name = unrecognised` for files that match no object).
-5. **S3** – the end of `get_increment_stage` applies the same moves in S3.
+5. **S3** – the next `put_delivery_s3` applies the same moves in S3.
 
 | Setting | Effect |
 |---|---|
@@ -186,12 +213,12 @@ Expected result on the generated data (5 bad files):
 
 ## Loading Stage (Phase 4.3)
 
-`notebooks/stage/get_increment_stage.py` uses `framework/stage_load.py`:
+Every model (macro step 3) uses `framework/stage_load.py` – DataFrames end to end:
 
 1. Runs the 4.2 file checks first (a bad file can never reach Stage).
 2. **Pending files** = valid files the table does not hold yet (no rows with their `LH_SOURCE_FILE_PATH`), in
    `raw/` or – after a rebuild / reset – in `archive/` (catch-up). `through_load_date` replays history only up
-   to a delivery date, so a rebuild can recreate one batch per original run. `reload_all = true` reloads everything.
+   to a delivery date, so a rebuild can recreate one batch per original run. `full_refresh = true` reloads everything.
 3. Reads each file **as delivered** – CSV/JSON/Parquet, every business value cast to STRING
    (leading zeros, bad dates and odd values are kept exactly as sent).
 4. Adds the 11 LH columns in front (all names UPPER CASE):
@@ -284,32 +311,33 @@ ORDER BY start_ts DESC;
 **Life of a file**
 
 ```
-S3 raw/<system>/<object>.<ext> ──sync push──► volume raw/ ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
+put_delivery_s3 ──► S3 raw/ + volume raw/<system>/<object>.<ext> ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
                                                                  └─────► good ─► stage load ─► SUCCEEDED ─► archive/<system>/YYYY/MM/DD/
                                                                                             └► FAILED    ─► stays in raw/, retried next run
-volume archive/ + error/ ──get_increment_stage (step 5)──► same moves in S3
+volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves in S3
 ```
 
-1. **New delivery** – the source drops files into `s3://…/raw/<system>/` (simulation: `notebooks/landing/put_delivery_s3`).
-2. **Copy** – `get_increment_stage` step 0 copies the new S3 files into the volume `raw/`.
-3. **Load** – `get_increment_stage` loads every file in `raw/` under the next batch id; tables without new files are
+1. **New delivery** – the source drops files into `s3://…/raw/<system>/`; the simulation
+   (`notebooks/landing/put_delivery_s3`) writes the same files into the volume `raw/<system>/` too.
+2. **Input** – the models read only the volume `raw/` (no copy from S3).
+3. **Load** – `run_stage` runs every model; each loads its files in `raw/` under the run's batch id; tables without new files are
    skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
-   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). The same move is then made in S3.
+   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). The next `put_delivery_s3` makes the same move in S3.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
 6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
    (`error_log` WARNING per attempt + CRITICAL, `notification_log`); the file **stays in `raw/`**, the object's
    later files wait, other objects carry on. A run that loads nothing releases its batch id.
-7. **Recovery** – fix or re-deliver the file and run `get_increment_stage` again: it loads under the next batch id.
-8. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `archive/`; `through_load_date`
+7. **Recovery** – fix or re-deliver the file and run its model (or `run_stage`) again: it loads under the next batch id.
+8. **Rebuild** – an empty table (or `full_refresh = true`) is rebuilt from `archive/`; `through_load_date`
    replays history in its original batches.
 
-See [s3-volume-sync.md](s3-volume-sync.md) for the S3 ↔ volume copy and the external-location design.
+See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in step and the external-location design.
 
 ## Setup
 
-1. `notebooks/stage/get_increment_stage.py` (one notebook: prepare → file checks → incremental load → archive).
-2. New delivery: `put_delivery_s3` → `get_increment_stage`; check the "Batches so far" cell or `metadata.batch_log`.
+1. `notebooks/stage/run_stage` (all models) or one model in `notebooks/stage/models/<schema>/<table>`.
+2. New delivery: `put_delivery_s3` → `run_stage`; check its last cells (batches, watermarks) or `metadata.batch_log`.
 
 ## Troubleshooting
 
@@ -318,6 +346,9 @@ See [s3-volume-sync.md](s3-volume-sync.md) for the S3 ↔ volume copy and the ex
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
 | `watermark_column 'X' is not a column of ...` | `object_config.watermark_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
-| A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected. To load it again, rebuild with `reload_all = true` |
-| `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Run `get_increment_stage` with `s3_sync = true` (needs the key from `setup_aws_secret`) |
+| A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected. To load it again, run the model with `full_refresh = true` |
+| `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Deliver with `notebooks/landing/put_delivery_s3` (writes S3 and the volume) |
+| `Not delivered - files of an earlier delivery are still waiting in raw/` | The previous day is not loaded yet | Run `run_stage` first, or `overwrite = true` |
+| `No DDL for retail_insights.stage_x.y: create sql/stage/stage_x/y.sql` | A new object in `object_config` has no DDL file yet | Add the DDL file and the model notebook (copy an existing pair) |
+| `'x' is not an active object in ...object_config` | The model's name does not match `object_config.object_name`, or the object is inactive | Fix the name in the model or the seed |
 

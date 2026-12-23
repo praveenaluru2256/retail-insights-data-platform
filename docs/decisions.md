@@ -57,6 +57,39 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-025 – Stage as dbt-style models: one DDL file + one model notebook per table, one reusable macro
+**Date:** 2026-12-23 · **Phase:** 4.4d · **Status:** Accepted (replaces the single get_increment_stage notebook)
+
+**Decision.** Each stage table has its own DDL file (`sql/stage/<schema>/<table>.sql`) and model notebook
+(`notebooks/stage/models/<schema>/<table>.py`). A model only calls the macro `get_increment_stage(spark, "<table>")`
+(`src/retail_insights/macros/stage.py`), which creates the table from its DDL file, checks the files, loads new rows
+with DataFrames (read → LH columns → watermark `where` → `writeTo().append()` → `agg()` stats) and archives them.
+`notebooks/stage/run_stage` runs all models (or a list) under one run id, so one run = one batch.
+Configuration stays in `metadata.object_config`; `full_refresh = true` rebuilds a table like dbt `--full-refresh`.
+
+**Why.** A table can be run, debugged and changed on its own; adding a table = one DDL file + one 10-line model
+(+ a seed row). The logic exists once, so every table behaves the same. The layout reads like a dbt project,
+which is familiar to reviewers.
+
+**Trade-offs.** Each model in `run_stage` starts its own notebook context (a few seconds each). Table layout
+changes are explicit (edit the DDL, run with `full_refresh`) instead of being derived from the files.
+
+---
+
+## ADR-024 – put_delivery_s3 writes S3 and the volume and keeps S3 in step; Stage never touches S3
+**Date:** 2026-12-23 · **Phase:** 4.4 · **Status:** Accepted (replaces the S3 parts of ADR-022)
+
+**Decision.** `notebooks/landing/put_delivery_s3` writes every delivery to `s3://<bucket>/raw/<system>/` and to the
+same path in the landing volume. Before each delivery it applies the volume's `archive/` and `error/` moves to S3
+(`mirror_moves`). The Stage models read only the volume and contain no S3 code. `pull_raw` was removed.
+
+**Why.** Landing is filled by the delivery step, so Stage does one job: load from the volume. A delivery is in
+Databricks as soon as it is in S3, and S3 stays a copy of the volume one step behind (caught up on the next delivery).
+
+**Guard.** A day is not delivered while an earlier delivery waits in `raw/` of S3 or the volume (`overwrite = true` to force).
+
+---
+
 ## ADR-023 – Row-level delta column watermark in Stage (epoch in object_state)
 **Date:** 2026-12-23 · **Phase:** 4.4c · **Status:** Accepted
 
@@ -77,7 +110,7 @@ A day delivered twice loads 0 rows the second time and creates no batch.
 ---
 
 ## ADR-022 – S3 sync from Databricks (boto3 + secret scope), no CloudShell
-**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted – S3 → volume pull superseded by ADR-024
 
 **Decision.** `notebooks/landing/put_delivery_s3` generates each day straight into `s3://…/raw/<system>/`, and
 `get_increment_stage` copies new S3 `raw/` files into the volume before the load and applies the
