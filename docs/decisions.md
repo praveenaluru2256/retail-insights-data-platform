@@ -57,6 +57,37 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-028 – Stage data quality: rules in the stage DDL scripts, checks in tests/, results in metadata
+**Date:** 2026-12-23 · **Phase:** 4.5 · **Status:** Accepted
+
+**Context.** Stage keeps data as delivered, but bad files, broken keys, orphans and lost rows must be caught at
+the first layer, and the checks must be easy to read and change per table.
+
+**Decision.**
+- Rules are rows in `metadata.dq_rules`, written by a MERGE at the end of each stage DDL script (the script is the
+  table's full rule set; run by hand like the DDL). Results go to `metadata.dq_results`, one row per rule per file
+  or run. Both tables are in `01_create_metadata_tables.sql`.
+- 16 rule types in 5 groups: HEADER (file name, not empty, header match/order), COLUMN (not_null, unique,
+  accepted_values, relationships), ROW (SQL expression), TABLE (row_count, row_count_change, freshness),
+  RECONCILIATION (source_to_stage, stage_to_source, sum_match, total_records).
+- Checks live in `tests/schema` and `tests/validation`, run inside each stage notebook (`tests/dq.py`):
+  header rules before the load, reconciliation per file after archiving (re-reading the archived file),
+  the rest on the rows the run loaded.
+- `unique` is on `<key> + LASTMODIFIEDDATE` (stage is append-only); `total_records` matches stage to
+  `execution_log` per batch and file (older log rows from rebuilt tables are ignored).
+- Severity: ERROR fails the task after results are saved (rows stay loaded); WARN only logs. The generator's
+  known dirty rows are WARN (cleaned in Silver). A bad file goes to `error/` and stops the table for the run; a new
+  column keeps the file in `raw/` with the ALTER to run.
+- The job orders tables by relationships (parents first) and has no automatic retries (a retry would find the
+  file archived and hide the failure).
+
+**Consequences.**
+- A new rule is one line in a DDL script plus running its MERGE; no code change.
+- No `.cache()` (serverless), so a few counts are recomputed; small daily volumes make this cheap.
+- A file rejected after later files of the same table arrived needs its watermark considered before a reload.
+
+---
+
 ## ADR-027 – One Lakeflow job `daily_load`: delivery, then stage in two waves of 5
 **Date:** 2026-12-23 · **Phase:** 7 · **Status:** Accepted
 
