@@ -57,27 +57,106 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
-## ADR-016 – Stage business column standard (lastmodifieddate / systemmodifieddate, no CDC columns)
+## ADR-021 – Remove customers.loyalty_tier; per-object excluded_columns
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** `loyalty_tier` is removed from the data model. `metadata.object_config.excluded_columns`
+(ARRAY<STRING>) lists source columns that are never loaded; customers has `[loyalty_tier]`. Stage drops them
+on load (they never reach bronze / silver / gold), and `00_setup_stage_layer` drops an excluded column from an
+existing stage table in place (Delta column mapping, metadata-only), so loaded rows and batches are kept.
+The data generator no longer produces the column; its random draw is kept so seeded deliveries stay identical
+to those already landed, minus that column.
+
+**Why.** Archived files are the source's record and are never rewritten, yet they still contain the column.
+Excluding it in metadata removes it from the platform without touching history, works for any future column
+the business retires, and keeps the code generic (no hard-coded column names).
+
+---
+
+## ADR-020 – S3 as source: system-of-record folders, dated archive/error, CloudShell sync
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** The bucket layout is `raw/<system>/<object>.<ext>` (e.g. `raw/salesforce/customers.csv`),
+`archive/<system>/YYYY/MM/DD/` and `error/<system>/YYYY/MM/DD/`, dated by the processing date; a name clash
+on the same day gets a time suffix. A delivery's archive path is its identity (`LH_SOURCE_FILE_PATH`,
+`execution_log.source_file`). File checks become: name `<object>.<ext>` for an object of that system folder,
+configured format, not empty. The volume mirrors the bucket file-for-file through
+`scripts/s3_volume_sync.py` (Databricks Files API, run in CloudShell); zip uploads to the volume and the
+extract notebook are removed. Supersedes the folder layout of ADR-017/019.
+
+**Why.** S3 is the source of truth and should look like a real landing zone: one folder per system of
+record, files as the systems drop them. An external location/volume is the production design, but Free
+Edition does not support custom storage locations, so a free CloudShell sync keeps the same paths with no
+code difference (`landing_root` only).
+
+---
+
+## ADR-019 – Incremental deliveries only (no load_type=full, no FULL_SNAPSHOT)
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** Landing has one folder type: `raw/<source>/<object>/load_type=incremental/load_date=…/`.
+The baseline (2025-12-31) is the first incremental delivery and holds every row. The FULL_SNAPSHOT
+delivery mode, file check 9, `LH_LOAD_TYPE` and `object_state.last_full_load_date` are removed;
+file check 6 rejects any other `load_type` folder. Supersedes the FULL_SNAPSHOT part of ADR-014 and
+the `LH_LOAD_TYPE` part of ADR-018.
+
+**Why.** All ten sources deliver CDC feeds, so a second folder type and mode only added code paths,
+checks and columns that never vary. One layout is simpler to operate and explain.
+
+---
+
+## ADR-018 – UPPER CASE stage headers; file lineage LH columns
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** Every stage column name is UPPER CASE (`LH_ROW_ID`, `CUSTOMER_ID`, `LASTMODIFIEDDATE`);
+source names are matched case-insensitively. Three LH columns are added after `LH_DELIVERY_MODE`:
+`LH_SOURCE_FILE_PATH` (the file's `raw/...` path), `LH_LOAD_DATE` and `LH_LOAD_TYPE`. A file is
+pending when the table holds no rows with its path, so a rebuilt table catches up from `archive/`;
+`through_load_date` replays history so each original run keeps its own batch.
+
+**Why.** One naming convention across all stage tables. Row-level file lineage: one batch can hold
+several files, so `LH_BATCH_ID` alone cannot point at the file. `LH_LOAD_TYPE` lets bronze tell rows
+from a FULL file apart (delete detection); `LH_LOAD_DATE` orders and partitions the changes.
+
+---
+
+## ADR-017 – Archive after load; files keep their raw/ identity; failures stay in raw/
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** After each stage load, files whose load SUCCEEDED move `raw/` → `archive/` (same
+sub-path, S3 mirrored from CloudShell). `execution_log.source_file` always holds the `raw/...` path,
+so a file is recognised as loaded wherever it sits. A file that fails after retries stays in `raw/`
+and is the only pending file on the next run. Rebuilds read `raw/` + `archive/`. A run that loads
+nothing releases its batch id. Daily deliveries are produced by `data_generator.delivery`.
+
+**Why.** `raw/` then means "waiting to be loaded", which makes the next run's work and any backlog
+visible at a glance; recovery needs no manual bookkeeping (fix the file, rerun); archived files
+remain the replayable source for rebuilds; batch numbers stay gap-free and only exist for runs that
+loaded records.
+
+---
+
+## ADR-016 – Stage business column standard (LASTMODIFIEDDATE / SYSTEMMODIFIEDDATE, no CDC columns)
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
 
-**Decision.** Every stage table renames `updated_at` to `lastmodifieddate`, adds
-`systemmodifieddate` (source `cdc_ts`, else `updated_at`) directly before it, and drops the
+**Decision.** Every stage table renames `updated_at` to `LASTMODIFIEDDATE`, adds
+`SYSTEMMODIFIEDDATE` (source `cdc_ts`, else `updated_at`) directly before it, and drops the
 source CDC columns `cdc_op` and `cdc_ts`. Applied in the stage load; source files are unchanged.
 
 **Why.** One naming convention for audit timestamps across all source systems, matching the
 familiar Salesforce pair `LastModifiedDate` / `SystemModstamp`. The CDC columns are pipeline
-metadata, not business data: their information is kept in the LH columns (`lh_delete_flag`,
-`lh_src_change_dts`) and in `systemmodifieddate`, so nothing is lost by removing them.
+metadata, not business data: their information is kept in the LH columns (`LH_DELETE_FLAG`,
+`LH_SRC_CHANGE_DTS`) and in `SYSTEMMODIFIEDDATE`, so nothing is lost by removing them.
 
 **Note.** Stage is no longer byte-for-byte "as delivered" for these columns; every other business
 column still is. Renames/drops are not additive, so setup rebuilds the tables and the load refills them.
 
 ---
 
-## ADR-015 – 5-digit batch ids for lh_batch_id
+## ADR-015 – 5-digit batch ids for LH_BATCH_ID
 **Date:** 2026-12-21 · **Phase:** 4.3 · **Status:** Accepted
 
-**Decision.** `lh_batch_id` is an INT batch number from a new `metadata.batch_log` table
+**Decision.** `LH_BATCH_ID` is an INT batch number from a new `metadata.batch_log` table
 (10001, 10002, …), allocated once per pipeline run **that has new records** (no new files → no
 batch id) and mapped there to the run id. New rows are appended under the new batch; rows of
 earlier batches are never replaced (only an explicit `reload_all` rebuilds a table). The same
@@ -99,7 +178,7 @@ notebook rebuilds stage tables whose LH types differ and the load refills them.
 schema, table names stay the object names. Every table has exactly one delivery mode in
 `object_config.delivery_mode`: `INCREMENTAL` (baseline + CDC changes, rows accumulate within the
 run) or `FULL_SNAPSHOT` (every delivery replaces the table; only `load_type=full` files accepted,
-enforced by file check 9). `lh_delivery_mode` therefore has one value per table.
+enforced by file check 9). `LH_DELIVERY_MODE` therefore has one value per table.
 
 **Why.** Grouping by system of record mirrors how source ownership, access and onboarding are
 managed (one schema to grant per source team); one mode per table makes the Bronze merge rule
@@ -119,12 +198,12 @@ state update). Files are read as delivered (all STRING), the LH columns are adde
 the stage table is replaced atomically by the run's first file (`writeTo().overwrite(true)`) and
 appended to by the rest. Already-loaded files are found from `execution_log` (STAGE, SUCCEEDED).
 
-**Why.** Per-file logging gives exact lineage (`lh_batch_id` + `execution_log.source_file`) and
+**Why.** Per-file logging gives exact lineage (`LH_BATCH_ID` + `execution_log.source_file`) and
 file-level reruns; STRING columns mean Stage never rejects or alters source values (typing and
 quality rules belong to Bronze/Silver); overwrite-then-append keeps Stage equal to one batch.
 
 **Validated.** 65/65 files SUCCEEDED, 66,241 rows and 43 delete flags, all 10 objects equal to
-the generator manifest; customers FULL 2,005 (`lh_row_id` 1–2005) + INCREMENTAL 166.
+the generator manifest; customers FULL 2,005 (`LH_ROW_ID` 1–2005) + INCREMENTAL 166.
 
 ---
 
@@ -151,27 +230,27 @@ notifications; rerun 65 / 65 / 0 with no new rows; S3 `raw/` 65 and `error/` 5 a
 **Date:** 2026-12-21 · **Phase:** 4.1 · **Status:** Accepted (revised)
 
 **Decision.** Add schema `retail_insights.stage` with one table per object holding only the
-current delivery. Nine LH columns come **first** — `lh_row_id`, `lh_batch_id`,
-`lh_source_row_num`, `lh_source_system`, `lh_source_file_name`, `lh_src_change_dts`,
-`lh_delete_flag`, `lh_delivery_mode`, `lh_loaded_dts` — followed by the business columns as
+current delivery. Nine LH columns come **first** — `LH_ROW_ID`, `LH_BATCH_ID`,
+`LH_SOURCE_ROW_NUM`, `LH_SOURCE_SYSTEM`, `LH_SOURCE_FILE_NAME`, `LH_SRC_CHANGE_DTS`,
+`LH_DELETE_FLAG`, `LH_DELIVERY_MODE`, `LH_LOADED_DTS` — followed by the business columns as
 delivered (`STRING`, source order). `object_config` gains `delivery_mode` (FULL / INCREMENTAL),
 `stage_table` and `change_ts_columns`; `source_system` now names the real system of record per
 object (SALESFORCE, WORKDAY, SAP_S4HANA, SAP_ARIBA, ORACLE_XSTORE, ADYEN, MANHATTAN_WMS,
 SALESFORCE_MC).
 
 **Key choices.**
-- `lh_row_id` is a record sequence (1..N) within each load; `lh_batch_id` identifies the run.
-- `lh_delete_flag` defaults to false and is true only for source deletes (`cdc_op = D`).
-- `lh_source_file_name` holds the source feed / object name (customers, products, orders …); the
+- `LH_ROW_ID` is a record sequence (1..N) within each load; `LH_BATCH_ID` identifies the run.
+- `LH_DELETE_FLAG` defaults to false and is true only for source deletes (`cdc_op = D`).
+- `LH_SOURCE_FILE_NAME` holds the source feed / object name (customers, products, orders …); the
   physical file name per batch is kept in `metadata.execution_log.source_file`.
-- `lh_loaded_dts` is the current timestamp at load.
+- `LH_LOADED_DTS` is the current timestamp at load.
 - Two delivery modes: FULL snapshot and INCREMENTAL (CDC deletes travel as flagged rows).
 - Stage columns are generated from the landing files; drift columns are appended at the end so the
   LH block never moves.
 - Business columns already include keys, `created_at` / `updated_at` and `cdc_op` / `cdc_ts`, so no
   extra business columns are added in Stage.
 
-**Revision.** First version put LH columns last, used a hash for `lh_row_id` and had a separate CDC
+**Revision.** First version put LH columns last, used a hash for `LH_ROW_ID` and had a separate CDC
 mode; changed on review. Stage tables were empty, so they were dropped and recreated.
 
 **Why.** Stage gives a queryable, auditable copy of each delivery before any business logic, so

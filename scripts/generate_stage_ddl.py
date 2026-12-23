@@ -3,7 +3,7 @@
 The DDL is rendered with the same code the setup notebook uses (stage_table_spec + create_ddl), so the
 SQL file always matches what notebooks/stage/00_setup_stage_layer.py deploys:
   * schema stage_<system_of_record>, table = object name
-  * 9 LH columns first, then the business columns (column standard applied)
+  * 11 LH columns first, then the business columns (column standard applied)
   * delivery mode / source system / layer in TBLPROPERTIES
 
 Objects come from sql/metadata/02_seed_object_config.sql; business columns are read from a landing folder
@@ -22,13 +22,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from retail_insights.framework.config import FrameworkConfig, ObjectConfig, stage_schema_name  # noqa: E402
 from retail_insights.framework.stage import stage_table_spec  # noqa: E402
 
 SEED = ROOT / "sql" / "metadata" / "02_seed_object_config.sql"
 OUT = ROOT / "sql" / "stage" / "01_create_stage_tables.sql"
-ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL|FULL_SNAPSHOT)'\),?\s*$")
+ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL)',\s*"
+                 r"(NULL|array\([^)]*\))\),?\s*$")
 
 
 def seed_objects() -> list[ObjectConfig]:
@@ -37,13 +39,14 @@ def seed_objects() -> list[ObjectConfig]:
         m = ROW.match(line)
         if not m:
             continue
-        oid, name, system, fmt, mode = m.groups()
+        oid, name, system, fmt, mode, excluded = m.groups()
         objs.append(ObjectConfig(
             object_id=int(oid), object_name=name, source_system=system, source_format=fmt,
-            landing_subpath=f"raw/retail_pos/{name}", file_name_regex=rf"^{name}_(\d{{8}})\.{fmt}$",
+            landing_subpath=f"raw/{system.lower()}", file_name_regex=rf"^{name}\.{fmt}$",
             primary_keys=[], bronze_table=f"bronze.{name}", silver_table=f"silver.{name}", load_order=int(oid),
             is_active=True, max_retries=0, retry_delay_seconds=0, notify_on_failure=False, dq_enabled=True,
             delivery_mode=mode, stage_table=f"{stage_schema_name(system)}.{name}",
+            excluded_columns=re.findall(r"'([a-z_]+)'", excluded),
         ))
     if len(objs) != 10:
         raise RuntimeError(f"Expected 10 objects in {SEED}, found {len(objs)}")
@@ -63,11 +66,13 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
         "--   landing files, and rebuilds a table whose layout changed (stage is reloadable).",
         "--",
         "-- Layout of every table:",
-        "--   lh_row_id, lh_batch_id, lh_source_row_num, lh_source_system, lh_source_file_name,",
-        "--   lh_src_change_dts, lh_delete_flag, lh_delivery_mode, lh_loaded_dts   (LH columns, always first)",
+        "--   LH_ROW_ID, LH_BATCH_ID, LH_SOURCE_ROW_NUM, LH_SOURCE_SYSTEM, LH_SOURCE_FILE_NAME,",
+        "--   LH_SRC_CHANGE_DTS, LH_DELETE_FLAG, LH_DELIVERY_MODE, LH_SOURCE_FILE_PATH, LH_LOAD_DATE,",
+        "--   LH_LOADED_DTS   (LH columns, always first; all column names UPPER CASE)",
         "--   <business columns as delivered, STRING, source order>",
-        "--   column standard: updated_at -> lastmodifieddate; systemmodifieddate (cdc_ts, else updated_at)",
-        "--   right before it; cdc_op / cdc_ts removed (-> lh_delete_flag / lh_src_change_dts)",
+        "--   column standard: updated_at -> LASTMODIFIEDDATE; SYSTEMMODIFIEDDATE (cdc_ts, else updated_at)",
+        "--   right before it; cdc_op / cdc_ts removed (-> LH_DELETE_FLAG / LH_SRC_CHANGE_DTS);",
+        "--   object_config.excluded_columns never loaded (customers: loyalty_tier)",
         "-- =============================================================",
     ]
     by_schema: dict[str, list[str]] = {}
@@ -81,10 +86,10 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
     parts += [""]
     parts += [
         "-- ---------- Validation ----------",
-        "-- Expected: 10 tables in 8 stage_* schemas; each has 9 lh_ columns at positions 0-8",
+        "-- Expected: 10 tables in 8 stage_* schemas; each has 11 LH_ columns at positions 0-10",
         "SELECT table_schema, table_name,",
-        "       count_if(startswith(column_name, 'lh_'))     AS lh_columns,",
-        "       count_if(NOT startswith(column_name, 'lh_')) AS business_columns",
+        "       count_if(startswith(lower(column_name), 'lh_'))     AS lh_columns,",
+        "       count_if(NOT startswith(lower(column_name), 'lh_')) AS business_columns",
         f"FROM {catalog}.information_schema.columns",
         "WHERE table_schema LIKE 'stage\\\\_%'",
         "GROUP BY ALL ORDER BY ALL;",
@@ -94,10 +99,19 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--landing-root", required=True, help="Folder with raw/retail_pos/<object>/... files")
+    ap.add_argument("--landing-root", required=True,
+                    help="Landing folder (raw/<system>/, archive/<system>/...) or a data_generator output folder")
     args = ap.parse_args()
+    root = Path(args.landing_root)
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(render(args.landing_root))
+    if (root / "deliveries").is_dir():                       # generator output -> lay it out as archive history
+        import tempfile
+
+        from data_generator.delivery import materialise_landing
+        with tempfile.TemporaryDirectory() as tmp:
+            OUT.write_text(render(str(materialise_landing(root, Path(tmp), include_bad=False))))
+    else:
+        OUT.write_text(render(str(root)))
     print(f"wrote {OUT.relative_to(ROOT)}")
 
 

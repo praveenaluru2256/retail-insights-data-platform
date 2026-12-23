@@ -20,7 +20,7 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> di
     if rows:
         return rows[0].asDict()
     return {
-        "object_id": object_id, "last_full_load_date": None, "last_processed_load_date": None,
+        "object_id": object_id, "last_processed_load_date": None,
         "last_watermark_value": None, "last_load_type": None, "last_run_id": None,
         "last_status": "NEVER_RUN", "last_success_at": None, "consecutive_failures": 0,
     }
@@ -46,9 +46,6 @@ def mark_success(
         USING (SELECT :object_id AS object_id) AS s
         ON t.object_id = s.object_id
         WHEN MATCHED THEN UPDATE SET
-          t.last_full_load_date = CASE WHEN :load_type = 'full'
-                                       THEN greatest(t.last_full_load_date, CAST(:load_date AS DATE))
-                                       ELSE t.last_full_load_date END,
           t.last_processed_load_date = greatest(t.last_processed_load_date, CAST(:load_date AS DATE)),
           t.last_watermark_value = greatest(t.last_watermark_value, CAST(:watermark AS TIMESTAMP)),
           t.last_load_type = :load_type,
@@ -58,11 +55,10 @@ def mark_success(
           t.consecutive_failures = 0,
           t.updated_at = current_timestamp()
         WHEN NOT MATCHED THEN INSERT (
-          object_id, last_full_load_date, last_processed_load_date, last_watermark_value,
+          object_id, last_processed_load_date, last_watermark_value,
           last_load_type, last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
         VALUES (
           s.object_id,
-          CASE WHEN :load_type = 'full' THEN CAST(:load_date AS DATE) END,
           CAST(:load_date AS DATE), CAST(:watermark AS TIMESTAMP),
           :load_type, :run_id, 'SUCCEEDED', current_timestamp(), 0, current_timestamp())
         """,

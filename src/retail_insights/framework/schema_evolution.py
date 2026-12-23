@@ -52,13 +52,15 @@ def sync_column_comments(spark: "SparkSession", table: str, columns: list[Column
 # Columns added to metadata.object_config in Phase 4.1 (keep in sync with 01_create_metadata_tables.sql)
 OBJECT_CONFIG_V2_COLUMNS = [
     ColumnSpec("delivery_mode", "STRING",
-               "Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL"),
+               "Delivery mode of the stage table: INCREMENTAL (the first delivery is the baseline, later ones CDC changes)"),
     ColumnSpec("stage_table", "STRING", "Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers"),
     ColumnSpec("change_ts_columns", "ARRAY<STRING>",
-               "Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])"),
+               "Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])"),
+    ColumnSpec("excluded_columns", "ARRAY<STRING>",
+               "Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]"),
 ]
 
 # Phase 4.3 additions to metadata.execution_log (added in place on existing deployments)
 EXECUTION_LOG_V2_COLUMNS: list[ColumnSpec] = [
-    ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = lh_batch_id); NULL when nothing was loaded"),
+    ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded"),
 ]

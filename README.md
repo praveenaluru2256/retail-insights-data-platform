@@ -91,7 +91,6 @@ retail-insights-data-platform/
 │   └── retail_insights/
 │       ├── framework/       # reusable functions: config, watermark, CDC, logging
 │       ├── bronze/ silver/ gold/
-├── tests/                   # unit tests for framework functions
 ├── .env.example             # placeholder environment variables
 └── .gitignore
 ```
@@ -122,10 +121,9 @@ DDL run order for a fresh environment (all files are safe to re-run):
 | 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
 | 4 | `sql/stage/01_create_stage_tables.sql` | the 10 stage tables (or let `notebooks/stage/00_setup_stage_layer.py` create them) |
 
-Any SQL file can also be run statement by statement from Databricks with
-`notebooks/validation/run_sql_file.py` (widget `sql_file`, e.g. `sql/validation/phase3_metadata_checks.sql`).
+Validation files in `sql/validation/` run in the Databricks SQL Editor.
 After changing the stage column layout, regenerate the stage DDL:
-`python scripts/generate_stage_ddl.py --landing-root ./data` (a unit test fails if it is out of date).
+`python scripts/generate_stage_ddl.py --landing-root ./data`.
 
 ### Step 2 – Create the S3 bucket
 Follow [`docs/setup-s3.md`](docs/setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
@@ -146,10 +144,11 @@ See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 3. Open the Git folder → branch selector → switch to the current `feature/*` branch.
 4. Notebooks run straight from the repo; use **Pull** in the Git dialog after pushing from VS Code.
 
-### Step 4 – Generate source data and land it
-Follow [`data_generator/README.md`](data_generator/README.md): generate files, upload `raw/` to S3,
-upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`, then
-[`sql/validation/phase2_landing_checks.sql`](sql/validation/phase2_landing_checks.sql).
+### Step 4 – Generate source data and land it in S3
+Follow [`data_generator/README.md`](data_generator/README.md): generate the deliveries and copy them to the
+bucket's `raw/<system>/` folders from AWS CloudShell. The volume gets the same files with
+`python3 scripts/s3_volume_sync.py sync` (CloudShell) – never by uploading zips; see
+[`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
 
 ### Step 5 – Create the metadata framework
 In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`, then
@@ -163,18 +162,26 @@ See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Check landing files (Phase 4.2)
 Run `notebooks/stage/01_validate_landing_files.py` with `dry_run = true` to preview, then with
-`dry_run = false` to move bad files to `error/` and log them. Apply the printed `aws s3 mv`
-commands in AWS CloudShell so S3 matches. Checks:
+`dry_run = false` to move bad files to `error/<system>/YYYY/MM/DD/` and log them; then
+`python3 s3_volume_sync.py mirror` in CloudShell so S3 matches. Checks:
 [`sql/validation/phase4_2_file_validation_checks.sql`](sql/validation/phase4_2_file_validation_checks.sql).
 
 ### Step 8 – Load Stage (Phase 4.3)
 Run `notebooks/stage/02_load_stage.py`, then
 [`sql/validation/phase4_3_stage_load_checks.sql`](sql/validation/phase4_3_stage_load_checks.sql).
 
+### Step 9 – Daily delivery, archive and recovery (Phase 4.4)
+1. `python -m data_generator.delivery --day 9 --output-dir ./deliveries` → `retail_pos_delivery_20260109.zip`
+   (`raw/<system>/<object>.<ext>`).
+2. CloudShell: unzip and `aws s3 cp raw s3://<bucket>/raw --recursive`, then `python3 s3_volume_sync.py sync`.
+3. Run `notebooks/stage/02_load_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
+4. CloudShell: `python3 s3_volume_sync.py mirror` → the same moves in S3.
+5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
+Recovery rehearsal: `notebooks/stage/03_recovery_drill.py`.
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
-pytest -q
 ```
 
 ---
@@ -197,7 +204,7 @@ pytest -q
 | 4.1 | Stage design: schema, delivery modes, LH columns, stage tables | Done |
 | 4.2 | File discovery and validation, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Done |
-| 4.4 | Archive, reruns and recovery | Planned |
+| 4.4 | Daily deliveries, archive, reruns and recovery | Done |
 | 4.5 | Stage validation and PR | Planned |
 | 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |

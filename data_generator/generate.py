@@ -4,12 +4,14 @@ Usage (from the repository root):
     python -m data_generator.generate --output-dir ./data --zip
 
 Output:
-    <output-dir>/raw/retail_pos/<entity>/load_type=full/load_date=2025-12-31/<entity>_20251231.<ext>
-    <output-dir>/raw/retail_pos/<entity>/load_type=incremental/load_date=2026-01-0N/<entity>_2026010N.<ext>
+    <output-dir>/deliveries/2025-12-31/raw/<system>/<entity>.<ext>   baseline delivery (all rows)
+    <output-dir>/deliveries/2026-01-0N/raw/<system>/<entity>.<ext>   daily incremental (CDC) deliveries
+    Each deliveries/<date>/raw/ folder is copied as-is to the bucket's raw/ (CloudShell), e.g.
+    raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet.
     <output-dir>/_metadata/files.csv           one row per generated file (rows, op counts, bytes)
     <output-dir>/_metadata/row_issues.csv      dirty rows injected on purpose (for Silver DQ)
-    <output-dir>/_metadata/bad_files.csv       files that must be routed to error/ by Bronze
-    <output-dir>/retail_pos_landing.zip        raw/ folder zipped (with --zip)
+    <output-dir>/_metadata/bad_files.csv       files that the file checks must route to error/
+    <output-dir>/retail_pos_deliveries.zip     deliveries/ folder zipped (with --zip; for CloudShell -> S3 only)
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ def _record(files: list[dict], root: Path, path: Path, entity: str, load_type: s
     ops = df[CDC_OP_COLUMN].value_counts().to_dict() if CDC_OP_COLUMN in df else {}
     files.append({
         "path": str(path.relative_to(root)).replace("\\", "/"), "entity": entity, "load_type": load_type,
-        "load_date": path.parent.name.split("=")[1], "format": path.suffix[1:], "rows": len(df),
+        "load_date": path.parents[2].name, "system": path.parent.name, "format": path.suffix[1:], "rows": len(df),
         "inserts": ops.get("I", 0), "updates": ops.get("U", 0), "deletes": ops.get("D", 0),
         "bytes": path.stat().st_size,
     })
@@ -65,24 +67,25 @@ def _record(files: list[dict], root: Path, path: Path, entity: str, load_type: s
 
 def generate(s: GeneratorSettings, out: Path) -> dict[str, pd.DataFrame]:
     rng = np.random.default_rng(s.seed)
-    if (out / "raw").exists():
-        shutil.rmtree(out / "raw")
+    if (out / "deliveries").exists():
+        shutil.rmtree(out / "deliveries")
     (out / "_metadata").mkdir(parents=True, exist_ok=True)
 
     files: list[dict] = []
     issues: list[dict] = []
     incremental_paths: dict[tuple[str, str], Path] = {}
 
-    # ---- 1. Historical full load (snapshot as of history_end, no CDC columns)
+    # ---- 1. Baseline delivery (all rows as of history_end, no CDC columns) - the first incremental file
     state, product_p = build_history(rng, s)
     for entity in ENTITY_ORDER:
         df = state[entity]
         if s.inject_row_issues:
-            df, found = inject_row_issues(entity, df, rng, "full", f"{s.history_end:%Y-%m-%d}")
+            df, found = inject_row_issues(entity, df, rng, "incremental", f"{s.history_end:%Y-%m-%d}", baseline=True)
             issues += [i.as_dict() for i in found]
-        path = write_frame(df, landing_path(out, entity, "full", s.history_end, s.formats[entity]), s.formats[entity])
-        _record(files, out, path, entity, "full", df)
-    log.info("Wrote full load for %d entities", len(ENTITY_ORDER))
+        path = write_frame(df, landing_path(out, entity, "incremental", s.history_end, s.formats[entity]),
+                           s.formats[entity])
+        _record(files, out, path, entity, "incremental", df)
+    log.info("Wrote baseline delivery for %d entities", len(ENTITY_ORDER))
 
     # ---- 2. Daily incremental CDC files
     sim = IncrementalSimulator(rng, s, state, product_p)
@@ -111,9 +114,9 @@ def generate(s: GeneratorSettings, out: Path) -> dict[str, pd.DataFrame]:
 
 
 def make_zip(out: Path) -> Path:
-    zip_path = out / "retail_pos_landing.zip"
+    zip_path = out / "retail_pos_deliveries.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in sorted((out / "raw").rglob("*")):
+        for p in sorted((out / "deliveries").rglob("*")):
             if p.is_file():
                 zf.write(p, p.relative_to(out).as_posix())
     return zip_path
@@ -126,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--incremental-days", default=7, type=int)
     parser.add_argument("--no-row-issues", action="store_true", help="do not inject dirty rows")
     parser.add_argument("--no-bad-files", action="store_true", help="do not create file-level failures")
-    parser.add_argument("--zip", action="store_true", help="also create retail_pos_landing.zip")
+    parser.add_argument("--zip", action="store_true", help="also create retail_pos_deliveries.zip (for CloudShell -> S3)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

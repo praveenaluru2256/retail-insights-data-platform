@@ -1,7 +1,7 @@
 """Stage layer definitions: LH columns, delivery modes and stage table DDL.
 
 Stage = one table per object in a schema per system of record (stage_salesforce.customers,
-stage_oracle_xstore.orders, ...). Each table has ONE delivery mode (FULL_SNAPSHOT or INCREMENTAL).
+stage_oracle_xstore.orders, ...). Every table is INCREMENTAL (files land in raw/<system>/<object>.<ext>).
 Layout: a fixed set of LH (lineage / housekeeping) columns FIRST, followed by the business columns
 exactly as delivered (STRING, source order).
 New source columns (schema drift) are appended at the end, so the LH block never moves.
@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Iterable
+import re
 from dataclasses import dataclass
 
 from .config import FrameworkConfig, ObjectConfig, stage_schema_name
@@ -18,19 +20,20 @@ from .schema_evolution import ColumnSpec
 
 
 class DeliveryMode:
-    """One delivery mode per stage table (metadata.object_config.delivery_mode)."""
+    """Delivery mode of every stage table (metadata.object_config.delivery_mode).
 
-    FULL_SNAPSHOT = "FULL_SNAPSHOT"  # every delivery is the complete data set; it replaces the table
-    INCREMENTAL = "INCREMENTAL"      # initial full baseline, then only new / changed / deleted rows (CDC)
-    ALL = (FULL_SNAPSHOT, INCREMENTAL)
-    ALIASES = {"FULL": FULL_SNAPSHOT, "SNAPSHOT": FULL_SNAPSHOT,
-               "CDC": INCREMENTAL, "DELTA": INCREMENTAL}
-    # load_type folders each mode accepts
-    ACCEPTED_LOAD_TYPES = {FULL_SNAPSHOT: ("full",), INCREMENTAL: ("full", "incremental")}
+    All sources deliver INCREMENTAL files into raw/<system>/: the first delivery
+    (baseline) holds every row, later ones only new / changed / deleted rows (CDC). Rows accumulate.
+    """
+
+    INCREMENTAL = "INCREMENTAL"
+    ALL = (INCREMENTAL,)
+    ALIASES = {"CDC": INCREMENTAL, "DELTA": INCREMENTAL}
+    LOAD_TYPE = "incremental"        # the only landing load_type folder
 
 
 def table_delivery_mode(obj: ObjectConfig) -> str:
-    """The table's single delivery mode (aliases normalised, unknown values rejected)."""
+    """The table's delivery mode (aliases normalised, unknown values rejected)."""
     mode = (obj.delivery_mode or DeliveryMode.INCREMENTAL).strip().upper()
     mode = DeliveryMode.ALIASES.get(mode, mode)
     if mode not in DeliveryMode.ALL:
@@ -39,62 +42,70 @@ def table_delivery_mode(obj: ObjectConfig) -> str:
     return mode
 
 
-def accepts_load_type(obj: ObjectConfig, load_type: str | None) -> bool:
-    return (load_type or "").lower() in DeliveryMode.ACCEPTED_LOAD_TYPES[table_delivery_mode(obj)]
-
-
 def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
-    """lh_delivery_mode for a file: always the table's mode (one mode per table).
-
-    INCREMENTAL tables accept their initial / re-baseline full file as well as incremental files;
-    FULL_SNAPSHOT tables accept only full files.
-    """
+    """LH_DELIVERY_MODE for a file: the table's mode. Only load_type=incremental files are loaded."""
     mode = table_delivery_mode(obj)
-    if not accepts_load_type(obj, load_type):
-        raise ValueError(f"{obj.object_name}: load_type={load_type} file cannot be loaded into a {mode} table")
+    if (load_type or "").lower() != DeliveryMode.LOAD_TYPE:
+        raise ValueError(f"{obj.object_name}: load_type={load_type} is not supported (only load_type=incremental)")
     return mode
 
 
 # LH columns used in the Stage layer, always the FIRST columns of every stage table, in this order.
+# All stage column names (LH and business) are UPPER CASE.
 LH_STAGE_COLUMNS: list[ColumnSpec] = [
-    ColumnSpec("lh_row_id", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; continues across batches"),
-    ColumnSpec("lh_batch_id", "INT", "5-digit batch number of the run that loaded the row (10001, 10002, ...); see metadata.batch_log"),
-    ColumnSpec("lh_source_row_num", "BIGINT", "Row number inside the source file (1 = first data row)"),
-    ColumnSpec("lh_source_system", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
-    ColumnSpec("lh_source_file_name", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
-    ColumnSpec("lh_src_change_dts", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
-    ColumnSpec("lh_delete_flag", "BOOLEAN", "false by default; true when the source deleted the record"),
-    ColumnSpec("lh_delivery_mode", "STRING", "Delivery mode of this table: FULL_SNAPSHOT or INCREMENTAL (one per table)"),
-    ColumnSpec("lh_loaded_dts", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
+    ColumnSpec("LH_ROW_ID", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; continues across batches"),
+    ColumnSpec("LH_BATCH_ID", "INT", "5-digit batch number of the run that loaded the row (10001, 10002, ...); see metadata.batch_log"),
+    ColumnSpec("LH_SOURCE_ROW_NUM", "BIGINT", "Row number inside the source file (1 = first data row)"),
+    ColumnSpec("LH_SOURCE_SYSTEM", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
+    ColumnSpec("LH_SOURCE_FILE_NAME", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
+    ColumnSpec("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
+    ColumnSpec("LH_DELETE_FLAG", "BOOLEAN", "false by default; true when the source deleted the record"),
+    ColumnSpec("LH_DELIVERY_MODE", "STRING", "Delivery mode of the table: INCREMENTAL (every delivery is incremental; the first is the baseline)"),
+    ColumnSpec("LH_SOURCE_FILE_PATH", "STRING", "Archive path of the delivery the row came from: archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext> "
+               "(same as execution_log.source_file)"),
+    ColumnSpec("LH_LOAD_DATE", "DATE", "Processing date of the delivery (the YYYY/MM/DD of its archive folder)"),
+    ColumnSpec("LH_LOADED_DTS", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 
 
 # ---------------------------------------------------------------------------- business column standard
 # Applied to every stage table on load. The source files are not changed.
-#   updated_at            -> lastmodifieddate        (rename)
-#   systemmodifieddate    =  cdc_ts, else updated_at (new, placed right before lastmodifieddate)
+#   column names          -> UPPER CASE (customer_id -> CUSTOMER_ID)
+#   updated_at            -> LASTMODIFIEDDATE        (rename)
+#   SYSTEMMODIFIEDDATE    =  cdc_ts, else updated_at (new, placed right before LASTMODIFIEDDATE)
 #   cdc_op, cdc_ts        -> dropped from business columns; their information lives in
-#                            lh_delete_flag (cdc_op = D) and lh_src_change_dts (cdc_ts)
-STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "lastmodifieddate"}
+#                            LH_DELETE_FLAG (cdc_op = D) and LH_SRC_CHANGE_DTS (cdc_ts)
+#   object_config.excluded_columns -> dropped per object (e.g. customers.loyalty_tier): never loaded
+#                            into stage, so they never reach bronze / silver / gold
+# Source column names are matched case-insensitively.
+STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "LASTMODIFIEDDATE"}
 STAGE_DROPPED_COLUMNS: tuple[str, ...] = ("cdc_op", "cdc_ts")
-SYSTEM_MODIFIED_COLUMN = "systemmodifieddate"
+SYSTEM_MODIFIED_COLUMN = "SYSTEMMODIFIEDDATE"
 SYSTEM_MODIFIED_SOURCES: tuple[str, ...] = ("cdc_ts", "updated_at")   # first non-null wins
-LAST_MODIFIED_COLUMN = "lastmodifieddate"
+LAST_MODIFIED_COLUMN = "LASTMODIFIEDDATE"
 
 
-def stage_business_columns(source_columns: list[str]) -> list[str]:
-    """Stage business columns for the given source columns, in order.
+def stage_column_name(source_column: str) -> str:
+    """Stage name of a source column: renamed per the standard, UPPER CASE."""
+    return STAGE_COLUMN_RENAMES.get(source_column.lower(), source_column).upper()
 
-    Drops the CDC columns, renames updated_at, and inserts systemmodifieddate right before
-    lastmodifieddate (at the end when the source has no updated_at but has a CDC timestamp).
+
+def stage_business_columns(source_columns: list[str], excluded: Iterable[str] = ()) -> list[str]:
+    """Stage business columns (UPPER CASE) for the given source columns, in order.
+
+    Drops the CDC columns and the object's excluded columns (object_config.excluded_columns),
+    renames updated_at, and inserts SYSTEMMODIFIEDDATE right before LASTMODIFIEDDATE (at the end
+    when the source has no updated_at but has a CDC timestamp).
     """
     out: list[str] = []
-    has_system_source = any(c in source_columns for c in SYSTEM_MODIFIED_SOURCES)
+    skip = {c.lower() for c in excluded} | set(STAGE_DROPPED_COLUMNS)
+    lowered = [c.lower() for c in source_columns]
+    has_system_source = any(c in lowered for c in SYSTEM_MODIFIED_SOURCES)
     for col in source_columns:
-        if col in STAGE_DROPPED_COLUMNS or col == SYSTEM_MODIFIED_COLUMN:
+        if col.lower() in skip or col.upper() == SYSTEM_MODIFIED_COLUMN:
             continue
-        name = STAGE_COLUMN_RENAMES.get(col, col)
+        name = stage_column_name(col)
         if name == LAST_MODIFIED_COLUMN and has_system_source and SYSTEM_MODIFIED_COLUMN not in out:
             out.append(SYSTEM_MODIFIED_COLUMN)
         if name not in out:
@@ -105,11 +116,14 @@ def stage_business_columns(source_columns: list[str]) -> list[str]:
 
 
 def stage_column_sources(stage_column: str) -> tuple[str, ...]:
-    """Source column(s) a stage business column is read from (first non-null wins)."""
-    if stage_column == SYSTEM_MODIFIED_COLUMN:
+    """Source column name(s), lower case, a stage business column is read from (first non-null wins).
+
+    Match them case-insensitively against the file's columns.
+    """
+    if stage_column.upper() == SYSTEM_MODIFIED_COLUMN:
         return SYSTEM_MODIFIED_SOURCES
     reverse = {v: k for k, v in STAGE_COLUMN_RENAMES.items()}
-    return (reverse.get(stage_column, stage_column),)
+    return (reverse.get(stage_column.upper(), stage_column.lower()),)
 
 
 def _list_data_files(root: str) -> list[str]:
@@ -140,19 +154,22 @@ def _columns_from_file(path: str, fmt: str) -> list[str]:
 
 
 def discover_business_columns(cfg: FrameworkConfig, obj: ObjectConfig, max_files: int = 50) -> list[str]:
-    """Union of columns across the object's landing files, in first-seen source order.
+    """Union of columns across the object's files (raw/<system>/ and archive/<system>/), first-seen source order.
 
-    Only files whose extension matches the configured format are inspected, so a misnamed
-    file (e.g. orders_20260102.csv) cannot change the stage schema.
+    Only <object>.<format> files are inspected, so another object in the same system folder or a file in
+    the wrong format (e.g. orders.csv next to orders.parquet) cannot change the stage schema.
     """
-    root = obj.landing_path(cfg)
-    files = [f for f in _list_data_files(root) if f.endswith(f".{obj.source_format}")][:max_files]
+    root = obj.landing_path(cfg)                                          # raw/<system>
+    archive = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{obj.landing_subpath.rstrip('/').split('/')[-1]}"
+    own = re.compile(rf"^{re.escape(obj.object_name)}(_\d{{6}}(_\d+)?)?\.{re.escape(obj.source_format)}$")
+    files = [f for r in (root, archive) for f in _list_data_files(r)
+             if own.match(os.path.basename(f))][:max_files]                 # only this object's files
     if not files:
-        raise FileNotFoundError(f"No {obj.source_format} files found under {root}")
+        raise FileNotFoundError(f"No {obj.object_name}.{obj.source_format} files under {root} or {archive}")
     seen: dict[str, None] = {}
     for f in files:
         for col in _columns_from_file(f, obj.source_format):
-            if col.startswith("lh_"):
+            if col.lower().startswith("lh_"):
                 raise ValueError(f"{f}: source column '{col}' clashes with reserved lh_ prefix")
             seen.setdefault(col, None)
     return list(seen)
@@ -221,4 +238,10 @@ def lh_type_mismatches(spark, table: str) -> list[str]:
 
 def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:
     return StageTableSpec(cfg.qualify(obj.stage_table or f"{stage_schema_name(obj.source_system)}.{obj.object_name}"),
-                          stage_business_columns(discover_business_columns(cfg, obj)))
+                          stage_business_columns(discover_business_columns(cfg, obj), obj.excluded_columns))
+
+
+def excluded_columns_present(spark: "SparkSession", table: str, obj: ObjectConfig) -> list[str]:
+    """Stage columns of the table that object_config.excluded_columns now excludes (to be dropped)."""
+    excluded = {stage_column_name(c) for c in obj.excluded_columns}
+    return [f.name for f in spark.table(table).schema.fields if f.name.upper() in excluded]

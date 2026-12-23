@@ -24,80 +24,65 @@ Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver �
 | Default encryption | SSE-S3 | Encryption at rest at no cost |
 | Lifecycle | `expire-noncurrent-versions-30d`: delete noncurrent versions after 30 days, remove expired delete markers, abort incomplete multipart uploads after 7 days | Keep storage cost near $0 |
 
-**Folder layout**
+**Folder layout** (ADR-020) – one folder per system of record, file names without dates:
 
 ```
 s3://<bucket>/
-├── raw/
-│   └── retail_pos/                       # source system
-│       ├── customers/
-│       │   ├── load_type=full/load_date=2025-12-31/customers_20251231.csv
-│       │   └── load_type=incremental/load_date=2026-01-01/customers_20260101.csv
-│       ├── products/        (json)
-│       ├── stores/
-│       ├── orders/          (parquet)
-│       ├── order_items/
-│       ├── payments/
-│       ├── inventory/
-│       ├── returns/
-│       ├── suppliers/
-│       └── promotions/
-├── archive/                              # files loaded successfully (same sub-path as raw/)
-└── error/                                # files rejected by file-level validation (quarantine)
+├── raw/                                   # incoming files, waiting to be loaded
+│   ├── salesforce/customers.csv
+│   ├── salesforce_mc/promotions.json
+│   ├── sap_s4hana/products.json
+│   ├── sap_ariba/suppliers.csv
+│   ├── workday/stores.csv
+│   ├── oracle_xstore/orders.parquet, order_items.parquet, returns.json
+│   ├── adyen/payments.csv
+│   └── manhattan_wms/inventory.csv
+├── archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext>   # loaded (processing date)
+└── error/<system>/<YYYY>/<MM>/<DD>/<file>             # rejected by the file checks (processing date)
 ```
 
 Design choices:
-- `load_type=` and `load_date=` partitions make full vs incremental loads and replays explicit.
-- One folder per entity so each metadata-table row maps to one path.
+- The system folder = `object_config.landing_subpath` (`raw/<lower(source_system)>`) = the stage schema
+  (`stage_<system>`), so a file's owner is obvious end to end.
+- No dates in file names: the source drops `customers.csv`; the pipeline dates it when it archives it. A
+  second file with the same name on the same processing date gets a time suffix (`customers_143005.csv`).
 - Mixed formats (CSV, JSON, Parquet) deliberately exercise the framework's format handling.
 
-The Unity Catalog Volume `retail_insights.landing.raw_files` mirrors this layout exactly
-(`raw/`, `archive/`, `error/`), so the same relative paths work in both places.
+The Unity Catalog volume `retail_insights.landing.raw_files` shows exactly this layout. On Free Edition it is
+kept in step by `scripts/s3_volume_sync.py` (CloudShell); on a paid workspace it is an external volume on the
+bucket – see [s3-volume-sync.md](s3-volume-sync.md).
 
 ### File naming convention
 
 ```
-raw/<source>/<entity>/load_type=<full|incremental>/load_date=<YYYY-MM-DD>/<entity>_<YYYYMMDD>.<ext>
+raw/<system>/<object>.<ext>        e.g. raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet
 ```
-
-Example: `raw/retail_pos/orders/load_type=incremental/load_date=2026-01-01/orders_20260101.parquet`
 
 ### File routing: raw → archive or error
 
 Every file is validated **before** its rows are read. The result decides where it goes:
 
 ```
-                 ┌── all checks pass ──▶ load into Bronze ──▶ success ──▶ archive/<same sub-path>
-raw/<sub-path> ──┤                                          └─ failure ─▶ stays in raw/ (retried next run)
-                 └── any check fails ─▶ error/<same sub-path>  + row in metadata.error_log
+                     ┌── all checks pass ──▶ load into Stage ──▶ success ──▶ archive/<system>/YYYY/MM/DD/
+raw/<system>/<file> ─┤                                         └─ failure ─▶ stays in raw/ (retried next run)
+                     └── any check fails ─▶ error/<system>/YYYY/MM/DD/  + row in metadata.error_log
 ```
 
 | # | File-level check | Example that fails → `error/` |
 |---|---|---|
-| 1 | File name matches `<entity>_<YYYYMMDD>.<ext>` | `orders-jan.parquet`, `order_20260101.parquet` |
-| 2 | Entity in file name matches the entity folder | `customers_20260101.csv` under `orders/` |
-| 3 | Date in file name is a real calendar date | `orders_20260231.parquet`, `orders_2026011.parquet` |
-| 4 | Date in file name equals the `load_date=` folder | `orders_20260102` under `load_date=2026-01-01` |
-| 5 | `load_date=` folder is a valid `YYYY-MM-DD` date and not in the future | `load_date=2026-13-01`, a date after today |
-| 6 | `load_type=` is `full` or `incremental` | `load_type=delta` |
-| 7 | Extension matches the format configured for the entity | `.csv` where config expects `.parquet` |
-| 8 | File is not empty (size > 0) | 0-byte file |
-| 9 | `load_type` fits the table's delivery mode (a `FULL_SNAPSHOT` table accepts only `load_type=full`) | `load_type=incremental` file for a FULL_SNAPSHOT table |
+| 1 | Name is `<object>.<ext>` for an object configured for that system folder | `payment.csv`, `customers_20260231.csv`, `raw/sap/products.json`, a file in a sub-folder |
+| 2 | Extension matches the format configured for the object | `orders.csv` where config expects `.parquet` |
+| 3 | File is not empty (size > 0) | 0-byte `stores.csv` |
 
 Rules:
-- **`error/`** is only for **file-level** problems: name, date, path, format or an empty file.
-  Bad **rows** inside a valid file (nulls, bad values, duplicates) do not move the file. They are
-  written to rejected-record handling in Silver and counted as `rejected` in `execution_log`.
-- **`archive/`** receives a file only **after** its load into Bronze commits successfully.
-- A file whose load **fails at runtime** (cluster error, timeout) stays in `raw/` so the next run
-  retries it. This keeps the pipeline idempotent.
-- Moved files keep their full sub-path, e.g.
-  `error/retail_pos/orders/load_type=incremental/load_date=2026-01-02/orders_20260231.parquet`,
-  so nothing is lost and the original location is obvious.
-- Each rejected file gets a `metadata.error_log` row: file path, entity, check number,
-  error message, run ID and timestamp. A notification is raised (Phase 7).
-- To reprocess a fixed file: correct it, put it back under `raw/` and rerun. The watermark and
-  file tracking prevent double loading.
+- **`error/`** is only for **file-level** problems. Bad **rows** inside a valid file (nulls, bad values,
+  duplicates) do not move the file; Silver handles them.
+- **`archive/`** receives a file only **after** its load commits successfully. Its archive path is its
+  identity: `LH_SOURCE_FILE_PATH` and `execution_log.source_file`.
+- A file whose load **fails at runtime** stays in `raw/` so the next run retries it.
+- Each rejected file gets a `metadata.error_log` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`; files that match no
+  object are logged as `unrecognised`).
+- To reprocess a fixed file: put the corrected file back under `raw/<system>/` and rerun.
 
 ## 3. Unity Catalog design
 

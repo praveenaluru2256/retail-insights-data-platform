@@ -12,25 +12,22 @@ databricks:
     gold: gold
     metadata: metadata
   landing_volume: raw_files
+  host: https://dbc-7492f17b-ffbf.cloud.databricks.com   # used by scripts/s3_volume_sync.py (not a secret)
 
 storage:
-  # Where ingestion reads source files from.
-  # Free Edition cannot use S3 external locations, so files are mirrored into a UC Volume.
-  # To switch to direct S3 on a paid workspace, change landing_root to the s3:// path.
+  # Where ingestion reads source files from. The S3 bucket is the source; its raw/, archive/ and error/
+  # folders are mirrored file-for-file into this UC volume by scripts/s3_volume_sync.py (CloudShell),
+  # because Free Edition cannot use S3 external locations. On a paid workspace this becomes an
+  # EXTERNAL volume on the bucket (docs/s3-volume-sync.md) and nothing else changes.
   landing_root: /Volumes/retail_insights/landing/raw_files
-  # landing_root: s3://praveen-retail-insights-raw-400399/raw
 
 aws:
   region: us-east-2
   bucket: praveen-retail-insights-raw-400399
-  raw_prefix: raw
-  archive_prefix: archive   # files loaded successfully
-  error_prefix: error       # files that fail file-level validation (bad name / date / format)
+  raw_prefix: raw           # raw/<system>/<object>.<ext>             incoming files
+  archive_prefix: archive   # archive/<system>/YYYY/MM/DD/<file>      loaded (processing date)
+  error_prefix: error       # error/<system>/YYYY/MM/DD/<file>        rejected by the file checks
 
 file_validation:
-  file_name_pattern: '^(?P<entity>[a-z_]+)_(?P<file_date>\d{8})\.(?P<ext>csv|json|parquet)$'
-  allowed_load_types: [full, incremental]
-  allow_future_load_date: false
+  # name = <object>.<ext> for an object configured for the system folder; ext = configured format; not empty
   reject_empty_files: true
-
-source_system: retail_pos

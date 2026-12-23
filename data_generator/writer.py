@@ -7,13 +7,17 @@ from pathlib import Path
 
 import pandas as pd
 
-from .settings import SOURCE_SYSTEM
+from .settings import ENTITY_SYSTEMS
+
+
+def delivery_root(root: Path, load_date: date) -> Path:
+    """deliveries/YYYY-MM-DD/ - one folder per delivery day; its raw/ sub-folder mirrors the bucket's raw/."""
+    return root / "deliveries" / f"{load_date:%Y-%m-%d}"
 
 
 def landing_path(root: Path, entity: str, load_type: str, load_date: date, fmt: str) -> Path:
-    """raw/<source>/<entity>/load_type=<lt>/load_date=YYYY-MM-DD/<entity>_YYYYMMDD.<ext>"""
-    folder = root / "raw" / SOURCE_SYSTEM / entity / f"load_type={load_type}" / f"load_date={load_date:%Y-%m-%d}"
-    return folder / f"{entity}_{load_date:%Y%m%d}.{fmt}"
+    """deliveries/YYYY-MM-DD/raw/<system>/<entity>.<ext>  (load_type is always incremental)"""
+    return delivery_root(root, load_date) / "raw" / ENTITY_SYSTEMS[entity] / f"{entity}.{fmt}"
 
 
 def _is_ts(col: str) -> bool:

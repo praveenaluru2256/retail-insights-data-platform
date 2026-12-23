@@ -7,11 +7,11 @@
 # MAGIC # Phase 4.1 – Set up the Stage layer
 # MAGIC
 # MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
-# MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
-# MAGIC 3. Create one stage table per active object: the 9 **LH columns first**, then the
+# MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns`, `excluded_columns` and re-seed.
+# MAGIC 3. Create one stage table per active object: the 11 **LH columns first** (all column names UPPER CASE), then the
 # MAGIC    **business columns (STRING)** in source order, with the stage column standard applied:
-# MAGIC    `updated_at` → `lastmodifieddate`, new `systemmodifieddate` just before it, `cdc_op` / `cdc_ts` removed
-# MAGIC    (their values live in `lh_delete_flag` / `lh_src_change_dts`).
+# MAGIC    `updated_at` → `LASTMODIFIEDDATE`, new `SYSTEMMODIFIEDDATE` just before it, `cdc_op` / `cdc_ts` removed
+# MAGIC    (their values live in `LH_DELETE_FLAG` / `LH_SRC_CHANGE_DTS`).
 # MAGIC
 # MAGIC Business columns are read from the landing files themselves (CSV header, first JSON line, Parquet schema),
 # MAGIC so the stage table always matches what the source sends. **Safe to re-run.**
@@ -53,7 +53,7 @@ from retail_insights.framework import ensure_batch_log  # noqa: E402
 from retail_insights.framework.schema_evolution import (  # noqa: E402
     EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
 )
-from retail_insights.framework.stage import layout_needs_rebuild  # noqa: E402
+from retail_insights.framework.stage import excluded_columns_present, layout_needs_rebuild  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print("repo root:", REPO_ROOT)
@@ -73,7 +73,16 @@ print("execution_log columns added:", added or "none (already up to date)")
 sync_column_comments(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 sync_column_comments(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 ensure_batch_log(spark, cfg)
-print(f"batch log: {cfg.table('batch_log')} (5-digit lh_batch_id per run)")
+
+# Every delivery is incremental: object_state.last_full_load_date is no longer used -> drop it once.
+# (DROP COLUMN needs Delta column mapping; enabling it changes nothing else in the table.)
+_state = cfg.table("object_state")
+if "last_full_load_date" in [f.name for f in spark.table(_state).schema.fields]:
+    spark.sql(f"ALTER TABLE {_state} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
+              f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
+    spark.sql(f"ALTER TABLE {_state} DROP COLUMN last_full_load_date")
+    print(f"{_state}: dropped unused column last_full_load_date")
+print(f"batch log: {cfg.table('batch_log')} (5-digit LH_BATCH_ID per run)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
 
 objects = load_object_configs(spark, cfg)
@@ -101,6 +110,15 @@ if DROP_LEGACY:
 summary = []
 for obj in objects:
     spec = stage_table_spec(cfg, obj)
+    if not RECREATE and spark.catalog.tableExists(spec.table) and \
+            (dropped := excluded_columns_present(spark, spec.table, obj)):
+        # Columns now in object_config.excluded_columns (e.g. customers.LOYALTY_TIER): drop them in place,
+        # before the layout check, so the table is not rebuilt. DROP COLUMN needs Delta column mapping;
+        # it is metadata-only, so loaded rows and their batches stay.
+        spark.sql(f"ALTER TABLE {spec.table} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
+                  f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
+        spark.sql(f"ALTER TABLE {spec.table} DROP COLUMNS ({', '.join(f'`{c}`' for c in dropped)})")
+        print(f"{spec.table}: dropped excluded column(s) {dropped} in place")
     if RECREATE:
         spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
     elif spark.catalog.tableExists(spec.table) and (changed := layout_needs_rebuild(spark, spec.table, spec)):
