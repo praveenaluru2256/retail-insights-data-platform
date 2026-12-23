@@ -20,22 +20,25 @@
 -- stage_table   = stage_<system_of_record>.<object>  (e.g. stage_salesforce.customers)
 -- delivery_mode = INCREMENTAL for every table: the first delivery (baseline) holds every row,
 --   later ones only new / changed / deleted rows (CDC).
+-- watermark_column = delta column, as named in stage (LASTMODIFIEDDATE = source updated_at):
+--   get_increment_stage loads only rows WHERE epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch
+--   and stores the new max (epoch seconds) back in object_state.last_watermark_epoch.
 -- =============================================================
 
 MERGE INTO retail_insights.metadata.object_config AS t
 USING (
   SELECT * FROM VALUES
   -- id, name, source_system, format, options, pks, watermark, bronze, silver, gold, scd, order, description, delivery_mode, excluded_columns
-  (1,  'suppliers',   'SAP_ARIBA',     'csv',     map('header','true'),           array('supplier_id'),             'cdc_ts', 'bronze.suppliers',   'silver.suppliers',   'gold.dim_supplier',  'SCD1', 10, 'Product suppliers', 'INCREMENTAL', NULL),
-  (2,  'stores',      'WORKDAY',       'csv',     map('header','true'),           array('store_id'),                'cdc_ts', 'bronze.stores',      'silver.stores',      'gold.dim_store',     'SCD1', 10, 'Physical and online stores', 'INCREMENTAL', NULL),
-  (3,  'promotions',  'SALESFORCE_MC', 'json',    map('multiLine','false'),       array('promotion_id'),            'cdc_ts', 'bronze.promotions',  'silver.promotions',  'gold.dim_promotion', 'SCD1', 10, 'Marketing promotions', 'INCREMENTAL', NULL),
-  (4,  'products',    'SAP_S4HANA',    'json',    map('multiLine','false'),       array('product_id'),              'cdc_ts', 'bronze.products',    'silver.products',    'gold.dim_product',   'SCD2', 20, 'Product catalogue (price history kept as SCD2)', 'INCREMENTAL', NULL),
-  (5,  'customers',   'SALESFORCE',    'csv',     map('header','true'),           array('customer_id'),             'cdc_ts', 'bronze.customers',   'silver.customers',   'gold.dim_customer',  'SCD2', 20, 'Customers (address history kept as SCD2)', 'INCREMENTAL', array('loyalty_tier')),
-  (6,  'orders',      'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_id'),                'cdc_ts', 'bronze.orders',      'silver.orders',      'gold.fact_sales',    'FACT', 30, 'Order headers', 'INCREMENTAL', NULL),
-  (7,  'order_items', 'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_item_id'),           'cdc_ts', 'bronze.order_items', 'silver.order_items', 'gold.fact_sales',    'FACT', 30, 'Order lines', 'INCREMENTAL', NULL),
-  (8,  'payments',    'ADYEN',         'csv',     map('header','true'),           array('payment_id'),              'cdc_ts', 'bronze.payments',    'silver.payments',    'gold.fact_payments', 'FACT', 30, 'Payments, one per order', 'INCREMENTAL', NULL),
-  (9,  'returns',     'ORACLE_XSTORE', 'json',    map('multiLine','false'),       array('return_id'),               'cdc_ts', 'bronze.returns',     'silver.returns',     'gold.fact_returns',  'FACT', 40, 'Returned order lines', 'INCREMENTAL', NULL),
-  (10, 'inventory',   'MANHATTAN_WMS', 'csv',     map('header','true'),           array('store_id','product_id'),   'cdc_ts', 'bronze.inventory',   'silver.inventory',   'gold.fact_inventory_snapshot', 'FACT', 40, 'Stock on hand per store and product', 'INCREMENTAL', NULL)
+  (1,  'suppliers',   'SAP_ARIBA',     'csv',     map('header','true'),           array('supplier_id'),             'LASTMODIFIEDDATE', 'bronze.suppliers',   'silver.suppliers',   'gold.dim_supplier',  'SCD1', 10, 'Product suppliers', 'INCREMENTAL', NULL),
+  (2,  'stores',      'WORKDAY',       'csv',     map('header','true'),           array('store_id'),                'LASTMODIFIEDDATE', 'bronze.stores',      'silver.stores',      'gold.dim_store',     'SCD1', 10, 'Physical and online stores', 'INCREMENTAL', NULL),
+  (3,  'promotions',  'SALESFORCE_MC', 'json',    map('multiLine','false'),       array('promotion_id'),            'LASTMODIFIEDDATE', 'bronze.promotions',  'silver.promotions',  'gold.dim_promotion', 'SCD1', 10, 'Marketing promotions', 'INCREMENTAL', NULL),
+  (4,  'products',    'SAP_S4HANA',    'json',    map('multiLine','false'),       array('product_id'),              'LASTMODIFIEDDATE', 'bronze.products',    'silver.products',    'gold.dim_product',   'SCD2', 20, 'Product catalogue (price history kept as SCD2)', 'INCREMENTAL', NULL),
+  (5,  'customers',   'SALESFORCE',    'csv',     map('header','true'),           array('customer_id'),             'LASTMODIFIEDDATE', 'bronze.customers',   'silver.customers',   'gold.dim_customer',  'SCD2', 20, 'Customers (address history kept as SCD2)', 'INCREMENTAL', array('loyalty_tier')),
+  (6,  'orders',      'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_id'),                'LASTMODIFIEDDATE', 'bronze.orders',      'silver.orders',      'gold.fact_sales',    'FACT', 30, 'Order headers', 'INCREMENTAL', NULL),
+  (7,  'order_items', 'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_item_id'),           'LASTMODIFIEDDATE', 'bronze.order_items', 'silver.order_items', 'gold.fact_sales',    'FACT', 30, 'Order lines', 'INCREMENTAL', NULL),
+  (8,  'payments',    'ADYEN',         'csv',     map('header','true'),           array('payment_id'),              'LASTMODIFIEDDATE', 'bronze.payments',    'silver.payments',    'gold.fact_payments', 'FACT', 30, 'Payments, one per order', 'INCREMENTAL', NULL),
+  (9,  'returns',     'ORACLE_XSTORE', 'json',    map('multiLine','false'),       array('return_id'),               'LASTMODIFIEDDATE', 'bronze.returns',     'silver.returns',     'gold.fact_returns',  'FACT', 40, 'Returned order lines', 'INCREMENTAL', NULL),
+  (10, 'inventory',   'MANHATTAN_WMS', 'csv',     map('header','true'),           array('store_id','product_id'),   'LASTMODIFIEDDATE', 'bronze.inventory',   'silver.inventory',   'gold.fact_inventory_snapshot', 'FACT', 40, 'Stock on hand per store and product', 'INCREMENTAL', NULL)
   AS s(object_id, object_name, source_system, source_format, source_options, primary_keys, watermark_column,
        bronze_table, silver_table, gold_table, gold_scd_type, load_order, description, delivery_mode,
        excluded_columns)
