@@ -6,7 +6,7 @@
 # MAGIC %md
 # MAGIC # setup_aws_secret – one-time: store the AWS key for S3 in a Databricks secret scope
 # MAGIC
-# MAGIC `put_delivery_s3` and `get_increment_stage` talk to the S3 bucket with an IAM access key that can only use
+# MAGIC `put_delivery_s3` talks to the S3 bucket with an IAM access key that can only use
 # MAGIC this bucket. Run this notebook **once** (and again only to replace the key):
 # MAGIC
 # MAGIC 1. Run the cell below. Two hidden boxes appear: paste the **Access key ID**, press Enter, then the

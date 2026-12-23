@@ -1,13 +1,16 @@
 # S3 ↔ Databricks volume
 
-## Daily flow (all in Databricks, ADR-022)
+## Daily flow (all in Databricks, ADR-022 / ADR-024)
 
 | Step | Notebook | What happens |
 |---|---|---|
-| 1 | `notebooks/landing/put_delivery_s3` | generates the next day → `s3://<bucket>/raw/<system>/<object>.<ext>` |
-| 2 | `notebooks/stage/get_increment_stage` | S3 `raw/` → volume `raw/`; file checks; load (new batch); `archive/` + `error/` moves in the volume and in S3 |
+| 1 | `notebooks/landing/put_delivery_s3` | applies the volume's `archive/` + `error/` moves to S3 (catch-up), then generates the next day → `s3://<bucket>/raw/<system>/<object>.<ext>` **and** volume `raw/<system>/<object>.<ext>` |
+| 2 | `notebooks/stage/<schema>/<table>` (one per table) | reads its volume `raw/` file; loads new rows (delta column > watermark); moves the file to `archive/` in the volume |
 
-Both use `boto3` with an IAM access key read from the Databricks secret scope `aws`
+Stage never talks to S3: the volume already has the delivery, and S3 is brought in step by the next
+`put_delivery_s3` run, so S3 `raw/` only holds deliveries that are not loaded yet.
+
+`put_delivery_s3` uses `boto3` with an IAM access key read from the Databricks secret scope `aws`
 (`access_key_id`, `secret_access_key`) – code in `src/retail_insights/framework/s3_bridge.py`.
 
 ## One-time setup: IAM key limited to the bucket (AWS console, free)
@@ -40,7 +43,7 @@ The **S3 bucket is the source** of the pipeline. The Databricks landing volume
 
 ```
 s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/landing/raw_files/
-├── raw/<system>/<object>.<ext>          <── push ──  (incoming)       e.g. raw/salesforce/customers.csv
+├── raw/<system>/<object>.<ext>          <─ both ──>  (incoming)       e.g. raw/salesforce/customers.csv
 ├── archive/<system>/YYYY/MM/DD/<file>   ── mirror ─> (loaded)         e.g. archive/salesforce/2026/01/08/customers.csv
 └── error/<system>/YYYY/MM/DD/<file>     ── mirror ─> (rejected)       e.g. error/adyen/2026/01/03/payment.csv
 ```
@@ -56,15 +59,15 @@ s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/lan
 | `adyen` | payments.csv |
 | `manhattan_wms` | inventory.csv |
 
-Dates in `archive/` and `error/` are the **processing date** (`run_date` of `get_increment_stage`). File names
+Dates in `archive/` and `error/` are the **processing date** (`run_date` of the stage notebook). File names
 carry no date; a second file with the same name on the same day gets a time suffix (`customers_143005.csv`).
 
 ## Why a copy and not an external location
 
 The enterprise design is an **external location** on the bucket and an **external volume** on top of it
 (below). Databricks Free Edition does not support custom storage locations – storage-credential validation
-fails at *Assume Role* – so `get_increment_stage` copies the bucket's files into the managed volume and applies
-the archive/error moves back to S3 (boto3, key in the secret scope). The pipeline code is identical either way
+fails at *Assume Role* – so `put_delivery_s3` writes each delivery to the bucket and the managed volume, and
+`put_delivery_s3` applies the archive/error moves back to S3 (boto3, key in the secret scope). The pipeline code is identical either way
 (it only sees `landing_root`).
 
 ## Production design: external location + external volume (paid workspace)
@@ -84,5 +87,5 @@ CREATE EXTERNAL VOLUME IF NOT EXISTS retail_insights.landing.raw_files_s3
 ```
 
 Then set `storage.landing_root` in `config/environments/<env>.yaml` to
-`/Volumes/retail_insights/landing/raw_files_s3`; the file moves of `get_increment_stage` happen in S3 directly and
-the sync script is no longer needed.
+`/Volumes/retail_insights/landing/raw_files_s3`; the file moves of the Stage models happen in S3 directly and
+no copy or mirror is needed.

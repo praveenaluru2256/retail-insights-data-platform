@@ -4,22 +4,27 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # put_delivery_s3 – generate one day's source files straight into the S3 bucket
+# MAGIC # put_delivery_s3 – generate one day's source files into S3 and the landing volume
 # MAGIC
-# MAGIC Simulates the source systems dropping their daily files (job task `put_delivery_s3`):
+# MAGIC Simulates the source systems dropping their daily files (job task `put_delivery_s3`). The same files go to
+# MAGIC both places, so the Stage models read the volume directly and never touch S3:
 # MAGIC
 # MAGIC ```
-# MAGIC data_generator (day N)  ->  s3://<bucket>/raw/<system>/<object>.<ext>     e.g. raw/salesforce/customers.csv
+# MAGIC data_generator (day N)  ->  s3://<bucket>/raw/<system>/<object>.<ext>                   e.g. raw/salesforce/customers.csv
+# MAGIC                         ->  /Volumes/retail_insights/landing/raw_files/raw/<system>/<object>.<ext>
 # MAGIC ```
 # MAGIC
 # MAGIC * `day` empty = the next day after the last delivery in `metadata.delivery_log` (first run: enter `9`;
 # MAGIC   days 0–8 are the history already loaded). Day 0 = 2025-12-31, day 9 = 2026-01-09.
-# MAGIC * A day is delivered once; files of an earlier delivery still waiting in S3 `raw/` are never overwritten
-# MAGIC   (`overwrite = true` replaces them).
+# MAGIC * A day is delivered once; files of an earlier delivery still waiting in `raw/` (S3 or volume) are never
+# MAGIC   overwritten (`overwrite = true` replaces them).
 # MAGIC * Needs the AWS key in the secret scope `aws` (one-time: `setup_aws_secret`).
 # MAGIC
-# MAGIC Then run `notebooks/stage/get_increment_stage` – it copies the new files from S3 into the volume, loads them
-# MAGIC and moves them to `archive/` in both places.
+# MAGIC Every run first applies the previous load's moves to S3 (volume `archive/` and `error/` → same paths in S3), so S3
+# MAGIC stays a copy of the volume and its `raw/` only holds deliveries that are not loaded yet.
+# MAGIC
+# MAGIC Then run the stage notebook of each table (`notebooks/stage/<schema>/<table>`) – each loads its new rows from the
+# MAGIC volume and moves its file to `archive/` in the volume.
 
 # COMMAND ----------
 
@@ -55,7 +60,9 @@ import yaml  # noqa: E402
 
 from data_generator.delivery import build_delivery  # noqa: E402
 from retail_insights.framework import FrameworkConfig  # noqa: E402
-from retail_insights.framework.s3_bridge import has_s3_secret, s3_client, upload_files, waiting_in_s3  # noqa: E402
+from retail_insights.framework.s3_bridge import (  # noqa: E402
+    copy_to_volume, has_s3_secret, mirror_moves, s3_client, upload_files, waiting_in_s3, waiting_in_volume,
+)
 
 CONFIG_PATH = os.path.join(REPO_ROOT, "config", "environments", "dev.yaml")
 cfg = FrameworkConfig.from_yaml(CONFIG_PATH)
@@ -64,15 +71,8 @@ with open(CONFIG_PATH) as fh:
 SCOPE, BUCKET = AWS.get("secret_scope", "aws"), AWS["bucket"]
 assert has_s3_secret(dbutils, SCOPE), f"No AWS key in secret scope '{SCOPE}' - run notebooks/landing/setup_aws_secret once"
 
-LOG = cfg.table("delivery_log")
-spark.sql(f"""CREATE TABLE IF NOT EXISTS {LOG} (
-    day INT NOT NULL COMMENT 'Generator day (0 = baseline 2025-12-31)',
-    delivery_date DATE NOT NULL COMMENT 'Business date of the delivery',
-    files INT COMMENT 'Files uploaded to S3 raw/',
-    `rows` BIGINT COMMENT 'Rows in those files',
-    s3_keys ARRAY<STRING> COMMENT 'Uploaded keys (raw/<system>/<object>.<ext>)',
-    delivered_at TIMESTAMP NOT NULL)
-  COMMENT 'Simulated source deliveries written to S3 by put_delivery_s3 (one row per day)'""")
+LOG = cfg.table("delivery_log")          # created by sql/metadata/01_create_metadata_tables.sql
+assert spark.catalog.tableExists(LOG), f"{LOG} missing - run sql/metadata/01_create_metadata_tables.sql once in the SQL Editor"
 last = spark.sql(f"SELECT max(day) FROM {LOG}").first()[0]
 if DAY_TEXT:
     DAY = int(DAY_TEXT)
@@ -82,26 +82,42 @@ else:
     raise ValueError("First run: set the widget day = 9 (days 0-8 are the history already loaded)")
 if not OVERWRITE and spark.sql(f"SELECT count(*) FROM {LOG} WHERE day = {DAY}").first()[0]:
     raise ValueError(f"Day {DAY} was already delivered (next is {int(last) + 1}); set overwrite = true to deliver it again")
-print(f"day={DAY}  bucket={BUCKET}  overwrite={OVERWRITE}")
+print(f"day={DAY}  bucket={BUCKET}  volume={cfg.landing_root}  overwrite={OVERWRITE}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Generate the day and upload to S3 raw/
+# MAGIC ## 1. S3 catch-up: apply the last load's archive/ and error/ moves
 
 # COMMAND ----------
 
 client = s3_client(dbutils, SCOPE, AWS["region"])
+moves, copies = mirror_moves(client, BUCKET, cfg.landing_root)
+for raw, dest in moves:
+    print(f"S3 moved   {raw} -> {dest}")
+for dest in copies:
+    print(f"S3 copied  {dest}")
+print(f"S3 in step with the volume: {len(moves)} moved, {len(copies)} copied")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 2. Generate the day, upload to S3 raw/ and copy to the volume raw/
+
+# COMMAND ----------
+
 with tempfile.TemporaryDirectory() as tmp:
     zip_path, _, files = build_delivery(DAY, Path(tmp) / "out")
     with zipfile.ZipFile(zip_path) as zf:
         keys = sorted(n for n in zf.namelist() if not n.endswith("/"))      # raw/<system>/<object>.<ext>
         zf.extractall(os.path.join(tmp, "files"))
-    waiting = waiting_in_s3(client, BUCKET, keys)
+    waiting = [f"s3://{BUCKET}/{k}" for k in waiting_in_s3(client, BUCKET, keys)] + \
+              [f"volume {k}" for k in waiting_in_volume(cfg.landing_root, keys)]
     if waiting and not OVERWRITE:
-        raise RuntimeError("Not uploaded - files of an earlier delivery are still waiting in S3 raw/: "
-                           f"{waiting}. Run get_increment_stage first (or set overwrite = true).")
-    upload_files(client, BUCKET, os.path.join(tmp, "files"), keys)
+        raise RuntimeError("Not delivered - files of an earlier delivery are still waiting in raw/: "
+                           f"{waiting}. Run the stage notebooks first (or set overwrite = true).")
+    upload_files(client, BUCKET, os.path.join(tmp, "files"), keys)                  # 1. S3 (system of record)
+    in_volume = copy_to_volume(os.path.join(tmp, "files"), cfg.landing_root, keys)  # 2. landing volume
 
 delivery_date = files["path"].str.split("/").str[1].iloc[0]           # deliveries/<YYYY-MM-DD>/raw/...
 rows = int(files["rows"].sum()) if "rows" in files.columns else None
@@ -112,8 +128,9 @@ spark.createDataFrame([(DAY, delivery_date, len(keys), rows, keys)],
                 "current_timestamp() AS delivered_at") \
     .write.mode("append").saveAsTable(LOG)
 
-for k in keys:
-    print(f"uploaded  s3://{BUCKET}/{k}")
+for k, v in zip(keys, in_volume):
+    print(f"s3://{BUCKET}/{k}\n    + {v}")
 cols = [c for c in ("entity", "rows", "inserts", "updates", "deletes") if c in files.columns]
 display(files[cols])
-print(f"Day {DAY} ({delivery_date}): {len(keys)} file(s) in s3://{BUCKET}/raw/. Next: run notebooks/stage/get_increment_stage")
+print(f"Day {DAY} ({delivery_date}): {len(keys)} file(s) in s3://{BUCKET}/raw/ and {cfg.landing_root}/raw/. "
+      "Next: run the stage notebooks in notebooks/stage/<schema>/")

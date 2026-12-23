@@ -101,7 +101,8 @@ Databricks Workflows email notifications on task failure (Phase 7).
 
 ## Validation
 
-- `notebooks/metadata/00_setup_metadata_framework.py` – creates and seeds the tables and shows their contents.
+- Run `sql/metadata/01_create_metadata_tables.sql` and `02_seed_object_config.sql` in the SQL Editor (once).
+- Check: `SELECT * FROM retail_insights.metadata.object_config` / `object_state`.
 
 ## batch_log (Phase 4.3)
 
