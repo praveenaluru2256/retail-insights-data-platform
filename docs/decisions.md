@@ -65,10 +65,13 @@ steps: read the source file into a DataFrame, call `get_increment_stage(spark, d
 delta_column, ...)`, move the file to `archive/`. `get_increment_stage` (`src/retail_insights/macros/stage.py`)
 does only the incremental load: watermark from `object_state.last_watermark_epoch`, LH columns,
 `WHERE epoch(delta column) > watermark`, append under a 5-digit batch, new watermark back to `object_state`.
-Stage tables are created once from `sql/stage/<schema>/<table>.sql` by the setup notebook.
+Stage tables are created once by running `sql/stage/<schema>/<table>.sql` by hand in the SQL Editor; no notebook or
+Python code runs DDL (metadata tables too: `sql/metadata/*.sql`). A new source column stops the load with the
+`ALTER TABLE` to run.
 
 **Why.** Each table can be read, run and debugged on its own, and the incremental rule is visible in one function.
-DDL stays in SQL scripts because creating a table is a one-time step, not part of the daily load.
+DDL stays in individual SQL scripts because creating a table is a one-time step, not part of the daily load, and
+a new table is just one more script + one more notebook - nothing generated, nothing to keep in sync.
 
 **Trade-offs.** Ten notebooks repeat a few setup lines. File-name/format checks and `error/` routing are no longer
 part of Stage (a notebook only reads its own `<table>.<ext>`). Running all tables in one go needs a Workflows job

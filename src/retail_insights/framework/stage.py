@@ -1,21 +1,17 @@
-"""Stage layer definitions: LH columns, delivery modes and stage table DDL.
+"""Stage layer definitions: LH columns, delivery modes and the business column standard.
 
 Stage = one table per object in a schema per system of record (stage_salesforce.customers,
 stage_oracle_xstore.orders, ...). Every table is INCREMENTAL (files land in raw/<system>/<object>.<ext>).
 Layout: a fixed set of LH (lineage / housekeeping) columns FIRST, followed by the business columns
 exactly as delivered (STRING, source order).
-New source columns (schema drift) are appended at the end, so the LH block never moves.
+The tables themselves are created by sql/stage/<schema>/<table>.sql (run once in the SQL Editor).
 """
 
 from __future__ import annotations
 
-import json
-import os
 from typing import Iterable
-import re
-from dataclasses import dataclass
 
-from .config import FrameworkConfig, ObjectConfig, stage_schema_name
+from .config import ObjectConfig
 from .schema_evolution import ColumnSpec
 
 
@@ -126,80 +122,6 @@ def stage_column_sources(stage_column: str) -> tuple[str, ...]:
     return (reverse.get(stage_column.upper(), stage_column.lower()),)
 
 
-def _list_data_files(root: str) -> list[str]:
-    out = []
-    for dirpath, _, files in os.walk(root):
-        for f in files:
-            full = os.path.join(dirpath, f)
-            if os.path.getsize(full) > 0:
-                out.append(full)
-    return sorted(out)
-
-
-def _columns_from_file(path: str, fmt: str) -> list[str]:
-    """Business column names in source order, read from the file itself (no Spark needed)."""
-    if fmt == "csv":
-        with open(path, encoding="utf-8") as fh:
-            header = fh.readline().strip()
-        return [c.strip().strip('"') for c in header.split(",") if c.strip()]
-    if fmt == "json":
-        with open(path, encoding="utf-8") as fh:
-            first = fh.readline()
-        return list(json.loads(first).keys()) if first.strip() else []
-    if fmt == "parquet":
-        import pyarrow.parquet as pq
-
-        return list(pq.read_schema(path).names)
-    raise ValueError(f"Unsupported format: {fmt}")
-
-
-def discover_business_columns(cfg: FrameworkConfig, obj: ObjectConfig, max_files: int = 50) -> list[str]:
-    """Union of columns across the object's files (raw/<system>/ and archive/<system>/), first-seen source order.
-
-    Only <object>.<format> files are inspected, so another object in the same system folder or a file in
-    the wrong format (e.g. orders.csv next to orders.parquet) cannot change the stage schema.
-    """
-    root = obj.landing_path(cfg)                                          # raw/<system>
-    archive = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{obj.landing_subpath.rstrip('/').split('/')[-1]}"
-    own = re.compile(rf"^{re.escape(obj.object_name)}(_\d{{6}}(_\d+)?)?\.{re.escape(obj.source_format)}$")
-    files = [f for r in (root, archive) for f in _list_data_files(r)
-             if own.match(os.path.basename(f))][:max_files]                 # only this object's files
-    if not files:
-        raise FileNotFoundError(f"No {obj.object_name}.{obj.source_format} files under {root} or {archive}")
-    seen: dict[str, None] = {}
-    for f in files:
-        for col in _columns_from_file(f, obj.source_format):
-            if col.lower().startswith("lh_"):
-                raise ValueError(f"{f}: source column '{col}' clashes with reserved lh_ prefix")
-            seen.setdefault(col, None)
-    return list(seen)
-
-
-@dataclass(frozen=True)
-class StageTableSpec:
-    table: str
-    business_columns: list[str]
-
-    @property
-    def all_columns(self) -> list[str]:
-        return [*LH_STAGE_COLUMN_NAMES, *self.business_columns]
-
-    def business_column_specs(self) -> list[ColumnSpec]:
-        return [ColumnSpec(c, "STRING", business_column_comment(c)) for c in self.business_columns]
-
-    def create_ddl(self, obj: ObjectConfig) -> str:
-        cols = ",\n  ".join(c.ddl() for c in [*LH_STAGE_COLUMNS, *self.business_column_specs()])
-        return (
-            f"CREATE TABLE IF NOT EXISTS {self.table} (\n  {cols}\n)\n"
-            f"COMMENT 'Stage: {obj.object_name} from {obj.source_system}, {table_delivery_mode(obj)} "
-            f"(LH columns + business columns as delivered)'\n"
-            f"TBLPROPERTIES ('retail_insights.layer' = 'stage', "
-            f"'retail_insights.source_object' = '{obj.object_name}', "
-            f"'retail_insights.source_system' = '{obj.source_system}', "
-            f"'retail_insights.delivery_mode' = '{table_delivery_mode(obj)}')"
-        )
-
-
 def business_column_comment(column: str) -> str:
     if column == SYSTEM_MODIFIED_COLUMN:
         return "When the source system last modified the record (source cdc_ts, else updated_at)"
@@ -208,40 +130,3 @@ def business_column_comment(column: str) -> str:
     return "Business column (as delivered)"
 
 
-def layout_needs_rebuild(spark, table: str, spec: "StageTableSpec") -> list[str]:
-    """Reasons the existing table cannot be evolved in place (empty = OK or additive only).
-
-    Additive = the existing columns are exactly the leading columns of the spec (new ones go at
-    the end). Renames, drops, re-ordering or LH type changes need a rebuild; stage only holds
-    reloadable copies of landing files, so that is safe.
-    """
-    actual = [f.name for f in spark.table(table).schema.fields]
-    reasons = [f"LH type change {t}" for t in lh_type_mismatches(spark, table)]
-    if actual != spec.all_columns[: len(actual)]:
-        removed = [c for c in actual if c not in spec.all_columns]
-        added = [c for c in spec.all_columns if c not in actual]
-        reasons.append(f"column layout change (removed {removed}, added {added})" if removed or added
-                       else "column order change")
-    return reasons
-
-
-def lh_type_mismatches(spark, table: str) -> list[str]:
-    """LH columns whose type in the existing table differs from LH_STAGE_COLUMNS (empty = layout OK).
-
-    A non-additive change (e.g. lh_batch_id STRING -> INT) needs the table recreated; stage only
-    holds reloadable copies of landing files, so that is safe.
-    """
-    actual = {f.name: f.dataType.simpleString().lower() for f in spark.table(table).schema.fields}
-    return [f"{c.name}: {actual[c.name]} -> {c.data_type.lower()}" for c in LH_STAGE_COLUMNS
-            if c.name in actual and actual[c.name] != c.data_type.lower()]
-
-
-def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:
-    return StageTableSpec(cfg.qualify(obj.stage_table or f"{stage_schema_name(obj.source_system)}.{obj.object_name}"),
-                          stage_business_columns(discover_business_columns(cfg, obj), obj.excluded_columns))
-
-
-def excluded_columns_present(spark: "SparkSession", table: str, obj: ObjectConfig) -> list[str]:
-    """Stage columns of the table that object_config.excluded_columns now excludes (to be dropped)."""
-    excluded = {stage_column_name(c) for c in obj.excluded_columns}
-    return [f.name for f in spark.table(table).schema.fields if f.name.upper() in excluded]

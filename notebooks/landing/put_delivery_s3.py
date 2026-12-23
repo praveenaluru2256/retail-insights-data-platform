@@ -71,15 +71,8 @@ with open(CONFIG_PATH) as fh:
 SCOPE, BUCKET = AWS.get("secret_scope", "aws"), AWS["bucket"]
 assert has_s3_secret(dbutils, SCOPE), f"No AWS key in secret scope '{SCOPE}' - run notebooks/landing/setup_aws_secret once"
 
-LOG = cfg.table("delivery_log")
-spark.sql(f"""CREATE TABLE IF NOT EXISTS {LOG} (
-    day INT NOT NULL COMMENT 'Generator day (0 = baseline 2025-12-31)',
-    delivery_date DATE NOT NULL COMMENT 'Business date of the delivery',
-    files INT COMMENT 'Files written to raw/ (S3 and landing volume)',
-    `rows` BIGINT COMMENT 'Rows in those files',
-    s3_keys ARRAY<STRING> COMMENT 'Uploaded keys (raw/<system>/<object>.<ext>)',
-    delivered_at TIMESTAMP NOT NULL)
-  COMMENT 'Simulated source deliveries written to S3 and the landing volume by put_delivery_s3 (one row per day)'""")
+LOG = cfg.table("delivery_log")          # created by sql/metadata/01_create_metadata_tables.sql
+assert spark.catalog.tableExists(LOG), f"{LOG} missing - run sql/metadata/01_create_metadata_tables.sql once in the SQL Editor"
 last = spark.sql(f"SELECT max(day) FROM {LOG}").first()[0]
 if DAY_TEXT:
     DAY = int(DAY_TEXT)

@@ -2,10 +2,10 @@
 -- 01_create_metadata_tables.sql
 -- Purpose : Metadata-driven framework metadata tables
 -- Schema  : retail_insights.metadata
--- Where   : Databricks SQL Editor or notebooks/metadata/00_setup_metadata_framework.py
+-- Where   : Databricks SQL Editor (run once; no DDL is run from notebooks or Python code)
 -- Safe to re-run: yes (IF NOT EXISTS)
 --
--- Tables: object_config, object_state, execution_log, error_log, notification_log, batch_log
+-- Tables: object_config, object_state, execution_log, error_log, notification_log, batch_log, delivery_log
 --
 -- Relationships (informational constraints, enforced by the framework):
 --   object_config 1──1 object_state
@@ -13,11 +13,13 @@
 --                                    1──* notification_log
 --   batch_log     1──* execution_log (batch_id)   - one 5-digit batch per run that loaded new records
 --
--- Columns added after the first release are kept at the END of their table so a fresh deployment
--- has the same column order as an upgraded one (upgrades: framework.schema_evolution.ensure_columns):
+-- Columns added after the first release are at the END of their table. To add one to an existing table,
+-- add it here and run the matching ALTER TABLE ... ADD COLUMNS yourself:
 --   object_config.delivery_mode, stage_table, change_ts_columns   (Phase 4.1)
 --   object_config.excluded_columns                               (Phase 4.4)
 --   execution_log.batch_id                                        (Phase 4.3)
+--   execution_log.watermark_epoch_before/after, rows_filtered     (Phase 4.4c)
+--   object_state.last_watermark_epoch                             (Phase 4.4c)
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
@@ -178,3 +180,16 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
   CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
 )
 COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (LH_BATCH_ID)';
+
+-- -------------------------------------------------------------
+-- 7. delivery_log: one row per simulated source delivery (notebooks/landing/put_delivery_s3)
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.delivery_log (
+  day                       INT            NOT NULL COMMENT 'Generator day (0 = baseline 2025-12-31)',
+  delivery_date             DATE           NOT NULL COMMENT 'Business date of the delivery',
+  files                     INT                     COMMENT 'Files written to raw/ (S3 and landing volume)',
+  `rows`                    BIGINT                  COMMENT 'Rows in those files',
+  s3_keys                   ARRAY<STRING>           COMMENT 'Uploaded keys (raw/<system>/<object>.<ext>)',
+  delivered_at              TIMESTAMP      NOT NULL
+)
+COMMENT 'Simulated source deliveries written to S3 and the landing volume by put_delivery_s3 (one row per day)';

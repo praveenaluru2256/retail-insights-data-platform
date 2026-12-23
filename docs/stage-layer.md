@@ -21,10 +21,12 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 
 ## One notebook per table
 
+No notebook or Python code creates or changes a table: every DDL is a plain SQL script run once by hand.
+
 ```
 notebooks/stage/<schema>/<table>.py     10 notebooks, e.g. stage_salesforce/customers.py
 src/retail_insights/macros/stage.py     get_increment_stage, archive_path, archive_file (reusable)
-sql/stage/<schema>/<table>.sql          table DDL - run once by notebooks/metadata/00_setup_metadata_framework
+sql/stage/<schema>/<table>.sql          table DDL - run each file once by hand in the SQL Editor
 ```
 
 Every table notebook does three steps:
@@ -182,8 +184,8 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
   earlier batches are never replaced. Bronze (Phase 4.6) reads the batches it has not yet processed.
 - Column order: the 11 LH columns first, then business columns generated from the landing files
   (CSV header, first JSON line, Parquet schema) in source order, with the column standard above.
-- Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
-  table, so the LH block always stays first; columns are never dropped.
+- Schema drift: a new source column stops the load with a message; add it to the table's DDL script and run
+  `ALTER TABLE ... ADD COLUMNS` yourself (no DDL runs from code). The LH block always stays first.
 
 ## File checks before Stage (Phase 4.2)
 
@@ -342,7 +344,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in ste
 
 ## Setup
 
-1. One-time: `notebooks/metadata/00_setup_metadata_framework` (metadata + stage tables).
+1. One-time, in the SQL Editor: `sql/metadata/01_*.sql`, `02_*.sql`, then each `sql/stage/<schema>/<table>.sql`.
 2. New delivery: `put_delivery_s3` → the table notebooks in `notebooks/stage/<schema>/`; check `metadata.object_state` and `metadata.batch_log`.
 
 ## Troubleshooting
@@ -355,6 +357,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in ste
 | A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected – those rows are already in stage |
 | `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Deliver with `notebooks/landing/put_delivery_s3` (writes S3 and the volume) |
 | `Not delivered - files of an earlier delivery are still waiting in raw/` | The previous day is not loaded yet | Run the stage notebooks first, or `overwrite = true` |
-| `retail_insights.stage_x.y does not exist - run notebooks/metadata/00_setup_metadata_framework once` | Stage table not created yet | Run the setup notebook (add `sql/stage/stage_x/y.sql` for a new table) |
+| `retail_insights.stage_x.y does not exist - run its DDL script once in the SQL Editor` | Stage table not created yet | Run `sql/stage/stage_x/y.sql` in the SQL Editor |
+| `New source column(s) [...] are not in ...` | The source sent a column the stage table does not have | Add it to the table's DDL script and run the `ALTER TABLE ... ADD COLUMNS` from the message |
 | `'x' is not an active object in ...object_config` | `OBJECT_NAME` in the notebook does not match `object_config.object_name`, or the object is inactive | Fix the name in the notebook or the seed |
 
