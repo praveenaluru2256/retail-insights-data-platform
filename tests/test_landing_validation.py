@@ -68,12 +68,12 @@ def test_each_check(cfg, obj_name, fmt, rel, expected):
     assert checks(cfg, make_obj(obj_name, fmt), rel) == expected
 
 
-def test_check_9_incremental_file_for_full_snapshot_table(cfg):
-    from dataclasses import replace
-    obj = replace(make_obj("stores", "csv"), delivery_mode="FULL_SNAPSHOT")
-    assert checks(cfg, obj, INC.format(o="stores", d="2026-01-03", f="stores_20260103.csv")) == [9]
+def test_check_6_full_folder_is_rejected(cfg):
+    """Only load_type=incremental is a valid landing folder (the baseline is the first incremental delivery)."""
+    obj = make_obj("stores", "csv")
+    assert checks(cfg, obj, INC.format(o="stores", d="2026-01-03", f="stores_20260103.csv")) == []
     full = "raw/retail_pos/stores/load_type=full/load_date=2026-01-03/stores_20260103.csv"
-    assert checks(cfg, obj, full) == []
+    assert checks(cfg, obj, full) == [6]
 
 
 def test_check_8_empty_file(cfg):
@@ -87,14 +87,14 @@ def test_multiple_failures_are_all_reported(cfg):
     assert checks(cfg, obj, rel, "") == [2, 4, 6, 7, 8]
 
 
-def test_discovery_order_full_before_incremental(cfg):
+def test_discovery_order_oldest_delivery_first(cfg):
     root = Path(cfg.landing_root)
     obj = make_obj("orders", "csv")
     write(root, INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv"))
-    write(root, "raw/retail_pos/orders/load_type=full/load_date=2026-01-01/orders_20260101.csv")
+    write(root, INC.format(o="orders", d="2025-12-31", f="orders_20251231.csv"))      # baseline
     write(root, INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv"))
-    got = [(f.load_date_text, f.load_type) for f in discover_files(cfg, obj)]
-    assert got == [("2026-01-01", "full"), ("2026-01-01", "incremental"), ("2026-01-02", "incremental")]
+    got = [f.load_date_text for f in discover_files(cfg, obj)]
+    assert got == ["2025-12-31", "2026-01-01", "2026-01-02"]
 
 
 def test_missing_object_folder_returns_nothing(cfg):

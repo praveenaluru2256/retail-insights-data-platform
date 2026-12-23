@@ -92,7 +92,6 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
     # file lineage
     assert {x["LH_SOURCE_FILE_PATH"] for x in r.values()} == {rel}
     assert {str(x["LH_LOAD_DATE"]) for x in r.values()} == {"2026-01-02"}
-    assert {x["LH_LOAD_TYPE"] for x in r.values()} == {"INCREMENTAL"}
     # business column standard
     assert BUSINESS == ["CUSTOMER_ID", "EMAIL", "ZIP", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE", "LOYALTY_TIER"]
     assert r["C002"]["EMAIL"] == "b, quoted@x.com" and r["C001"]["ZIP"] == "00501"   # values unchanged
@@ -102,18 +101,18 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
     assert r["C002"]["SYSTEMMODIFIEDDATE"] == "2026-01-02T09:30:00"     # cdc_ts NULL -> updated_at
 
 
-def test_full_file_without_cdc_columns(spark, tmp_path: Path):
+def test_baseline_file_without_cdc_columns(spark, tmp_path: Path):
     path = tmp_path / "customers_20251231.csv"
     ROWS.drop(columns=["cdc_op", "cdc_ts"]).to_csv(path, index=False)
     out = add_lh_columns(read_as_delivered(spark, str(path), "csv"), obj(), batch_id=10002,
-                         delivery_mode="FULL_SNAPSHOT", business_columns=BUSINESS)
+                         delivery_mode="INCREMENTAL", business_columns=BUSINESS)
     rows = out.orderBy("LH_ROW_ID").collect()
     assert [x["LH_ROW_ID"] for x in rows] == [1, 2, 3, 4]
     assert not any(x["LH_DELETE_FLAG"] for x in rows)
     assert rows[2]["LH_SRC_CHANGE_DTS"] is None          # 'not-a-date' and no cdc_ts
     assert {x["LH_BATCH_ID"] for x in rows} == {10002}
     assert dict(out.dtypes)["LH_BATCH_ID"] == "int"
-    assert {x["LH_DELIVERY_MODE"] for x in rows} == {"FULL_SNAPSHOT"}
+    assert {x["LH_DELIVERY_MODE"] for x in rows} == {"INCREMENTAL"}
     assert rows[0]["SYSTEMMODIFIEDDATE"] == rows[0]["LASTMODIFIEDDATE"] == "2026-01-02T08:00:00"  # no cdc_ts
 
 

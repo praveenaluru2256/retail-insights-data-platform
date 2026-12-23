@@ -42,17 +42,17 @@ SELECT 'customers' AS tbl, LH_ROW_ID, count(*) AS n FROM retail_insights.stage_s
 UNION ALL SELECT 'orders', LH_ROW_ID, count(*) FROM retail_insights.stage_oracle_xstore.orders GROUP BY LH_ROW_ID HAVING count(*) > 1
 UNION ALL SELECT 'inventory', LH_ROW_ID, count(*) FROM retail_insights.stage_manhattan_wms.inventory GROUP BY LH_ROW_ID HAVING count(*) > 1;
 
--- 3b. File lineage (LH_SOURCE_FILE_PATH / LH_LOAD_DATE / LH_LOAD_TYPE): one row per loaded file, its
---     batch, load date and load type; rows per file match execution_log (expect status OK everywhere).
-SELECT t.LH_SOURCE_FILE_PATH, t.LH_BATCH_ID, t.LH_LOAD_DATE, t.LH_LOAD_TYPE, t.row_count, e.rows_inserted,
+-- 3b. File lineage (LH_SOURCE_FILE_PATH / LH_LOAD_DATE): one row per loaded file, its
+--     batch and load date; rows per file match execution_log (expect status OK everywhere).
+SELECT t.LH_SOURCE_FILE_PATH, t.LH_BATCH_ID, t.LH_LOAD_DATE, t.row_count, e.rows_inserted,
        CASE WHEN t.row_count = e.rows_inserted THEN 'OK' ELSE 'MISMATCH' END AS status
-FROM (SELECT LH_SOURCE_FILE_PATH, LH_BATCH_ID, LH_LOAD_DATE, LH_LOAD_TYPE, count(*) AS row_count
+FROM (SELECT LH_SOURCE_FILE_PATH, LH_BATCH_ID, LH_LOAD_DATE, count(*) AS row_count
       FROM retail_insights.stage_salesforce.customers GROUP BY ALL) t
 LEFT JOIN (SELECT source_file, max_by(rows_inserted, start_ts) AS rows_inserted
            FROM retail_insights.metadata.execution_log
            WHERE layer = 'STAGE' AND status = 'SUCCEEDED' AND object_name = 'customers' GROUP BY source_file) e
   ON e.source_file = t.LH_SOURCE_FILE_PATH
-ORDER BY t.LH_LOAD_DATE, t.LH_LOAD_TYPE;
+ORDER BY t.LH_LOAD_DATE, t.LH_SOURCE_FILE_PATH;
 
 -- 4. Files per landing area. Expected after a clean run: raw/ 0, archive/ = all loaded files (72 after day 8),
 --    error/ 5. During the drill the broken file is the only one left in raw/.

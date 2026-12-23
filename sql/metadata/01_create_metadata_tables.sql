@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   description               STRING                  COMMENT 'Business description',
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL',
+  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (load_type=incremental deliveries; the first is the baseline)',
   stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
@@ -63,10 +63,9 @@ COMMENT 'Framework configuration: one row per source object';
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
-  last_full_load_date       DATE                    COMMENT 'load_date of the last successful full load',
   last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
   last_watermark_value      TIMESTAMP               COMMENT 'Max watermark_column value loaded (record watermark)',
-  last_load_type            STRING                  COMMENT 'full | incremental',
+  last_load_type            STRING                  COMMENT 'incremental (the only delivery type)',
   last_run_id               STRING                  COMMENT 'Run that last changed this row',
   last_status               STRING         NOT NULL COMMENT 'NEVER_RUN | SUCCEEDED | FAILED',
   last_success_at           TIMESTAMP,
@@ -87,7 +86,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL,
   layer                     STRING         NOT NULL COMMENT 'STAGE | BRONZE | SILVER | GOLD',
-  load_type                 STRING                  COMMENT 'full | incremental',
+  load_type                 STRING                  COMMENT 'incremental (the only delivery type)',
   load_date                 DATE                    COMMENT 'load_date folder of the file being processed',
   source_file               STRING                  COMMENT 'File processed (Stage, path under the landing volume) or source table (Bronze/Silver/Gold)',
   attempt                   INT            NOT NULL COMMENT '1 = first try; >1 = retry',

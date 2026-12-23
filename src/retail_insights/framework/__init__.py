@@ -37,7 +37,7 @@ from .retry import RetryExhausted, run_with_retry
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
 from .stage import (
-    LH_STAGE_COLUMNS, DeliveryMode, accepts_load_type, resolve_delivery_mode, stage_table_spec,
+    LH_STAGE_COLUMNS, DeliveryMode, resolve_delivery_mode, stage_table_spec,
     table_delivery_mode,
 )
 from .sql_runner import run_sql_file, split_sql_statements
@@ -57,7 +57,7 @@ __all__ = [
     "RetryExhausted", "run_with_retry",
     "RunContext",
     "ColumnSpec", "ensure_columns",
-    "LH_STAGE_COLUMNS", "DeliveryMode", "accepts_load_type", "resolve_delivery_mode", "stage_table_spec",
+    "LH_STAGE_COLUMNS", "DeliveryMode", "resolve_delivery_mode", "stage_table_spec",
     "table_delivery_mode",
     "run_sql_file", "split_sql_statements",
     "get_state", "mark_failure", "mark_success",

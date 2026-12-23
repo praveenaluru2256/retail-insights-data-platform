@@ -34,11 +34,12 @@ def out(tmp_path_factory) -> Path:
     return root
 
 
-def test_every_entity_has_a_full_load(out):
+def test_every_entity_has_a_baseline_delivery_in_the_incremental_folder(out):
     for entity in ENTITY_KEYS:
-        files = list((out / "raw/retail_pos" / entity / "load_type=full" / "load_date=2025-12-31").glob("*"))
+        files = list((out / "raw/retail_pos" / entity / "load_type=incremental" / "load_date=2025-12-31").glob("*"))
         assert len(files) == 1, entity
         assert read(files[0]).shape[0] > 0
+    assert not list((out / "raw").rglob("load_type=full"))          # no full folders any more
 
 
 def test_valid_files_follow_naming_convention(out):
@@ -65,14 +66,18 @@ def test_incremental_files_have_valid_cdc_ops(out):
         if not NAME.match(p.name) or p.stat().st_size == 0 or p.suffix != f".{SMALL.formats[p.parts[-4]]}":
             continue
         df = read(p)
+        if "load_date=2025-12-31" in p.as_posix():                   # baseline: every row, no CDC columns
+            assert "cdc_op" not in df.columns, p
+            continue
         assert set(df["cdc_op"]) <= {"I", "U", "D"}, p
 
 
 def test_orders_reference_existing_customers_and_stores(out):
     base = out / "raw/retail_pos"
-    orders = read(next((base / "orders/load_type=full").rglob("*.parquet")))
-    customers = read(next((base / "customers/load_type=full").rglob("*.csv")))
-    stores = read(next((base / "stores/load_type=full").rglob("*.csv")))
+    baseline = "load_type=incremental/load_date=2025-12-31"
+    orders = read(next((base / "orders" / baseline).rglob("*.parquet")))
+    customers = read(next((base / "customers" / baseline).rglob("*.csv")))
+    stores = read(next((base / "stores" / baseline).rglob("*.csv")))
     assert orders["customer_id"].dropna().isin(customers["customer_id"]).all()
     assert orders["store_id"].isin(stores["store_id"]).all()
 

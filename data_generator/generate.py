@@ -4,8 +4,9 @@ Usage (from the repository root):
     python -m data_generator.generate --output-dir ./data --zip
 
 Output:
-    <output-dir>/raw/retail_pos/<entity>/load_type=full/load_date=2025-12-31/<entity>_20251231.<ext>
+    <output-dir>/raw/retail_pos/<entity>/load_type=incremental/load_date=2025-12-31/<entity>_20251231.<ext>  (baseline)
     <output-dir>/raw/retail_pos/<entity>/load_type=incremental/load_date=2026-01-0N/<entity>_2026010N.<ext>
+    Every delivery is incremental: the first one (history_end) is the baseline with all rows.
     <output-dir>/_metadata/files.csv           one row per generated file (rows, op counts, bytes)
     <output-dir>/_metadata/row_issues.csv      dirty rows injected on purpose (for Silver DQ)
     <output-dir>/_metadata/bad_files.csv       files that must be routed to error/ by Bronze
@@ -73,16 +74,17 @@ def generate(s: GeneratorSettings, out: Path) -> dict[str, pd.DataFrame]:
     issues: list[dict] = []
     incremental_paths: dict[tuple[str, str], Path] = {}
 
-    # ---- 1. Historical full load (snapshot as of history_end, no CDC columns)
+    # ---- 1. Baseline delivery (all rows as of history_end, no CDC columns) - the first incremental file
     state, product_p = build_history(rng, s)
     for entity in ENTITY_ORDER:
         df = state[entity]
         if s.inject_row_issues:
-            df, found = inject_row_issues(entity, df, rng, "full", f"{s.history_end:%Y-%m-%d}")
+            df, found = inject_row_issues(entity, df, rng, "incremental", f"{s.history_end:%Y-%m-%d}", baseline=True)
             issues += [i.as_dict() for i in found]
-        path = write_frame(df, landing_path(out, entity, "full", s.history_end, s.formats[entity]), s.formats[entity])
-        _record(files, out, path, entity, "full", df)
-    log.info("Wrote full load for %d entities", len(ENTITY_ORDER))
+        path = write_frame(df, landing_path(out, entity, "incremental", s.history_end, s.formats[entity]),
+                           s.formats[entity])
+        _record(files, out, path, entity, "incremental", df)
+    log.info("Wrote baseline delivery for %d entities", len(ENTITY_ORDER))
 
     # ---- 2. Daily incremental CDC files
     sim = IncrementalSimulator(rng, s, state, product_p)

@@ -73,6 +73,15 @@ print("execution_log columns added:", added or "none (already up to date)")
 sync_column_comments(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 sync_column_comments(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 ensure_batch_log(spark, cfg)
+
+# Every delivery is incremental: object_state.last_full_load_date is no longer used -> drop it once.
+# (DROP COLUMN needs Delta column mapping; enabling it changes nothing else in the table.)
+_state = cfg.table("object_state")
+if "last_full_load_date" in [f.name for f in spark.table(_state).schema.fields]:
+    spark.sql(f"ALTER TABLE {_state} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
+              f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
+    spark.sql(f"ALTER TABLE {_state} DROP COLUMN last_full_load_date")
+    print(f"{_state}: dropped unused column last_full_load_date")
 print(f"batch log: {cfg.table('batch_log')} (5-digit LH_BATCH_ID per run)")
 run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
 

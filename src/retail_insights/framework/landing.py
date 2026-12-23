@@ -1,8 +1,10 @@
-"""Landing files: discovery, the 9 file-level checks, and routing of bad files to error/.
+"""Landing files: discovery, the 8 file-level checks, and routing of bad files to error/.
 
 Expected layout (under FrameworkConfig.landing_root):
 
-    raw/<source>/<object>/load_type=<full|incremental>/load_date=<YYYY-MM-DD>/<object>_<YYYYMMDD>.<ext>
+    raw/<source>/<object>/load_type=incremental/load_date=<YYYY-MM-DD>/<object>_<YYYYMMDD>.<ext>
+
+Every delivery is incremental; the first one (the baseline) simply holds every row.
 
 A file that fails any check is moved, with its full sub-path, to
 
@@ -30,7 +32,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
 
 FILE_NAME_PATTERN = re.compile(r"^(?P<entity>[a-z][a-z_]*)_(?P<file_date>\d+)\.(?P<ext>[A-Za-z0-9]+)$")
-LOAD_TYPES = ("full", "incremental")
+LOAD_TYPES = ("incremental",)   # the only landing folder; anything else fails file check 6
 
 
 @dataclass(frozen=True)
@@ -105,13 +107,12 @@ def _walk(cfg: FrameworkConfig, obj: ObjectConfig, base: str) -> list[LandingFil
 
 
 def delivery_order(files: list[LandingFile]) -> list[LandingFile]:
-    """Oldest delivery first; on the same day the full file before incremental files."""
-    order = {"full": 0, "incremental": 1}
-    return sorted(files, key=lambda f: (f.load_date_text or "", order.get(f.load_type or "", 2), f.file_name))
+    """Oldest delivery first (load_date, then file name)."""
+    return sorted(files, key=lambda f: (f.load_date_text or "", f.file_name))
 
 
 def discover_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[LandingFile]:
-    """All files waiting in the object's raw/ folder, oldest delivery first (full before incremental)."""
+    """All files waiting in the object's raw/ folder, oldest delivery first."""
     return delivery_order(_walk(cfg, obj, obj.landing_path(cfg)))
 
 
@@ -135,7 +136,7 @@ def _real_date(yyyymmdd: str) -> date | None:
 
 
 def validate_file(obj: ObjectConfig, f: LandingFile, today: date | None = None) -> list[CheckFailure]:
-    """Apply the 9 file-level checks. Returns every failed check (empty list = valid)."""
+    """Apply the 8 file-level checks. Returns every failed check (empty list = valid)."""
     today = today or date.today()
     fails: list[CheckFailure] = []
 
@@ -165,21 +166,12 @@ def validate_file(obj: ObjectConfig, f: LandingFile, today: date | None = None) 
         fail(5, f"load_date folder '{f.load_date_text}' is missing or not YYYY-MM-DD")
     elif f.load_date > today:
         fail(5, f"load_date {f.load_date_text} is in the future")
-    # 6. load_type folder is full or incremental
+    # 6. load_type folder is incremental (the only delivery type)
     if f.load_type not in LOAD_TYPES:
-        fail(6, f"load_type '{f.load_type}' must be one of {LOAD_TYPES}")
+        fail(6, f"load_type '{f.load_type}' is not supported - deliveries go to load_type=incremental")
     # 8. not empty
     if f.size == 0:
         fail(8, "File is empty (0 bytes)")
-    # 9. load_type fits the table's single delivery mode (FULL_SNAPSHOT tables accept only full files)
-    if f.load_type in LOAD_TYPES:
-        from .stage import accepts_load_type, table_delivery_mode
-        try:
-            if not accepts_load_type(obj, f.load_type):
-                fail(9, f"load_type={f.load_type} file cannot be loaded into a "
-                        f"{table_delivery_mode(obj)} table")
-        except ValueError as exc:  # unsupported delivery_mode in config
-            fail(9, str(exc))
     return sorted(fails, key=lambda x: x.check)
 
 

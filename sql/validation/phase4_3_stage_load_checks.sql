@@ -36,7 +36,7 @@ SELECT count(*) AS rows, max(LH_ROW_ID) AS max_row_id, count(DISTINCT LH_ROW_ID)
        count(DISTINCT LH_BATCH_ID) AS batches,
        count_if(LH_BATCH_ID IS NULL OR LH_SOURCE_ROW_NUM IS NULL OR LH_SOURCE_SYSTEM IS NULL
                 OR LH_SOURCE_FILE_NAME IS NULL OR LH_DELETE_FLAG IS NULL OR LH_DELIVERY_MODE IS NULL
-                OR LH_SOURCE_FILE_PATH IS NULL OR LH_LOAD_DATE IS NULL OR LH_LOAD_TYPE IS NULL
+                OR LH_SOURCE_FILE_PATH IS NULL OR LH_LOAD_DATE IS NULL
                 OR LH_LOADED_DTS IS NULL) AS rows_with_null_lh,
        count_if(LH_SRC_CHANGE_DTS IS NULL) AS rows_without_change_dts
 FROM retail_insights.stage_salesforce.customers;
@@ -55,7 +55,7 @@ WHERE layer = 'STAGE' AND source_file IS NOT NULL
                 WHERE layer = 'STAGE' AND source_file IS NOT NULL);
 
 -- 5. Watermarks advanced (INCREMENTAL max change ts per object).
-SELECT c.object_name, s.last_full_load_date, s.last_processed_load_date, s.last_watermark_value, s.last_status
+SELECT c.object_name, s.last_processed_load_date, s.last_watermark_value, s.last_status
 FROM retail_insights.metadata.object_state s
 JOIN retail_insights.metadata.object_config c USING (object_id)
 ORDER BY c.load_order, c.object_name;
@@ -63,7 +63,7 @@ ORDER BY c.load_order, c.object_name;
 -- 6. Layout check: LH columns first. Expected: 0 rows.
 SELECT table_name, column_name, ordinal_position
 FROM retail_insights.information_schema.columns
-WHERE table_schema LIKE 'stage\\_%' AND lower(column_name) LIKE 'lh\_%' AND ordinal_position > 11;
+WHERE table_schema LIKE 'stage\\_%' AND lower(column_name) LIKE 'lh\_%' AND ordinal_position > 10;
 
 -- 7. Stage schemas per system of record and the delivery mode of every table.
 --    Expected: 8 schemas, 10 tables, one delivery mode each (all INCREMENTAL today).

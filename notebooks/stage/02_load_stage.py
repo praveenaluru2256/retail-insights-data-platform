@@ -14,7 +14,7 @@
 # MAGIC    new files in `raw/`, or files in `archive/` after a rebuild / reset (catch-up). An empty stage table is
 # MAGIC    rebuilt from every valid file. `through_load_date` (optional) replays history up to that delivery date only.
 # MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 12 **LH columns first** (all column names UPPER CASE).
-# MAGIC 4. **One delivery mode per table** (`object_config.delivery_mode`): `INCREMENTAL` or `FULL_SNAPSHOT`.
+# MAGIC 4. **Every table is `INCREMENTAL`**: deliveries land in `load_type=incremental/` only; the first one is the baseline.
 # MAGIC 5. **Batches**: the run gets a 5-digit batch id (10001, 10002, … from `metadata.batch_log`) **only if it
 # MAGIC    has new records**. New rows are **appended** under that `LH_BATCH_ID`; rows of earlier batches are never
 # MAGIC    replaced. A run with nothing new creates no batch id.
@@ -149,7 +149,7 @@ assert not failed, f"Stage load failed for: {failed} (see metadata.error_log)"
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT LH_BATCH_ID, LH_LOAD_DATE, LH_LOAD_TYPE, LH_DELIVERY_MODE, LH_DELETE_FLAG, count(*) AS row_count,
+    SELECT LH_BATCH_ID, LH_LOAD_DATE, LH_DELIVERY_MODE, LH_DELETE_FLAG, count(*) AS row_count,
            min(LH_ROW_ID) AS first_row_id, max(LH_ROW_ID) AS last_row_id,
            min(LH_SRC_CHANGE_DTS) AS min_change_dts, max(LH_SRC_CHANGE_DTS) AS max_change_dts
     FROM {cfg.catalog}.stage_salesforce.customers

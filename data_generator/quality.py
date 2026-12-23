@@ -37,13 +37,13 @@ def _pick(rng: np.random.Generator, df: pd.DataFrame, n: int, exclude: set[int] 
 
 
 def inject_row_issues(entity: str, df: pd.DataFrame, rng: np.random.Generator,
-                      load_type: str, load_date: str) -> tuple[pd.DataFrame, list[Issue]]:
-    """Return a copy of df with a small, known set of dirty rows."""
+                      load_type: str, load_date: str, baseline: bool = False) -> tuple[pd.DataFrame, list[Issue]]:
+    """Return a copy of df with a small, known set of dirty rows (more of them in the baseline delivery)."""
     if df.empty:
         return df, []
     df = df.copy()
     issues: list[Issue] = []
-    full = load_type == "full"
+    full = baseline
 
     def log(issue: str, rows: int, handling: str) -> None:
         issues.append(Issue(entity, load_type, load_date, issue, rows, handling))

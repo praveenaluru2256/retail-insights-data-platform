@@ -1,10 +1,10 @@
 """Phase 4.3 - load new valid landing files into the Stage tables.
 
-Per object, in delivery order (load_date, full before incremental), into
+Per object, in delivery order (load_date), into
 stage_<system_of_record>.<object>:
 
     landing file ──► read as delivered (every business value as STRING)
-                 ──► column standard (UPPER CASE names) + the 12 LH columns (LH_DELIVERY_MODE = the table's mode)
+                 ──► column standard (UPPER CASE names) + the 11 LH columns (LH_DELIVERY_MODE = the table's mode)
                  ──► APPEND under the run's batch id (LH_BATCH_ID)
                  ──► execution_log row per file (batch_id, counts, watermark), object_state advanced
 
@@ -108,7 +108,7 @@ def read_as_delivered(spark: "SparkSession", path: str, fmt: str) -> "DataFrame"
 def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, delivery_mode: str,
                    business_columns: list[str], row_offset: int = 0,
                    source_file: LandingFile | None = None) -> "DataFrame":
-    """Return the stage layout: 12 LH columns first, then business columns (missing ones NULL).
+    """Return the stage layout: 11 LH columns first, then business columns (missing ones NULL).
 
     LH values are derived from the raw source columns (cdc_op, cdc_ts, updated_at) before the
     business column standard renames / drops them (see stage.stage_business_columns). Source column
@@ -136,7 +136,6 @@ def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, deliver
         F.lit(delivery_mode).alias("LH_DELIVERY_MODE"),
         F.lit(f.raw_rel_path if f else None).cast("string").alias("LH_SOURCE_FILE_PATH"),
         F.lit(f.load_date if f else None).cast("date").alias("LH_LOAD_DATE"),
-        F.lit((f.load_type or "").upper() or None if f else None).cast("string").alias("LH_LOAD_TYPE"),
         F.current_timestamp().alias("LH_LOADED_DTS"),
     ]
     def business(col: str):

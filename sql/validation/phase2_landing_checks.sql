@@ -12,16 +12,16 @@ LIST '/Volumes/retail_insights/landing/raw_files/raw/retail_pos/';
 --    Expected: suppliers 40 | products 300 | stores 25 | customers 2005 | promotions 24
 --              orders 12010 | order_items 27271 | payments 12000 | returns 1238 | inventory 7500
 --    (customers +5 and orders +10 are deliberate duplicate rows for Silver to remove)
-SELECT 'suppliers'   AS entity, count(*) AS row_count FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/suppliers/load_type=full/',   format => 'csv', header => true)
-UNION ALL SELECT 'products',    count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/products/load_type=full/',    format => 'json')
-UNION ALL SELECT 'stores',      count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/stores/load_type=full/',      format => 'csv', header => true)
-UNION ALL SELECT 'customers',   count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/customers/load_type=full/',   format => 'csv', header => true)
-UNION ALL SELECT 'promotions',  count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/promotions/load_type=full/',  format => 'json')
-UNION ALL SELECT 'orders',      count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/orders/load_type=full/',      format => 'parquet')
-UNION ALL SELECT 'order_items', count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/order_items/load_type=full/', format => 'parquet')
-UNION ALL SELECT 'payments',    count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/payments/load_type=full/',    format => 'csv', header => true)
-UNION ALL SELECT 'returns',     count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/returns/load_type=full/',     format => 'json')
-UNION ALL SELECT 'inventory',   count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/inventory/load_type=full/',   format => 'csv', header => true)
+SELECT 'suppliers'   AS entity, count(*) AS row_count FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/suppliers/load_type=incremental/load_date=2025-12-31/',   format => 'csv', header => true)
+UNION ALL SELECT 'products',    count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/products/load_type=incremental/load_date=2025-12-31/',    format => 'json')
+UNION ALL SELECT 'stores',      count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/stores/load_type=incremental/load_date=2025-12-31/',      format => 'csv', header => true)
+UNION ALL SELECT 'customers',   count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/customers/load_type=incremental/load_date=2025-12-31/',   format => 'csv', header => true)
+UNION ALL SELECT 'promotions',  count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/promotions/load_type=incremental/load_date=2025-12-31/',  format => 'json')
+UNION ALL SELECT 'orders',      count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/orders/load_type=incremental/load_date=2025-12-31/',      format => 'parquet')
+UNION ALL SELECT 'order_items', count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/order_items/load_type=incremental/load_date=2025-12-31/', format => 'parquet')
+UNION ALL SELECT 'payments',    count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/payments/load_type=incremental/load_date=2025-12-31/',    format => 'csv', header => true)
+UNION ALL SELECT 'returns',     count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/returns/load_type=incremental/load_date=2025-12-31/',     format => 'json')
+UNION ALL SELECT 'inventory',   count(*) FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/inventory/load_type=incremental/load_date=2025-12-31/',   format => 'csv', header => true)
 ORDER BY entity;
 
 -- 3. CDC operations per day for orders
@@ -44,6 +44,6 @@ ORDER BY load_date, cdc_op;
 
 -- 5. Peek at the dirty rows Silver will need to fix (Phase 5)
 SELECT customer_id, email, signup_date
-FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/customers/load_type=full/', format => 'csv', header => true)
+FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/customers/load_type=incremental/load_date=2025-12-31/', format => 'csv', header => true)
 WHERE email IS NULL OR email <> lower(trim(email)) OR signup_date LIKE '%/%'
 ORDER BY customer_id;

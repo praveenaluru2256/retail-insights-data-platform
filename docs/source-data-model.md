@@ -30,10 +30,13 @@ customers 1──* orders 1──* order_items *──1 products              �
 
 ## File conventions
 
-| Item | Full load | Incremental |
+Every delivery is **incremental** and lands in `load_type=incremental/`; there is no `load_type=full` folder.
+The first delivery (the baseline) simply holds every row.
+
+| Item | Baseline delivery (first incremental) | Daily incremental |
 |---|---|---|
-| Path | `load_type=full/load_date=2025-12-31/` | `load_type=incremental/load_date=2026-01-0N/` |
-| Content | snapshot of all rows as of 2025-12-31 | only rows that changed that day |
+| Path | `load_type=incremental/load_date=2025-12-31/` | `load_type=incremental/load_date=2026-01-0N/` |
+| Content | all rows as of 2025-12-31 | only rows that changed that day |
 | CDC columns | none | `cdc_op` (`I` / `U` / `D`) and `cdc_ts` |
 | Update rows | – | full after-image of the row |
 | Delete rows | – | last known image of the row |

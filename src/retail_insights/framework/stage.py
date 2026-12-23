@@ -1,7 +1,7 @@
 """Stage layer definitions: LH columns, delivery modes and stage table DDL.
 
 Stage = one table per object in a schema per system of record (stage_salesforce.customers,
-stage_oracle_xstore.orders, ...). Each table has ONE delivery mode (FULL_SNAPSHOT or INCREMENTAL).
+stage_oracle_xstore.orders, ...). Every table is INCREMENTAL (load_type=incremental deliveries only).
 Layout: a fixed set of LH (lineage / housekeeping) columns FIRST, followed by the business columns
 exactly as delivered (STRING, source order).
 New source columns (schema drift) are appended at the end, so the LH block never moves.
@@ -18,19 +18,20 @@ from .schema_evolution import ColumnSpec
 
 
 class DeliveryMode:
-    """One delivery mode per stage table (metadata.object_config.delivery_mode)."""
+    """Delivery mode of every stage table (metadata.object_config.delivery_mode).
 
-    FULL_SNAPSHOT = "FULL_SNAPSHOT"  # every delivery is the complete data set; it replaces the table
-    INCREMENTAL = "INCREMENTAL"      # initial full baseline, then only new / changed / deleted rows (CDC)
-    ALL = (FULL_SNAPSHOT, INCREMENTAL)
-    ALIASES = {"FULL": FULL_SNAPSHOT, "SNAPSHOT": FULL_SNAPSHOT,
-               "CDC": INCREMENTAL, "DELTA": INCREMENTAL}
-    # load_type folders each mode accepts
-    ACCEPTED_LOAD_TYPES = {FULL_SNAPSHOT: ("full",), INCREMENTAL: ("full", "incremental")}
+    All sources deliver INCREMENTAL files into raw/.../load_type=incremental/: the first delivery
+    (baseline) holds every row, later ones only new / changed / deleted rows (CDC). Rows accumulate.
+    """
+
+    INCREMENTAL = "INCREMENTAL"
+    ALL = (INCREMENTAL,)
+    ALIASES = {"CDC": INCREMENTAL, "DELTA": INCREMENTAL}
+    LOAD_TYPE = "incremental"        # the only landing load_type folder
 
 
 def table_delivery_mode(obj: ObjectConfig) -> str:
-    """The table's single delivery mode (aliases normalised, unknown values rejected)."""
+    """The table's delivery mode (aliases normalised, unknown values rejected)."""
     mode = (obj.delivery_mode or DeliveryMode.INCREMENTAL).strip().upper()
     mode = DeliveryMode.ALIASES.get(mode, mode)
     if mode not in DeliveryMode.ALL:
@@ -39,19 +40,11 @@ def table_delivery_mode(obj: ObjectConfig) -> str:
     return mode
 
 
-def accepts_load_type(obj: ObjectConfig, load_type: str | None) -> bool:
-    return (load_type or "").lower() in DeliveryMode.ACCEPTED_LOAD_TYPES[table_delivery_mode(obj)]
-
-
 def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
-    """lh_delivery_mode for a file: always the table's mode (one mode per table).
-
-    INCREMENTAL tables accept their initial / re-baseline full file as well as incremental files;
-    FULL_SNAPSHOT tables accept only full files.
-    """
+    """LH_DELIVERY_MODE for a file: the table's mode. Only load_type=incremental files are loaded."""
     mode = table_delivery_mode(obj)
-    if not accepts_load_type(obj, load_type):
-        raise ValueError(f"{obj.object_name}: load_type={load_type} file cannot be loaded into a {mode} table")
+    if (load_type or "").lower() != DeliveryMode.LOAD_TYPE:
+        raise ValueError(f"{obj.object_name}: load_type={load_type} is not supported (only load_type=incremental)")
     return mode
 
 
@@ -65,11 +58,10 @@ LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("LH_SOURCE_FILE_NAME", "STRING", "Source feed (object) the row came from, e.g. customers, products, orders"),
     ColumnSpec("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
     ColumnSpec("LH_DELETE_FLAG", "BOOLEAN", "false by default; true when the source deleted the record"),
-    ColumnSpec("LH_DELIVERY_MODE", "STRING", "Delivery mode of this table: FULL_SNAPSHOT or INCREMENTAL (one per table)"),
+    ColumnSpec("LH_DELIVERY_MODE", "STRING", "Delivery mode of the table: INCREMENTAL (every delivery is incremental; the first is the baseline)"),
     ColumnSpec("LH_SOURCE_FILE_PATH", "STRING", "Exact landing file the row came from, as raw/<source>/<object>/load_type=../load_date=../<file> "
                "(same as execution_log.source_file; kept after the file is archived)"),
     ColumnSpec("LH_LOAD_DATE", "DATE", "Delivery date of the source file (load_date folder)"),
-    ColumnSpec("LH_LOAD_TYPE", "STRING", "Load type of the source file: FULL or INCREMENTAL (an INCREMENTAL table starts with a FULL file)"),
     ColumnSpec("LH_LOADED_DTS", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
