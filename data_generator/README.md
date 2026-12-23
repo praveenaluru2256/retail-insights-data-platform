@@ -68,8 +68,3 @@ Files arrive one delivery at a time, as the source systems would send them (same
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 
-## Tests
-
-```bash
-pytest tests/test_data_generator.py -q
-```

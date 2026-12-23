@@ -105,7 +105,6 @@ Databricks Workflows email notifications on task failure (Phase 7).
 - `notebooks/metadata/01_framework_smoke_test.py` – runs success, replay, skip, failure-with-retries
   and recovery against a temporary object and asserts the results.
 - `sql/validation/phase3_metadata_checks.sql` – SQL checks.
-- `tests/test_framework.py` – unit tests with a fake Spark session.
 
 ## batch_log (Phase 4.3)
 

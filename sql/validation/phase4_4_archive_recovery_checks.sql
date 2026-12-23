@@ -1,7 +1,7 @@
 -- =============================================================
 -- phase4_4_archive_recovery_checks.sql
 -- Purpose : Validate Phase 4.4 - new deliveries as new batches, archiving, rerun and recovery
--- Where   : Databricks SQL Editor or notebooks/validation/run_sql_file.py
+-- Where   : Databricks SQL Editor
 -- Expected values: day 8 (2026-01-08) = batch 10002; recovery drill on day 9 = 10003 + 10004.
 -- =============================================================
 

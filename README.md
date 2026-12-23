@@ -91,7 +91,6 @@ retail-insights-data-platform/
 │   └── retail_insights/
 │       ├── framework/       # reusable functions: config, watermark, CDC, logging
 │       ├── bronze/ silver/ gold/
-├── tests/                   # unit tests for framework functions
 ├── .env.example             # placeholder environment variables
 └── .gitignore
 ```
@@ -122,10 +121,9 @@ DDL run order for a fresh environment (all files are safe to re-run):
 | 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
 | 4 | `sql/stage/01_create_stage_tables.sql` | the 10 stage tables (or let `notebooks/stage/00_setup_stage_layer.py` create them) |
 
-Any SQL file can also be run statement by statement from Databricks with
-`notebooks/validation/run_sql_file.py` (widget `sql_file`, e.g. `sql/validation/phase3_metadata_checks.sql`).
+Validation files in `sql/validation/` run in the Databricks SQL Editor.
 After changing the stage column layout, regenerate the stage DDL:
-`python scripts/generate_stage_ddl.py --landing-root ./data` (a unit test fails if it is out of date).
+`python scripts/generate_stage_ddl.py --landing-root ./data`.
 
 ### Step 2 – Create the S3 bucket
 Follow [`docs/setup-s3.md`](docs/setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
@@ -184,7 +182,6 @@ Recovery rehearsal: `notebooks/stage/03_recovery_drill.py`.
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
-pytest -q
 ```
 
 ---
