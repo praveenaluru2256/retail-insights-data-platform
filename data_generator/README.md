@@ -37,9 +37,25 @@ data/
 └── retail_pos_deliveries.zip  (with --zip)
 ```
 
-One day at a time: `notebooks/landing/put_delivery_s3` (Databricks) writes that day's files straight into
-`s3://<bucket>/raw/<system>/` (day 0 = baseline 2025-12-31, day 9 = 2026-01-09). Locally,
+One day at a time: `notebooks/landing/put_delivery_s3` (Databricks) writes that day's files into
+`s3://<bucket>/raw/<system>/` and the landing volume (day 0 = baseline 2025-12-31, day 9 = 2026-01-09). Locally,
 `python -m data_generator.delivery --day N` builds the same day as a zip.
+
+### Delivered file layout (`source_layout.py`)
+
+A delivered file has **exactly the stage table's business columns** – same names, same order – and nothing else:
+
+| Rule | Example |
+|---|---|
+| File name `<object>_<YYYYMMDD>.<ext>` | `raw/salesforce/customers_20260113.csv` |
+| Column names UPPER CASE | `customer_id` → `CUSTOMER_ID` |
+| `SYSTEMMODIFIEDDATE` right before `LASTMODIFIEDDATE` | source change time / record last-modified time |
+| No LH columns | Stage adds `LH_*` |
+| No CDC columns, no `loyalty_tier` | `cdc_op`, `cdc_ts` stay inside the simulator |
+| Deleted records not delivered | deletes are handled in a later layer |
+
+The simulator keeps its internal columns (`updated_at`, `cdc_op`, …) so the generated history and the random seed
+are unchanged; the conversion happens only when a day is packaged (`build_delivery`).
 
 ## How the code is organised
 

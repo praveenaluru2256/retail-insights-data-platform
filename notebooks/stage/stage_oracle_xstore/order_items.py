@@ -8,7 +8,7 @@
 # MAGIC
 # MAGIC | Step | What |
 # MAGIC |---|---|
-# MAGIC | 1. Read source | `raw/oracle_xstore/order_items.parquet` in the landing volume (written by `put_delivery_s3`) |
+# MAGIC | 1. Read source | each waiting file `raw/oracle_xstore/order_items_<YYYYMMDD>.parquet` (oldest first) – columns = the table's business columns |
 # MAGIC | 2. Load | `get_increment_stage`: rows with `LASTMODIFIEDDATE` > watermark → insert into stage; new watermark → `object_state` |
 # MAGIC | 3. Archive | the file moves to `archive/oracle_xstore/YYYY/MM/DD/` |
 # MAGIC
@@ -21,10 +21,11 @@ dbutils.widgets.text("run_date", "")                # processing date YYYY-MM-DD
 
 OBJECT_NAME  = "order_items"
 TARGET_TABLE = "retail_insights.stage_oracle_xstore.order_items"
-SOURCE_FILE  = "raw/oracle_xstore/order_items.parquet"
+SOURCE_FILES = ["raw/oracle_xstore/order_items_*.parquet", "raw/oracle_xstore/order_items.parquet"]   # dated files (+ an older undated one)
 DELTA_COLUMN = "LASTMODIFIEDDATE"
 
 import datetime as dt
+import glob
 import os
 import sys
 
@@ -48,45 +49,38 @@ from retail_insights.macros import archive_file, archive_path, get_increment_sta
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 RUN_DATE = dt.date.fromisoformat(dbutils.widgets.get("run_date") or dt.date.today().isoformat())
-SOURCE_PATH = f"{cfg.landing_root}/{SOURCE_FILE}"
-print(f"{OBJECT_NAME}: {SOURCE_PATH} -> {TARGET_TABLE}  run_id={ctx.run_id}  run_date={RUN_DATE}")
+waiting = sorted({p for pattern in SOURCE_FILES for p in glob.glob(f"{cfg.landing_root}/{pattern}")},
+                 key=lambda p: (os.path.basename(p) != f"{OBJECT_NAME}.parquet", p))   # undated first, then by date
+print(f"{OBJECT_NAME} -> {TARGET_TABLE}  run_id={ctx.run_id}  run_date={RUN_DATE}")
+print(f"{len(waiting)} file(s) waiting:" + "".join(f"\n   {os.path.relpath(p, cfg.landing_root)}" for p in waiting))
+if not waiting:
+    dbutils.notebook.exit(f"No new file for {OBJECT_NAME} - nothing to load")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1. Read the source file
+# MAGIC ## Read → load new rows (delta column > watermark) → archive, one file at a time
 
 # COMMAND ----------
 
-if not os.path.exists(SOURCE_PATH):
-    dbutils.notebook.exit(f"No new file: {SOURCE_FILE} - nothing to load")
+for source_path in waiting:
+    # 1. read the source file
+    df = spark.read.parquet(source_path)
 
-df = spark.read.parquet(SOURCE_PATH)
-print(f"{df.count()} rows, columns: {df.columns}")
-display(df.limit(5))
+    # 2. insert rows with LASTMODIFIEDDATE > watermark, then move the watermark (object_state)
+    archive_rel = archive_path(cfg, source_path, RUN_DATE)      # where the file goes (= LH_SOURCE_FILE_PATH)
+    result = get_increment_stage(spark, df, object_name=OBJECT_NAME, target_table=TARGET_TABLE,
+                                 delta_column=DELTA_COLUMN, cfg=cfg, ctx=ctx,
+                                 source_file=archive_rel, run_date=RUN_DATE)
 
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 2. Load new rows into stage (delta column > watermark) and update the watermark
-
-# COMMAND ----------
-
-archive_rel = archive_path(cfg, SOURCE_PATH, RUN_DATE)     # where the file goes after the load (= LH_SOURCE_FILE_PATH)
-result = get_increment_stage(spark, df, object_name=OBJECT_NAME, target_table=TARGET_TABLE,
-                             delta_column=DELTA_COLUMN, cfg=cfg, ctx=ctx,
-                             source_file=archive_rel, run_date=RUN_DATE)
-for k, v in result.items():
-    print(f"{k:<17} {v}")
+    # 3. archive the source file
+    archive_file(cfg, source_path, archive_rel)
+    print(f"{os.path.basename(source_path)}: read={result['rows_read']} loaded={result['rows_loaded']} "
+          f"batch={result['batch_id']} watermark {result['watermark_before']} -> {result['watermark_after']} "
+          f"archived to {archive_rel}")
 
 # COMMAND ----------
 
-# MAGIC %md
-# MAGIC ## 3. Archive the source file
-
-# COMMAND ----------
-
-print("archived:", archive_file(cfg, SOURCE_PATH, archive_rel))
 from pyspark.sql import functions as F  # noqa: E402
 
 display(spark.table(TARGET_TABLE).groupBy("LH_BATCH_ID")
