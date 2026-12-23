@@ -261,8 +261,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for the S3 ↔ volume copy and the ex
 ## Setup
 
 1. `notebooks/stage/get_increment_stage.py` (one notebook: prepare → file checks → incremental load → archive).
-2. Check with `sql/validation/phase4_1…phase4_3_*.sql` in the SQL Editor.
-3. New delivery: `put_delivery_s3` → `get_increment_stage`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
+2. New delivery: `put_delivery_s3` → `get_increment_stage`; check the "Batches so far" cell or `metadata.batch_log`.
 
 ## Troubleshooting
 
