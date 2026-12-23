@@ -5,7 +5,7 @@
 | Step | Notebook | What happens |
 |---|---|---|
 | 1 | `notebooks/landing/put_delivery_s3` | applies the volume's `archive/` + `error/` moves to S3 (catch-up), then generates the next day → `s3://<bucket>/raw/<system>/<object>.<ext>` **and** volume `raw/<system>/<object>.<ext>` |
-| 2 | `notebooks/stage/run_stage` (models) | reads volume `raw/` only; file checks; load (new batch); `archive/` + `error/` moves in the volume |
+| 2 | `notebooks/stage/<schema>/<table>` (one per table) | reads its volume `raw/` file; loads new rows (delta column > watermark); moves the file to `archive/` in the volume |
 
 Stage never talks to S3: the volume already has the delivery, and S3 is brought in step by the next
 `put_delivery_s3` run, so S3 `raw/` only holds deliveries that are not loaded yet.
@@ -59,7 +59,7 @@ s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/lan
 | `adyen` | payments.csv |
 | `manhattan_wms` | inventory.csv |
 
-Dates in `archive/` and `error/` are the **processing date** (`run_date` of `run_stage` / the model). File names
+Dates in `archive/` and `error/` are the **processing date** (`run_date` of the stage notebook). File names
 carry no date; a second file with the same name on the same day gets a time suffix (`customers_143005.csv`).
 
 ## Why a copy and not an external location

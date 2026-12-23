@@ -4,20 +4,23 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # 00 – Set up the metadata framework
+# MAGIC # 00 – One-time setup: metadata tables and stage tables
 # MAGIC
-# MAGIC Creates the five metadata tables in `retail_insights.metadata` and registers the 10 source objects.
+# MAGIC Runs the DDL scripts once (all are safe to re-run: `IF NOT EXISTS` / `MERGE`).
 # MAGIC
 # MAGIC | Step | Script |
 # MAGIC |---|---|
-# MAGIC | Create tables | `sql/metadata/01_create_metadata_tables.sql` |
-# MAGIC | Seed `object_config` + initialise `object_state` | `sql/metadata/02_seed_object_config.sql` |
+# MAGIC | 1. Metadata tables | `sql/metadata/01_create_metadata_tables.sql` (+ columns added since, for older deployments) |
+# MAGIC | 2. Register the 10 source objects | `sql/metadata/02_seed_object_config.sql` |
+# MAGIC | 3. Stage tables | `sql/stage/<schema>/<table>.sql` (10 files, one per table) |
 # MAGIC
-# MAGIC **Run from:** the Databricks Git folder (so the SQL files and `src/` are available).
-# MAGIC **Compute:** Serverless. **Safe to re-run:** yes.
+# MAGIC Run it again only after changing a DDL script. Daily loads run the table notebooks in `notebooks/stage/<schema>/`.
+# MAGIC
+# MAGIC **Run from:** the Databricks Git folder. **Compute:** Serverless.
 
 # COMMAND ----------
 
+import glob
 import os
 import sys
 
@@ -39,7 +42,10 @@ if os.path.join(REPO_ROOT, "src") not in sys.path:
 for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("retail_insights.")]:
     del sys.modules[_m]
 
-from retail_insights.framework import FrameworkConfig, run_sql_file  # noqa: E402
+from retail_insights.framework import FrameworkConfig, ensure_batch_log, ensure_columns, run_sql_file  # noqa: E402
+from retail_insights.framework.schema_evolution import (  # noqa: E402
+    EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, OBJECT_STATE_V2_COLUMNS, sync_column_comments,
+)
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print(f"repo root : {REPO_ROOT}")
@@ -47,10 +53,33 @@ print(f"catalog   : {cfg.catalog}.{cfg.metadata_schema}")
 
 # COMMAND ----------
 
-for script in ("01_create_metadata_tables.sql", "02_seed_object_config.sql"):
-    print(f"Running {script}")
-    n = run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", script))
-    print(f"  -> {n} statement(s) OK\n")
+# MAGIC %md
+# MAGIC ## 1–2. Metadata tables and object registration
+
+# COMMAND ----------
+
+run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "01_create_metadata_tables.sql"))
+# Columns added after the first release (watermark epoch, batch id, ...) - added in place on older deployments
+for table, cols in (("object_config", OBJECT_CONFIG_V2_COLUMNS), ("execution_log", EXECUTION_LOG_V2_COLUMNS),
+                    ("object_state", OBJECT_STATE_V2_COLUMNS)):
+    if added := ensure_columns(spark, cfg.table(table), cols):
+        print(f"  {table}: added {added}")
+    sync_column_comments(spark, cfg.table(table), cols)
+ensure_batch_log(spark, cfg)
+run_sql_file(spark, os.path.join(REPO_ROOT, "sql", "metadata", "02_seed_object_config.sql"))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 3. Stage tables (one DDL file per table)
+
+# COMMAND ----------
+
+for ddl in sorted(glob.glob(os.path.join(REPO_ROOT, "sql", "stage", "*", "*.sql"))):
+    schema = os.path.basename(os.path.dirname(ddl))
+    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {cfg.catalog}.{schema}")
+    run_sql_file(spark, ddl, verbose=False)
+    print(f"  {os.path.relpath(ddl, REPO_ROOT)}")
 
 # COMMAND ----------
 
@@ -60,18 +89,17 @@ for script in ("01_create_metadata_tables.sql", "02_seed_object_config.sql"):
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT table_name, comment
+    SELECT table_schema, table_name, comment
     FROM {cfg.catalog}.information_schema.tables
-    WHERE table_schema = '{cfg.metadata_schema}'
-    ORDER BY table_name
+    WHERE table_schema = '{cfg.metadata_schema}' OR table_schema LIKE 'stage\\_%'
+    ORDER BY table_schema, table_name
 """))
 
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT c.object_id, c.object_name, c.source_format, c.primary_keys, c.load_order,
-           c.bronze_table, c.gold_table, c.gold_scd_type, c.file_name_regex,
-           s.last_status, s.consecutive_failures
+    SELECT c.object_id, c.object_name, c.stage_table, c.source_format, c.watermark_column,
+           s.last_watermark_epoch, timestamp_seconds(s.last_watermark_epoch) AS last_watermark_ts, s.last_status
     FROM {cfg.table('object_config')} c
     JOIN {cfg.table('object_state')} s USING (object_id)
     ORDER BY c.load_order, c.object_id

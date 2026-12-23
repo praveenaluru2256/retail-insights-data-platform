@@ -81,7 +81,7 @@ retail-insights-data-platform/
 ├── notebooks/
 │   ├── landing/             # put_delivery_s3 (S3 + volume), setup_aws_secret
 │   ├── metadata/            # 00_setup_metadata_framework
-│   └── stage/               # run_stage (runner), _bootstrap, models/<schema>/<table> (one per table)
+│   └── stage/<schema>/      # one notebook per stage table, e.g. stage_salesforce/customers.py
 ├── powerbi/                 # semantic model notes, DAX measures, report screenshots
 ├── sql/
 │   ├── setup/               # catalog, schemas (incl. 8 stage_<system> schemas), volume
@@ -121,8 +121,8 @@ DDL run order for a fresh environment (all files are safe to re-run):
 | 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
 | 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file (each model runs its own file, so this is optional) |
 
-To change a stage table's layout, edit its DDL file and run its model with `full_refresh = true`
-(drop, recreate, reload from `archive/`). New source columns are added automatically.
+Creating tables is a one-time step: `notebooks/metadata/00_setup_metadata_framework` runs all of these scripts.
+Run it again only after changing a DDL script. New source columns are added to a stage table automatically.
 
 ### Step 2 – Create the S3 bucket
 Follow [`docs/setup-s3.md`](docs/setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
@@ -151,20 +151,21 @@ See [`data_generator/README.md`](data_generator/README.md) and [`docs/s3-volume-
 ### Step 5 – Create the metadata framework
 In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`.
 
-### Step 6 – Stage layer: one model per table (Phase 4)
-Built like dbt models and macros:
+### Step 6 – Stage layer: one notebook per table (Phase 4)
+Each stage table has its own notebook, e.g. `notebooks/stage/stage_salesforce/customers.py`:
 
-| dbt | This project |
-|---|---|
-| model `models/stg_customers.sql` | `notebooks/stage/models/stage_salesforce/customers.py` + `sql/stage/stage_salesforce/customers.sql` |
-| macro | `get_increment_stage(spark, "customers")` in `src/retail_insights/macros/stage.py` |
-| `{{ config() }}` | `metadata.object_config` row (keys, format, delta column, excluded columns) |
-| `is_incremental()` | new files only + `epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch` |
-| `dbt run --select stage` | `notebooks/stage/run_stage` (`objects` = all or a list) |
-| `--full-refresh` | `full_refresh = true` |
+```python
+df = spark.read.option("header", True).csv(SOURCE_PATH)              # 1. read the source file
+result = get_increment_stage(spark, df, object_name="customers",       # 2. insert rows with
+             target_table="retail_insights.stage_salesforce.customers", #    LASTMODIFIEDDATE > watermark,
+             delta_column="LASTMODIFIEDDATE", ...)                      #    update object_state
+archive_file(cfg, SOURCE_PATH, archive_rel)                             # 3. move the file to archive/
+```
 
-Each model: creates its table from its DDL file, checks its landing files (bad → `error/<system>/YYYY/MM/DD/`),
-loads new rows with DataFrames under the run's 5-digit batch and archives the files. See [`docs/stage-layer.md`](docs/stage-layer.md).
+`get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it reads the
+watermark from `metadata.object_state.last_watermark_epoch`, adds the LH columns, keeps only rows whose delta
+column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the new
+watermark. See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
 All in Databricks:
@@ -173,9 +174,9 @@ All in Databricks:
    `notebooks/landing/setup_aws_secret` (hidden prompts → secret scope `aws`). See [`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
 1. `notebooks/landing/put_delivery_s3` → generates the next day into `s3://<bucket>/raw/<system>/<object>.<ext>`
    and the same path in the volume `/Volumes/retail_insights/landing/raw_files/raw/...`.
-2. `notebooks/stage/run_stage` → runs the 10 models; each loads its new volume files under the run's batch and
-   moves them to `archive/<system>/YYYY/MM/DD/` (rejected ones to `error/`) in the volume. No S3 here.
-3. Check the result in the runner's last cells (batches, watermarks) or `metadata.batch_log`.
+2. Run the stage notebook of each table in `notebooks/stage/<schema>/` → each loads its new rows and moves its
+   file to `archive/<system>/YYYY/MM/DD/` in the volume. No S3 here.
+3. Check `metadata.object_state` (watermarks) and `metadata.batch_log`.
 4. The next `put_delivery_s3` first applies those archive/error moves to S3, then delivers the new day.
 
 ### Local development
