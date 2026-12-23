@@ -110,6 +110,15 @@ if DROP_LEGACY:
 summary = []
 for obj in objects:
     spec = stage_table_spec(cfg, obj)
+    if not RECREATE and spark.catalog.tableExists(spec.table) and \
+            (dropped := excluded_columns_present(spark, spec.table, obj)):
+        # Columns now in object_config.excluded_columns (e.g. customers.LOYALTY_TIER): drop them in place,
+        # before the layout check, so the table is not rebuilt. DROP COLUMN needs Delta column mapping;
+        # it is metadata-only, so loaded rows and their batches stay.
+        spark.sql(f"ALTER TABLE {spec.table} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
+                  f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
+        spark.sql(f"ALTER TABLE {spec.table} DROP COLUMNS ({', '.join(f'`{c}`' for c in dropped)})")
+        print(f"{spec.table}: dropped excluded column(s) {dropped} in place")
     if RECREATE:
         spark.sql(f"DROP TABLE IF EXISTS {spec.table}")
     elif spark.catalog.tableExists(spec.table) and (changed := layout_needs_rebuild(spark, spec.table, spec)):
@@ -117,13 +126,6 @@ for obj in objects:
         print(f"{spec.table}: {'; '.join(changed)} -> recreating (reloaded by 02_load_stage)")
         spark.sql(f"DROP TABLE {spec.table}")
     spark.sql(spec.create_ddl(obj))
-    # Columns now in object_config.excluded_columns (e.g. customers.LOYALTY_TIER): drop them in place.
-    # DROP COLUMN needs Delta column mapping; it is metadata-only, so loaded rows and batches stay.
-    if dropped := excluded_columns_present(spark, spec.table, obj):
-        spark.sql(f"ALTER TABLE {spec.table} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
-                  f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
-        spark.sql(f"ALTER TABLE {spec.table} DROP COLUMNS ({', '.join(f'`{c}`' for c in dropped)})")
-        print(f"{spec.table}: dropped excluded column(s) {dropped}")
     # Existing table + new source column (schema drift) -> add it, never drop anything
     drift = ensure_columns(spark, spec.table, spec.business_column_specs())
     # Keep LH column descriptions in sync with the code (metadata only)
