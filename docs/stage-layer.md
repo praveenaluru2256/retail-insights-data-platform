@@ -69,9 +69,9 @@ SCD2 `LH_EFFECTIVE_FROM_DTS`, `LH_EFFECTIVE_TO_DTS`, `LH_IS_CURRENT`.
 | 2nd | none | – (none created) | unchanged |
 | 3rd | 1 new customers file | 10002 | customers rows of 10001 kept + new rows with `LH_BATCH_ID = 10002` |
 
-To restart numbering in dev (next load = 10001), run `notebooks/stage/90_reset_stage_batches.py`
-with `confirm_reset = RESET`: it empties the stage tables (reloaded from landing), clears
-`batch_log` and blanks old `execution_log.batch_id` values for STAGE.
+Batch numbers are never reused. To restart numbering in dev, empty the stage tables and `metadata.batch_log`
+in the SQL Editor; the next `get_increment_stage` run reloads from `archive/` (use `through_load_date` to replay
+history in its original batches).
 
 ```sql
 SELECT LH_BATCH_ID, count(*) FROM retail_insights.stage_salesforce.customers GROUP BY LH_BATCH_ID ORDER BY 1;
@@ -156,7 +156,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 
 ## File checks before Stage (Phase 4.2)
 
-`notebooks/stage/01_validate_landing_files.py` (and `02_load_stage` itself) use `framework/landing.py`:
+`notebooks/stage/get_increment_stage.py` uses `framework/landing.py`:
 
 1. **Discover** – per object the files `raw/<system>/<object>.*`; plus files that belong to no configured
    object (unknown name, dated name, sub-folder, unknown system folder).
@@ -185,7 +185,7 @@ Expected result on the generated data (5 bad files):
 
 ## Loading Stage (Phase 4.3)
 
-`notebooks/stage/02_load_stage.py` uses `framework/stage_load.py`:
+`notebooks/stage/get_increment_stage.py` uses `framework/stage_load.py`:
 
 1. Runs the 4.2 file checks first (a bad file can never reach Stage).
 2. **Pending files** = valid files the table does not hold yet (no rows with their `LH_SOURCE_FILE_PATH`), in
@@ -245,7 +245,7 @@ volume archive/ + error/ ──sync mirror──► same moves in S3
 1. **New delivery** – the source drops files into `s3://…/raw/<system>/` (simulation:
    `python -m data_generator.delivery --day N`, unzip in CloudShell, `aws s3 cp raw s3://<bucket>/raw --recursive`).
 2. **Sync** – CloudShell `python3 s3_volume_sync.py sync` copies them into the volume (no zip upload).
-3. **Load** – `02_load_stage` loads every file in `raw/` under the next batch id; tables without new files are
+3. **Load** – `get_increment_stage` loads every file in `raw/` under the next batch id; tables without new files are
    skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
    identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). `s3_volume_sync.py mirror` repeats the move in S3.
@@ -253,19 +253,17 @@ volume archive/ + error/ ──sync mirror──► same moves in S3
 6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
    (`error_log` WARNING per attempt + CRITICAL, `notification_log`); the file **stays in `raw/`**, the object's
    later files wait, other objects carry on. A run that loads nothing releases its batch id.
-7. **Recovery** – fix or re-deliver the file and run `02_load_stage` again: it loads under the next batch id.
+7. **Recovery** – fix or re-deliver the file and run `get_increment_stage` again: it loads under the next batch id.
 8. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `archive/`; `through_load_date`
    replays history in its original batches.
 
-`notebooks/stage/03_recovery_drill.py` rehearses steps 6–7 (`mode = break`, load, `mode = restore`, load).
 See [s3-volume-sync.md](s3-volume-sync.md) for the sync script and the external-location design.
 
 ## Setup
 
-1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
-2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
-3. `notebooks/stage/02_load_stage.py`, then `sql/validation/phase4_3_stage_load_checks.sql`.
-4. New delivery: S3 `raw/<system>/` → `s3_volume_sync.py sync` → `02_load_stage.py` → `s3_volume_sync.py mirror`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
+1. `notebooks/stage/get_increment_stage.py` (one notebook: prepare → file checks → incremental load → archive).
+2. Check with `sql/validation/phase4_1…phase4_3_*.sql` in the SQL Editor.
+3. New delivery: S3 `raw/<system>/` → `s3_volume_sync.py sync` → `get_increment_stage` → `s3_volume_sync.py mirror`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
 
 ## Troubleshooting
 

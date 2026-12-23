@@ -6,7 +6,7 @@ location, so this script copies the bucket's layout into the Unity Catalog volum
 pipeline's file moves back to S3:
 
     raw/<system>/<object>.<ext>                   incoming files            S3 -> volume   (push)
-    archive/<system>/YYYY/MM/DD/<file>            loaded by 02_load_stage   volume -> S3   (mirror: aws s3 mv)
+    archive/<system>/YYYY/MM/DD/<file>            loaded by get_increment_stage volume -> S3   (mirror: aws s3 mv)
     error/<system>/YYYY/MM/DD/<file>              rejected by file checks   volume -> S3   (mirror: aws s3 mv)
 
 Commands

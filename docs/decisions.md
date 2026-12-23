@@ -62,7 +62,7 @@ public as a portfolio project once complete and reviewed.
 
 **Decision.** `loyalty_tier` is removed from the data model. `metadata.object_config.excluded_columns`
 (ARRAY<STRING>) lists source columns that are never loaded; customers has `[loyalty_tier]`. Stage drops them
-on load (they never reach bronze / silver / gold), and `00_setup_stage_layer` drops an excluded column from an
+on load (they never reach bronze / silver / gold), and `get_increment_stage` drops an excluded column from an
 existing stage table in place (Delta column mapping, metadata-only), so loaded rows and batches are kept.
 The data generator no longer produces the column; its random draw is kept so seeded deliveries stay identical
 to those already landed, minus that column.
