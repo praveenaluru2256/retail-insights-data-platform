@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from retail_insights.framework.config import FrameworkConfig, ObjectConfig, stage_schema_name  # noqa: E402
 from retail_insights.framework.stage import stage_table_spec  # noqa: E402
@@ -40,7 +41,7 @@ def seed_objects() -> list[ObjectConfig]:
         oid, name, system, fmt, mode = m.groups()
         objs.append(ObjectConfig(
             object_id=int(oid), object_name=name, source_system=system, source_format=fmt,
-            landing_subpath=f"raw/retail_pos/{name}", file_name_regex=rf"^{name}_(\d{{8}})\.{fmt}$",
+            landing_subpath=f"raw/{system.lower()}", file_name_regex=rf"^{name}\.{fmt}$",
             primary_keys=[], bronze_table=f"bronze.{name}", silver_table=f"silver.{name}", load_order=int(oid),
             is_active=True, max_retries=0, retry_delay_seconds=0, notify_on_failure=False, dq_enabled=True,
             delivery_mode=mode, stage_table=f"{stage_schema_name(system)}.{name}",
@@ -95,10 +96,19 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--landing-root", required=True, help="Folder with raw/retail_pos/<object>/... files")
+    ap.add_argument("--landing-root", required=True,
+                    help="Landing folder (raw/<system>/, archive/<system>/...) or a data_generator output folder")
     args = ap.parse_args()
+    root = Path(args.landing_root)
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(render(args.landing_root))
+    if (root / "deliveries").is_dir():                       # generator output -> lay it out as archive history
+        import tempfile
+
+        from data_generator.delivery import materialise_landing
+        with tempfile.TemporaryDirectory() as tmp:
+            OUT.write_text(render(str(materialise_landing(root, Path(tmp), include_bad=False))))
+    else:
+        OUT.write_text(render(str(root)))
     print(f"wrote {OUT.relative_to(ROOT)}")
 
 

@@ -1,7 +1,7 @@
 """Stage layer definitions: LH columns, delivery modes and stage table DDL.
 
 Stage = one table per object in a schema per system of record (stage_salesforce.customers,
-stage_oracle_xstore.orders, ...). Every table is INCREMENTAL (load_type=incremental deliveries only).
+stage_oracle_xstore.orders, ...). Every table is INCREMENTAL (files land in raw/<system>/<object>.<ext>).
 Layout: a fixed set of LH (lineage / housekeeping) columns FIRST, followed by the business columns
 exactly as delivered (STRING, source order).
 New source columns (schema drift) are appended at the end, so the LH block never moves.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 
 from .config import FrameworkConfig, ObjectConfig, stage_schema_name
@@ -20,7 +21,7 @@ from .schema_evolution import ColumnSpec
 class DeliveryMode:
     """Delivery mode of every stage table (metadata.object_config.delivery_mode).
 
-    All sources deliver INCREMENTAL files into raw/.../load_type=incremental/: the first delivery
+    All sources deliver INCREMENTAL files into raw/<system>/: the first delivery
     (baseline) holds every row, later ones only new / changed / deleted rows (CDC). Rows accumulate.
     """
 
@@ -148,18 +149,18 @@ def _columns_from_file(path: str, fmt: str) -> list[str]:
 
 
 def discover_business_columns(cfg: FrameworkConfig, obj: ObjectConfig, max_files: int = 50) -> list[str]:
-    """Union of columns across the object's landing files (raw/ and archive/), in first-seen source order.
+    """Union of columns across the object's files (raw/<system>/ and archive/<system>/), first-seen source order.
 
-    Only files whose extension matches the configured format are inspected, so a misnamed
-    file (e.g. orders_20260102.csv) cannot change the stage schema.
+    Only <object>.<format> files are inspected, so another object in the same system folder or a file in
+    the wrong format (e.g. orders.csv next to orders.parquet) cannot change the stage schema.
     """
-    root = obj.landing_path(cfg)
-    sub = obj.landing_subpath.split("/", 1)[1] if obj.landing_subpath.startswith("raw/") else obj.landing_subpath
-    archive = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{sub}"   # loaded files (Phase 4.4)
+    root = obj.landing_path(cfg)                                          # raw/<system>
+    archive = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{obj.landing_subpath.rstrip('/').split('/')[-1]}"
+    own = re.compile(rf"^{re.escape(obj.object_name)}(_\d{{6}}(_\d+)?)?\.{re.escape(obj.source_format)}$")
     files = [f for r in (root, archive) for f in _list_data_files(r)
-             if f.endswith(f".{obj.source_format}")][:max_files]
+             if own.match(os.path.basename(f))][:max_files]                 # only this object's files
     if not files:
-        raise FileNotFoundError(f"No {obj.source_format} files found under {root} or {archive}")
+        raise FileNotFoundError(f"No {obj.object_name}.{obj.source_format} files under {root} or {archive}")
     seen: dict[str, None] = {}
     for f in files:
         for col in _columns_from_file(f, obj.source_format):

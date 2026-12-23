@@ -1,24 +1,23 @@
--- Phase 4.2 validation: file checks and error/ routing
--- Run in the SQL editor (serverless) after 01_validate_landing_files with dry_run = false.
+-- Phase 4.2 validation: file checks and error/ routing (layout raw/<system>/<object>.<ext>, ADR-020)
+-- Run after 01_validate_landing_files (dry_run = false) or 02_load_stage.
 
--- 1. Files still in raw/ per object (good files only).
---    Expected: 65 files in total (70 delivered - 5 rejected).
-SELECT regexp_extract(path, 'raw/retail_pos/([a-z_]+)/', 1) AS object_name,
-       count(*)                                              AS files_in_raw
-FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/retail_pos/',
+-- 1. Files still waiting in raw/ per system folder (only valid <object>.<ext> files stay).
+SELECT split(replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/raw/', ''), '/')[0] AS system_folder,
+       collect_list(regexp_extract(path, '([^/]+)$', 1))                                    AS files
+FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/',
                 format => 'binaryFile', recursiveFileLookup => true)
 GROUP BY 1
 ORDER BY 1;
 
--- 2. Files now in error/. Expected: exactly the 5 bad files.
+-- 2. Files in error/<system>/YYYY/MM/DD/. Expected: the 5 bad files of the history.
 SELECT replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/', '') AS error_file, length AS bytes
 FROM read_files('/Volumes/retail_insights/landing/raw_files/error/',
                 format => 'binaryFile', recursiveFileLookup => true)
 ORDER BY 1;
 
--- 3. error_log: one row per failed check. Expected 5 rows:
---    customers FILE_CHECK_3, orders FILE_CHECK_7, payments FILE_CHECK_2,
---    returns FILE_CHECK_4, stores FILE_CHECK_8
+-- 3. error_log: one row per failed check, e.g. orders FILE_CHECK_2 (orders.csv), stores FILE_CHECK_3 (empty),
+--    unrecognised FILE_CHECK_1 (payment.csv, returns_20260105.json, customers_20260231.csv).
+--    History migrated from the old layout keeps its earlier codes.
 SELECT object_name, error_code, severity, source_file, error_message, run_id, created_at
 FROM retail_insights.metadata.error_log
 WHERE error_type = 'FILE_VALIDATION'

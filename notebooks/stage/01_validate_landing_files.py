@@ -4,25 +4,28 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # Phase 4.2 – Find landing files and run the 8 file checks
+# MAGIC # Phase 4.2 – Find landing files and run the file checks
 # MAGIC
 # MAGIC For every active object in `metadata.object_config`:
 # MAGIC
-# MAGIC 1. **Find** every file under `raw/retail_pos/<object>/load_type=incremental/load_date=…/`.
-# MAGIC 2. **Check** each file against the 8 file-level rules (name, entity, real date, date = folder,
-# MAGIC    load_date not in the future, load_type = incremental, format, not empty).
-# MAGIC 3. **Bad files** move to `error/<same sub-path>` and every failed rule is written to
-# MAGIC    `metadata.error_log` (`FILE_VALIDATION`, `FILE_CHECK_<n>`). One notification per object with rejects.
-# MAGIC 4. **Good files** stay in `raw/` for the Stage load (Phase 4.3).
+# MAGIC 1. **Find** the files waiting in `raw/<system>/` (e.g. `raw/salesforce/customers.csv`), plus files that belong to
+# MAGIC    no configured object (unknown name such as `payment.csv`, a dated name, a sub-folder or an unknown system folder).
+# MAGIC 2. **Check** each file: (1) name is `<object>.<ext>` for an object of that system folder, (2) extension = configured
+# MAGIC    format, (3) not empty.
+# MAGIC 3. **Bad files** move to `error/<system>/<YYYY>/<MM>/<DD>/` (processing date; a time suffix if the name is taken) and
+# MAGIC    every failed rule is written to `metadata.error_log` (`FILE_VALIDATION`, `FILE_CHECK_<n>`).
+# MAGIC 4. **Good files** stay in `raw/` for the Stage load (`02_load_stage`, which runs the same checks itself).
 # MAGIC
-# MAGIC `dry_run = true` (default) only reports. Set it to `false` to move files and write the logs.
-# MAGIC Safe to re-run: a moved file is no longer in `raw/`, so it is not checked or logged twice.
+# MAGIC `dry_run = true` (default) only reports.
 
 # COMMAND ----------
 
 dbutils.widgets.dropdown("dry_run", "true", ["true", "false"])
 dbutils.widgets.text("run_id", "{{job.run_id}}")
+dbutils.widgets.text("run_date", "")   # processing date YYYY-MM-DD (empty = today)
 DRY_RUN = dbutils.widgets.get("dry_run") == "true"
+import datetime as _dt
+RUN_DATE = _dt.date.fromisoformat(dbutils.widgets.get("run_date").strip() or _dt.date.today().isoformat())
 
 import os
 import sys
@@ -48,7 +51,7 @@ import yaml  # noqa: E402
 
 from retail_insights.framework import (  # noqa: E402
     FrameworkConfig, RunContext, load_object_configs, log_rejected_files, notify, s3_mirror_commands,
-    validate_object_files,
+    validate_object_files, validate_unrecognised_files,
 )
 
 CONFIG_PATH = os.path.join(REPO_ROOT, "config", "environments", "dev.yaml")
@@ -66,8 +69,16 @@ print(f"run_id={ctx.run_id}  dry_run={DRY_RUN}  landing_root={cfg.landing_root}"
 # COMMAND ----------
 
 summary, rejected_rows, s3_commands = [], [], []
-for obj in load_object_configs(spark, cfg):
-    res = validate_object_files(cfg, obj, move_rejected=not DRY_RUN)
+objects = load_object_configs(spark, cfg)
+unknown = validate_unrecognised_files(cfg, objects, move_rejected=not DRY_RUN, run_date=RUN_DATE)
+if not DRY_RUN and unknown.rejected:
+    log_rejected_files(spark, cfg, ctx, None, unknown)
+    s3_commands += s3_mirror_commands(cfg, BUCKET, unknown)
+for f in unknown.rejected:
+    rejected_rows.append(("(unrecognised)", f.rel_path, "1", f.failures[0].message,
+                          "moved to error/" if f.rel_path in unknown.moved else "dry run - not moved"))
+for obj in objects:
+    res = validate_object_files(cfg, obj, move_rejected=not DRY_RUN, run_date=RUN_DATE)
     logged = 0
     if not DRY_RUN and res.rejected:
         logged = log_rejected_files(spark, cfg, ctx, obj, res)
@@ -86,7 +97,7 @@ for obj in load_object_configs(spark, cfg):
 display(spark.createDataFrame(summary, "object_id INT, object_name STRING, files_found INT, valid INT, "
                                        "rejected INT, error_log_rows INT"))
 print(f"TOTAL files={sum(r[2] for r in summary)} valid={sum(r[3] for r in summary)} "
-      f"rejected={sum(r[4] for r in summary)}")
+      f"rejected={sum(r[4] for r in summary)}  unrecognised={len(unknown.rejected)}")
 
 # COMMAND ----------
 
@@ -106,8 +117,8 @@ else:
 # MAGIC %md
 # MAGIC ## 4. Keep S3 in step
 # MAGIC
-# MAGIC Free Edition cannot write to S3, so the same moves are applied in S3 with these commands
-# MAGIC (AWS CloudShell is free). They contain only bucket paths, no credentials.
+# MAGIC Free Edition cannot write to S3: `scripts/s3_volume_sync.py mirror` (CloudShell) applies these moves in S3.
+# MAGIC The commands are printed for reference (bucket paths only, no credentials).
 
 # COMMAND ----------
 

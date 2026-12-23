@@ -35,8 +35,9 @@ def test_seed_assigns_a_system_of_record_per_object():
 
 def obj(name: str, **kw) -> ObjectConfig:
     fmt = ENTITY_FORMATS[name]
-    base = dict(object_id=1, object_name=name, source_system="retail_pos", source_format=fmt,
-                landing_subpath=f"raw/retail_pos/{name}", file_name_regex=rf"^{name}_(\d{{8}})\.{fmt}$",
+    from data_generator.settings import ENTITY_SYSTEMS
+    base = dict(object_id=1, object_name=name, source_system=ENTITY_SYSTEMS[name].upper(), source_format=fmt,
+                landing_subpath=f"raw/{ENTITY_SYSTEMS[name]}", file_name_regex=rf"^{name}\.{fmt}$",
                 primary_keys=["id"], bronze_table=f"bronze.{name}", silver_table=f"silver.{name}",
                 load_order=10, is_active=True, max_retries=0, retry_delay_seconds=0,
                 notify_on_failure=False, dq_enabled=True)
@@ -46,10 +47,12 @@ def obj(name: str, **kw) -> ObjectConfig:
 
 @pytest.fixture(scope="module")
 def landing(tmp_path_factory) -> FrameworkConfig:
-    root = tmp_path_factory.mktemp("landing")
+    from data_generator.delivery import materialise_landing
+    gen, root = tmp_path_factory.mktemp("gen"), tmp_path_factory.mktemp("landing")
     s = GeneratorSettings(n_customers=150, n_products=40, n_stores=5, n_suppliers=8, n_promotions=6,
                           n_history_orders=300, incremental_days=3)
-    generate(s, root)
+    generate(s, gen)
+    materialise_landing(gen, root)        # archive/<system>/YYYY/MM/DD/... + error/ (bad files)
     return FrameworkConfig(landing_root=str(root))
 
 
@@ -101,7 +104,7 @@ def test_object_config_defaults_for_rows_written_before_phase_4():
     row = dict(obj("orders").__dict__, delivery_mode=None, stage_table=None, change_ts_columns=None)
     o = ObjectConfig.from_row(row)
     assert (o.delivery_mode, o.stage_table, o.change_ts_columns) == \
-        ("INCREMENTAL", "stage_retail_pos.orders", ["cdc_ts", "updated_at"])
+        ("INCREMENTAL", "stage_oracle_xstore.orders", ["cdc_ts", "updated_at"])
 
 
 @pytest.mark.parametrize("name", sorted(ENTITY_FORMATS))
@@ -114,7 +117,8 @@ def test_business_columns_discovered_in_source_order_including_cdc_columns(landi
     assert not any(c.startswith("lh_") for c in cols)
 
 
-def test_misnamed_csv_in_orders_folder_does_not_change_parquet_schema(landing):
+def test_orders_csv_in_the_same_system_folder_does_not_change_parquet_schema(landing):
+    """orders.csv (wrong format, bad file) and returns.json share oracle_xstore/ - only orders.parquet counts."""
     cols = discover_business_columns(landing, obj("orders"))
     assert cols[:3] == ["order_id", "customer_id", "store_id"]
 

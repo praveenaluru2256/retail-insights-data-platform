@@ -65,5 +65,8 @@ def test_delivery_zip_contains_only_that_day(tmp_path):
     from data_generator.delivery import build_delivery
     zip_path, csv_path, files = build_delivery(1, tmp_path)
     names = zipfile.ZipFile(zip_path).namelist()
-    assert names and all("load_type=incremental/load_date=2026-01-01/" in n for n in names)
+    assert names and all(n.startswith("raw/") and n.count("/") == 2 for n in names)     # raw/<system>/<object>.<ext>
+    assert "raw/salesforce/customers.csv" in names
     assert len(names) == len(files) and csv_path.exists()
+    base = build_delivery(0, tmp_path / "b")[2]                                       # day 0 = baseline
+    assert len(base) == 10

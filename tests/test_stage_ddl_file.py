@@ -17,9 +17,11 @@ def test_stage_ddl_file_is_up_to_date(tmp_path):
     from data_generator.generate import generate
     from data_generator.settings import GeneratorSettings
 
+    from data_generator.delivery import materialise_landing
+
     generate(GeneratorSettings(n_customers=80, n_products=30, n_stores=4, n_suppliers=6, n_promotions=5,
-                               n_history_orders=150, incremental_days=2), tmp_path)
-    expected = _generator().render(str(tmp_path))
+                               n_history_orders=150, incremental_days=2), tmp_path / "gen")
+    expected = _generator().render(str(materialise_landing(tmp_path / "gen", tmp_path / "landing", include_bad=False)))
     actual = (ROOT / "sql" / "stage" / "01_create_stage_tables.sql").read_text()
     assert actual == expected, "Run: python scripts/generate_stage_ddl.py --landing-root <generated data>"
 

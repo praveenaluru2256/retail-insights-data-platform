@@ -4,26 +4,33 @@
 # environment_version = "6"
 # ///
 # MAGIC %md
-# MAGIC # Phase 4.3 – Load landing files into Stage
+# MAGIC # Phase 4.3/4.4 – Load landing files into Stage
 # MAGIC
-# MAGIC For every active object, in `load_order`, into `stage_<system_of_record>.<object>`
-# MAGIC (e.g. `stage_salesforce.customers`, `stage_oracle_xstore.orders`):
+# MAGIC Source = the S3 bucket, mirrored file-for-file into the volume by `scripts/s3_volume_sync.py` (CloudShell):
 # MAGIC
-# MAGIC 1. **File checks** (Phase 4.2) run first, so a bad file can never reach Stage.
-# MAGIC 2. **Pending files** = valid files the stage table does not hold yet (no rows with that `LH_SOURCE_FILE_PATH`):
-# MAGIC    new files in `raw/`, or files in `archive/` after a rebuild / reset (catch-up). An empty stage table is
-# MAGIC    rebuilt from every valid file. `through_load_date` (optional) replays history up to that delivery date only.
+# MAGIC ```
+# MAGIC raw/<system>/<object>.<ext>                         raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet
+# MAGIC archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext>    loaded (processing date = run_date)
+# MAGIC error/<system>/<YYYY>/<MM>/<DD>/<file>              rejected
+# MAGIC ```
+# MAGIC
+# MAGIC For every active object, in `load_order`, into `stage_<system_of_record>.<object>`:
+# MAGIC
+# MAGIC 1. **File checks** first: a file must be `<object>.<ext>` for an object of that system folder, in the configured
+# MAGIC    format and not empty. Anything else (also unknown names like `payment.csv`) → `error/` + `metadata.error_log`.
+# MAGIC 2. **Pending files** = every file in `raw/`, plus – after a rebuild / reset – archived files the table does not hold
+# MAGIC    yet (`LH_SOURCE_FILE_PATH`). `through_load_date` (optional) replays archived history up to that date only.
 # MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 11 **LH columns first** (all column names UPPER CASE).
-# MAGIC 4. **Every table is `INCREMENTAL`**: deliveries land in `load_type=incremental/` only; the first one is the baseline.
+# MAGIC    `LH_SOURCE_FILE_PATH` = the file's archive path, `LH_LOAD_DATE` = the processing date.
+# MAGIC 4. **Every table is `INCREMENTAL`**: the first delivery is the baseline, later ones are CDC changes.
 # MAGIC 5. **Batches**: the run gets a 5-digit batch id (10001, 10002, … from `metadata.batch_log`) **only if it
-# MAGIC    has new records**. New rows are **appended** under that `LH_BATCH_ID`; rows of earlier batches are never
-# MAGIC    replaced. A run with nothing new creates no batch id.
+# MAGIC    has new records**. New rows are **appended** under that `LH_BATCH_ID`; rows of earlier batches are never replaced.
 # MAGIC 6. One `execution_log` row per file (batch_id, rows, rows flagged deleted, watermark); `object_state` advances.
+# MAGIC 7. **Archive**: every loaded file moves to `archive/<system>/<YYYY>/<MM>/<DD>/`; a failed file stays in `raw/` and is
+# MAGIC    retried on the next run. Then run `s3_volume_sync.py mirror` in CloudShell to apply the same moves in S3.
 # MAGIC
-# MAGIC 7. **Archive**: every loaded file moves `raw/` → `archive/` (same sub-path); a failed file stays in `raw/` and is
-# MAGIC    retried on the next run (recovery). The matching `aws s3 mv` commands are printed for CloudShell.
-# MAGIC
-# MAGIC `reload_all = true` is an explicit rebuild: each table is replaced by every valid file in `raw/` and `archive/`.
+# MAGIC `run_date` (default today) is the processing date; set it only to replay past deliveries.
+# MAGIC `reload_all = true` is an explicit rebuild: each table is replaced by every archived file.
 
 # COMMAND ----------
 
@@ -31,10 +38,14 @@ dbutils.widgets.text("run_id", "{{job.run_id}}")
 dbutils.widgets.dropdown("reload_all", "false", ["false", "true"])
 dbutils.widgets.text("objects", "all")
 dbutils.widgets.dropdown("archive_loaded", "true", ["true", "false"])
+dbutils.widgets.text("run_date", "")            # processing date YYYY-MM-DD (empty = today); dates archive/ and error/
 dbutils.widgets.text("through_load_date", "")   # optional YYYY-MM-DD: replay history only up to this delivery date
 RELOAD = dbutils.widgets.get("reload_all") == "true"
 ARCHIVE = dbutils.widgets.get("archive_loaded") == "true"
 THROUGH = dbutils.widgets.get("through_load_date").strip()
+import datetime as _dt
+RUN_DATE = _dt.date.fromisoformat(dbutils.widgets.get("run_date").strip() or _dt.date.today().isoformat())
+assert RUN_DATE <= _dt.date.today(), "run_date cannot be in the future"
 ONLY = {o.strip() for o in dbutils.widgets.get("objects").split(",") if o.strip() and o.strip() != "all"}
 
 import os
@@ -62,7 +73,7 @@ import yaml  # noqa: E402
 from retail_insights.framework import (  # noqa: E402
     LH_STAGE_COLUMNS, FrameworkConfig, LazyBatch, RunContext, archive_loaded_files, discover_archived_files,
     ensure_columns, load_object_configs, load_object_to_stage, log_rejected_files, s3_move_commands,
-    stage_table_spec, validate_object_files,
+    stage_table_spec, validate_object_files, validate_unrecognised_files,
 )
 from retail_insights.framework.schema_evolution import EXECUTION_LOG_V2_COLUMNS  # noqa: E402
 
@@ -75,10 +86,9 @@ ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 batch = LazyBatch(spark, cfg, ctx)               # 5-digit batch id, allocated only if there are new records
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
 if THROUGH:
-    import datetime as _dt
     _dt.date.fromisoformat(THROUGH)    # fail fast on a bad date
 print(f"run_id={ctx.run_id}  reload_all={RELOAD}  archive_loaded={ARCHIVE}  objects={sorted(ONLY) or 'all'}  "
-      f"through_load_date={THROUGH or '-'}")
+      f"run_date={RUN_DATE}  through_load_date={THROUGH or '-'}")
 
 # COMMAND ----------
 
@@ -88,13 +98,20 @@ print(f"run_id={ctx.run_id}  reload_all={RELOAD}  archive_loaded={ARCHIVE}  obje
 # COMMAND ----------
 
 results, s3_commands = [], []
-for obj in load_object_configs(spark, cfg):
+objects = load_object_configs(spark, cfg)
+# Files in raw/ that belong to no configured object (unknown name, sub-folder, unknown system) -> error/
+unknown = validate_unrecognised_files(cfg, objects, run_date=RUN_DATE)
+if unknown.rejected:
+    log_rejected_files(spark, cfg, ctx, None, unknown)
+    s3_commands += s3_move_commands(cfg, BUCKET, unknown.moved)
+    print(f"unrecognised files moved to error/: {sorted(unknown.moved)}")
+for obj in objects:
     if ONLY and obj.object_name not in ONLY:
         continue
     spec = stage_table_spec(cfg, obj)
     spark.sql(spec.create_ddl(obj))                       # no-op when the table exists (Phase 4.1)
 
-    checked = validate_object_files(cfg, obj)              # 4.2 guard: bad files -> error/ + error_log
+    checked = validate_object_files(cfg, obj, run_date=RUN_DATE)   # bad files -> error/<system>/YYYY/MM/DD/
     if checked.rejected:
         log_rejected_files(spark, cfg, ctx, obj, checked)
         s3_commands += s3_move_commands(cfg, BUCKET, checked.moved)
@@ -105,10 +122,10 @@ for obj in load_object_configs(spark, cfg):
         files = [f for f in files if (f.load_date_text or "") <= THROUGH]
     business = [c for c in spark.table(spec.table).columns if c not in LH_NAMES]
     res = load_object_to_stage(spark, cfg, ctx, obj, files, stage_table=spec.table,
-                               business_columns=business, reload=RELOAD, get_batch_id=batch)
+                               business_columns=business, reload=RELOAD, get_batch_id=batch, run_date=RUN_DATE)
 
-    # Loaded files raw/ -> archive/ (a failed file stays in raw/ and is retried next run)
-    archived = archive_loaded_files(spark, cfg, obj, [f for f in files if f.area == "raw"]) if ARCHIVE else {}
+    # Loaded files raw/ -> archive/<system>/YYYY/MM/DD/ (a failed file stays in raw/ and is retried next run)
+    archived = archive_loaded_files(cfg, res.archive_targets) if ARCHIVE else {}
     s3_commands += s3_move_commands(cfg, BUCKET, archived)
     results.append((obj.object_id, obj.object_name, spec.table, res.batch_id, len(checked.rejected),
                     res.files_pending, res.files_loaded, res.rows_loaded, res.rows_flagged_deleted,
@@ -133,8 +150,8 @@ if failed:
 # MAGIC %md
 # MAGIC ## Keep S3 in step
 # MAGIC
-# MAGIC Free Edition cannot write to S3, so the same raw/ → archive/ (and raw/ → error/) moves are applied in S3 with
-# MAGIC these commands in AWS CloudShell. They contain only bucket paths, no credentials.
+# MAGIC Free Edition cannot write to S3. `scripts/s3_volume_sync.py mirror` (CloudShell) applies the same raw/ → archive/
+# MAGIC and raw/ → error/ moves in S3 automatically; the commands below are the same moves for reference.
 
 # COMMAND ----------
 

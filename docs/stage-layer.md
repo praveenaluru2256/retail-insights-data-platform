@@ -11,7 +11,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
-| 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
+| 4.2 | File discovery + 3 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
@@ -32,8 +32,8 @@ business columns as delivered. **Every stage column name is UPPER CASE** (LH and
 | 6 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
 | 7 | `LH_DELETE_FLAG` | BOOLEAN | `false` by default; `true` when the source deleted the record (source `cdc_op = D`) | `false` |
 | 8 | `LH_DELIVERY_MODE` | STRING | Delivery mode of the table: always `INCREMENTAL` | `INCREMENTAL` |
-| 9 | `LH_SOURCE_FILE_PATH` | STRING | Exact landing file the row came from, as its `raw/...` path (= `execution_log.source_file`; unchanged after the file is archived). Also how the load knows which files a table already holds | `raw/retail_pos/customers/load_type=incremental/load_date=2026-01-08/customers_20260108.csv` |
-| 10 | `LH_LOAD_DATE` | DATE | Delivery date of the file (`load_date` folder) | `2026-01-08` |
+| 9 | `LH_SOURCE_FILE_PATH` | STRING | The delivery's archive path (= `execution_log.source_file`). Also how the load knows which files a table already holds | `archive/salesforce/2026/01/08/customers.csv` |
+| 10 | `LH_LOAD_DATE` | DATE | Processing date (`run_date`; the date folder in `archive/`) | `2026-01-08` |
 | 11 | `LH_LOADED_DTS` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
 Other LH columns belong to later layers: bronze `LH_RECORD_HASH` and data-quality status; silver
@@ -155,36 +155,32 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 
 ## File checks before Stage (Phase 4.2)
 
-`notebooks/stage/01_validate_landing_files.py` uses `framework/landing.py`:
+`notebooks/stage/01_validate_landing_files.py` (and `02_load_stage` itself) use `framework/landing.py`:
 
-1. **Discover** – every file under `raw/retail_pos/<object>/`, ordered by `load_date`, then
-   `full` before `incremental`, so deliveries are processed in the order they happened.
-2. **Check** – the 9 rules from [architecture.md](architecture.md#2-aws-s3-design). Every failed
-   rule is reported, not just the first, so one fix-up covers them all.
-3. **Route** – a bad file moves to `error/<same sub-path>`; good files stay in `raw/` for the
-   Stage load. `archive/` holds files after a successful load (Phase 4.4).
+1. **Discover** – per object the files `raw/<system>/<object>.*`; plus files that belong to no configured
+   object (unknown name, dated name, sub-folder, unknown system folder).
+2. **Check** – (1) name is `<object>.<ext>` for an object of that folder, (2) extension = configured format,
+   (3) not empty. Every failed rule is reported.
+3. **Route** – a bad file moves to `error/<system>/YYYY/MM/DD/` (processing date `run_date`); good files stay
+   in `raw/` for the Stage load.
 4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
-   `layer = STAGE`, `source_file` = original path) and one `notification_log` row per object.
-5. **S3** – Free Edition cannot write to S3, so the notebook prints the matching
-   `aws s3 mv` commands; run them in AWS CloudShell (no extra cost).
+   `source_file` = original path; `object_name = unrecognised` for files that match no object).
+5. **S3** – `scripts/s3_volume_sync.py mirror` applies the same moves in S3 (commands also printed).
 
 | Setting | Effect |
 |---|---|
 | `dry_run = true` (default) | Report only: nothing moved, nothing logged |
 | `dry_run = false` | Move bad files, write error_log and notification_log |
 
-Re-runs are safe: a moved file is no longer in `raw/`, so it is never checked or logged twice.
-To re-deliver a fixed file, drop the corrected file into `raw/` and run again.
-
 Expected result on the generated data (5 bad files):
 
-| File | Failed check |
+| Delivered file | Failed check |
 |---|---|
-| `payments/…/load_date=2026-01-03/payment_20260103.csv` | 2 – entity ≠ folder |
-| `customers/…/load_date=2026-01-02/customers_20260231.csv` | 3 – not a real date |
-| `returns/…/load_date=2026-01-04/returns_20260105.json` | 4 – file date ≠ load_date |
-| `orders/…/load_date=2026-01-02/orders_20260102.csv` | 7 – csv, config expects parquet |
-| `stores/…/load_date=2026-01-06/stores_20260106.csv` | 8 – empty file |
+| `raw/adyen/payment.csv` (2026-01-03) | 1 – not a configured object (singular name) |
+| `raw/salesforce/customers_20260231.csv` (2026-01-02) | 1 – a date in the name |
+| `raw/oracle_xstore/returns_20260105.json` (2026-01-04) | 1 – a date in the name |
+| `raw/oracle_xstore/orders.csv` (2026-01-02) | 2 – csv, config expects parquet |
+| `raw/workday/stores.csv` (2026-01-06) | 3 – empty file |
 
 ## Loading Stage (Phase 4.3)
 
@@ -239,38 +235,36 @@ Result on the generated data (65 files, 66,241 rows, 43 deletes):
 **Life of a file**
 
 ```
-S3 / volume raw/ ──file checks──► bad  ─► error/<sub-path>         (4.2, error_log FILE_VALIDATION)
-                          └─────► good ─► stage load ─► SUCCEEDED ─► archive/<sub-path>
-                                                     └► FAILED    ─► stays in raw/, retried next run
+S3 raw/<system>/<object>.<ext> ──sync push──► volume raw/ ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
+                                                                 └─────► good ─► stage load ─► SUCCEEDED ─► archive/<system>/YYYY/MM/DD/
+                                                                                            └► FAILED    ─► stays in raw/, retried next run
+volume archive/ + error/ ──sync mirror──► same moves in S3
 ```
 
-1. **New delivery** – `python -m data_generator.delivery --day N` builds one day's files
-   (`retail_pos_delivery_YYYYMMDD.zip`, consistent with the history: same seed, days 1..N-1 reproduced
-   byte for byte). Upload it to S3 (CloudShell: `unzip` into the bucket layout) and to the volume's
-   `_uploads/`, then run `notebooks/landing/01_extract_landing_zip.py` with that `zip_path`.
-2. **Load** – `02_load_stage` loads only the new files, under the next batch id; tables without new
-   files are skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
-3. **Archive** – after the load every loaded file moves `raw/` → `archive/` (same sub-path) and the
-   matching `aws s3 mv` commands are printed for CloudShell. `execution_log.source_file` keeps the
-   `raw/...` path, so an archived file is still recognised as loaded. The extract notebook skips files
-   that are already archived, so re-extracting a zip never re-delivers them.
-4. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
-5. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then
-   logged (`error_log` WARNING per attempt + CRITICAL, `notification_log`), `object_state` records the
-   failure, and the object's later files wait. The file **stays in `raw/`**; other objects carry on.
-   If a run loads nothing at all, its batch id is released so numbering stays gap-free.
-6. **Recovery** – fix or re-deliver the file in `raw/` and run `02_load_stage` again: only that file is
-   pending; it loads under the next batch id and is archived.
-7. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `raw/` + `archive/`.
+1. **New delivery** – the source drops files into `s3://…/raw/<system>/` (simulation:
+   `python -m data_generator.delivery --day N`, unzip in CloudShell, `aws s3 cp raw s3://<bucket>/raw --recursive`).
+2. **Sync** – CloudShell `python3 s3_volume_sync.py sync` copies them into the volume (no zip upload).
+3. **Load** – `02_load_stage` loads every file in `raw/` under the next batch id; tables without new files are
+   skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
+4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
+   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). `s3_volume_sync.py mirror` repeats the move in S3.
+5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
+6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
+   (`error_log` WARNING per attempt + CRITICAL, `notification_log`); the file **stays in `raw/`**, the object's
+   later files wait, other objects carry on. A run that loads nothing releases its batch id.
+7. **Recovery** – fix or re-deliver the file and run `02_load_stage` again: it loads under the next batch id.
+8. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `archive/`; `through_load_date`
+   replays history in its original batches.
 
-`notebooks/stage/03_recovery_drill.py` rehearses steps 5–6 (`mode = break`, load, `mode = restore`, load).
+`notebooks/stage/03_recovery_drill.py` rehearses steps 6–7 (`mode = break`, load, `mode = restore`, load).
+See [s3-volume-sync.md](s3-volume-sync.md) for the sync script and the external-location design.
 
 ## Setup
 
 1. `notebooks/stage/00_setup_stage_layer.py`, then `sql/validation/phase4_1_stage_design_checks.sql`.
 2. `notebooks/stage/01_validate_landing_files.py`, then `sql/validation/phase4_2_file_validation_checks.sql`.
 3. `notebooks/stage/02_load_stage.py`, then `sql/validation/phase4_3_stage_load_checks.sql`.
-4. New delivery: `01_extract_landing_zip.py` → `02_load_stage.py`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
+4. New delivery: S3 `raw/<system>/` → `s3_volume_sync.py sync` → `02_load_stage.py` → `s3_volume_sync.py mirror`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
 
 ## Troubleshooting
 
@@ -278,5 +272,5 @@ S3 / volume raw/ ──file checks──► bad  ─► error/<sub-path>        
 |---|---|---|
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
-| `No csv files found under .../raw/retail_pos/<object>` | Landing files not in the volume | Re-run `notebooks/landing/01_extract_landing_zip` |
+| `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Run `python3 s3_volume_sync.py sync` in CloudShell |
 
