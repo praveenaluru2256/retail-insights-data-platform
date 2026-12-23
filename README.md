@@ -175,7 +175,7 @@ All in Databricks:
 
 0. One-time: an IAM user limited to the bucket + access key (AWS console, IAM is free), stored with
    `notebooks/landing/setup_aws_secret` (hidden prompts → secret scope `aws`). See [`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
-1. `notebooks/landing/put_delivery_s3` → generates the next day into `s3://<bucket>/raw/<system>/<object>.<ext>`
+1. `notebooks/landing/put_delivery_s3` → generates the next day into `s3://<bucket>/raw/<system>/<object>_<YYYYMMDD>.<ext>`
    and the same path in the volume `/Volumes/retail_insights/landing/raw_files/raw/...`.
 2. Run the stage notebook of each table in `notebooks/stage/<schema>/` → each loads its new rows and moves its
    file to `archive/<system>/YYYY/MM/DD/` in the volume. No S3 here.
