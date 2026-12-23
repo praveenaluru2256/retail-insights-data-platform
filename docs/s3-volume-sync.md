@@ -43,8 +43,8 @@ The **S3 bucket is the source** of the pipeline. The Databricks landing volume
 
 ```
 s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/landing/raw_files/
-├── raw/<system>/<object>.<ext>          <─ both ──>  (incoming)       e.g. raw/salesforce/customers.csv
-├── archive/<system>/YYYY/MM/DD/<file>   ── mirror ─> (loaded)         e.g. archive/salesforce/2026/01/08/customers.csv
+├── raw/<system>/<object>_<YYYYMMDD>.<ext>  <─ both ──>  (incoming)   e.g. raw/salesforce/customers_20260113.csv
+├── archive/<system>/YYYY/MM/DD/<file>   ── mirror ─> (loaded)         e.g. archive/salesforce/2026/12/23/customers_20260113.csv
 └── error/<system>/YYYY/MM/DD/<file>     ── mirror ─> (rejected)       e.g. error/adyen/2026/01/03/payment.csv
 ```
 
