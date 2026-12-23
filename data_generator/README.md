@@ -64,7 +64,7 @@ Files arrive one delivery at a time, as the source systems would send them (same
    rm -rf d retail_pos_delivery_20260109.zip
    ```
 2. **Databricks volume** – CloudShell: `python3 s3_volume_sync.py sync` (copies the new raw files; no zip upload).
-3. Run `notebooks/stage/02_load_stage.py`, then `python3 s3_volume_sync.py mirror` (archive/error moves in S3).
+3. Run `notebooks/stage/get_increment_stage.py`, then `python3 s3_volume_sync.py mirror` (archive/error moves in S3).
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 

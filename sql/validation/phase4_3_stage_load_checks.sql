@@ -1,7 +1,7 @@
 -- =============================================================
 -- phase4_3_stage_load_checks.sql
 -- Purpose : Validate the landing -> stage load (Phase 4.3)
--- Where   : Databricks SQL Editor (serverless), after notebooks/stage/02_load_stage
+-- Where   : Databricks SQL Editor (serverless), after notebooks/stage/get_increment_stage
 -- Expected values come from data_generator/_metadata/files.csv (seed 42), excluding the 5 bad files.
 -- =============================================================
 

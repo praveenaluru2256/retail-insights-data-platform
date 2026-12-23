@@ -119,7 +119,7 @@ DDL run order for a fresh environment (all files are safe to re-run):
 | 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, layer schemas, 8 stage schemas, landing volume |
 | 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, error_log, notification_log, batch_log |
 | 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
-| 4 | `sql/stage/01_create_stage_tables.sql` | the 10 stage tables (or let `notebooks/stage/00_setup_stage_layer.py` create them) |
+| 4 | `sql/stage/01_create_stage_tables.sql` | the 10 stage tables (or let `notebooks/stage/get_increment_stage.py` create them) |
 
 Validation files in `sql/validation/` run in the Databricks SQL Editor.
 After changing the stage column layout, regenerate the stage DDL:
@@ -155,29 +155,21 @@ In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework
 `notebooks/metadata/01_framework_smoke_test.py`. Optional SQL checks:
 [`sql/validation/phase3_metadata_checks.sql`](sql/validation/phase3_metadata_checks.sql).
 
-### Step 6 – Create the Stage layer (Phase 4.1)
-Run `notebooks/stage/00_setup_stage_layer.py`, then
-[`sql/validation/phase4_1_stage_design_checks.sql`](sql/validation/phase4_1_stage_design_checks.sql).
-See [`docs/stage-layer.md`](docs/stage-layer.md).
+### Step 6 – Stage layer: `get_increment_stage` (Phase 4)
+One notebook, `notebooks/stage/get_increment_stage.py` (job task `get_increment_stage`), does the whole stage step:
+prepares the stage schemas and tables, checks the landing files (bad files → `error/<system>/YYYY/MM/DD/`),
+loads new files incrementally under a new 5-digit batch and archives them. Then run
+`python3 s3_volume_sync.py mirror` in CloudShell so S3 matches. Checks in the SQL Editor:
+[`phase4_1`](sql/validation/phase4_1_stage_design_checks.sql), [`phase4_2`](sql/validation/phase4_2_file_validation_checks.sql),
+[`phase4_3`](sql/validation/phase4_3_stage_load_checks.sql). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
-### Step 7 – Check landing files (Phase 4.2)
-Run `notebooks/stage/01_validate_landing_files.py` with `dry_run = true` to preview, then with
-`dry_run = false` to move bad files to `error/<system>/YYYY/MM/DD/` and log them; then
-`python3 s3_volume_sync.py mirror` in CloudShell so S3 matches. Checks:
-[`sql/validation/phase4_2_file_validation_checks.sql`](sql/validation/phase4_2_file_validation_checks.sql).
-
-### Step 8 – Load Stage (Phase 4.3)
-Run `notebooks/stage/02_load_stage.py`, then
-[`sql/validation/phase4_3_stage_load_checks.sql`](sql/validation/phase4_3_stage_load_checks.sql).
-
-### Step 9 – Daily delivery, archive and recovery (Phase 4.4)
+### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
 1. `python -m data_generator.delivery --day 9 --output-dir ./deliveries` → `retail_pos_delivery_20260109.zip`
    (`raw/<system>/<object>.<ext>`).
 2. CloudShell: unzip and `aws s3 cp raw s3://<bucket>/raw --recursive`, then `python3 s3_volume_sync.py sync`.
-3. Run `notebooks/stage/02_load_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
+3. Run `notebooks/stage/get_increment_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
 4. CloudShell: `python3 s3_volume_sync.py mirror` → the same moves in S3.
 5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
-Recovery rehearsal: `notebooks/stage/03_recovery_drill.py`.
 
 ### Local development
 ```bash

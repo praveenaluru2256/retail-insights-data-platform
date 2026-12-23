@@ -1,5 +1,5 @@
 -- Phase 4.2 validation: file checks and error/ routing (layout raw/<system>/<object>.<ext>, ADR-020)
--- Run after 01_validate_landing_files (dry_run = false) or 02_load_stage.
+-- Run after notebooks/stage/get_increment_stage.
 
 -- 1. Files still waiting in raw/ per system folder (only valid <object>.<ext> files stay).
 SELECT split(replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/raw/', ''), '/')[0] AS system_folder,
