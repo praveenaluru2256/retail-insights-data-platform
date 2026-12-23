@@ -57,6 +57,49 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-027 – One Lakeflow job `daily_load`: delivery, then stage in two waves of 5
+**Date:** 2026-12-23 · **Phase:** 7 · **Status:** Accepted
+
+**Context.** The daily flow (deliver a day, load 10 stage tables) was run notebook by notebook. Free
+Edition allows serverless compute only and at most 5 concurrently running job tasks per account.
+
+**Decision.** One job, `daily_load`, defined as YAML in `jobs/daily_load.yml` and pasted through the
+Jobs UI (*Edit as YAML*), no CLI or bundle deploy needed:
+- `put_delivery_s3` first; then master data (5 tables) as wave 1; transactions (5 tables) as wave 2,
+  each depending on all of wave 1.
+- Job parameters `run_id = {{job.run_id}}` and `run_date = {{job.start_time.iso_date}}` are pushed to every
+  notebook, so one run = one batch id across all tables.
+- `put_delivery_s3`: `max_retries: 0` (serverless would otherwise auto-retry a refused delivery).
+  Stage tasks: 1 retry after 60 s, 30 min timeout. Job: 2 h timeout, max 1 concurrent run, queueing on.
+- `performance_target: STANDARD` (cheaper on the Free Edition quota; slower start-up).
+- Daily schedule 06:30 America/Chicago, created paused. Failure e-mail to the owner.
+
+**Consequences.**
+- Adding a table = one DDL script, one notebook, one task block in the YAML.
+- The job runs the notebooks from the Databricks Git folder, so the folder must be on the intended branch.
+- The job definition is not deployed automatically; after a change to the YAML it is pasted again.
+
+---
+
+## ADR-026 – Source files = stage business columns; dated file names
+**Date:** 2026-12-23 · **Phase:** 4.4e · **Status:** Accepted
+
+**Decision.** A delivered file has exactly the business columns of its stage table – same names (UPPER CASE), same
+order – and no LH columns: `SYSTEMMODIFIEDDATE` and `LASTMODIFIEDDATE` are delivered by the source; `cdc_op`,
+`cdc_ts` and `loyalty_tier` are not. Deleted records are not delivered (deletes are handled in a later layer, so
+`LH_DELETE_FLAG` stays false). Files are named `<object>_<YYYYMMDD>.<ext>`; a stage notebook loads every waiting file
+of its table, oldest first. The simulator keeps its internal columns; `data_generator/source_layout.py` converts a
+day when it is packaged, copying values unchanged.
+
+**Why.** Stage processes what the source sends: when file and table columns are identical there is no hidden
+mapping, and a new or missing column is visible immediately. Dated names keep every delivery distinct in `raw/`
+and `archive/`.
+
+**Trade-offs.** Files delivered before this change (`<object>.<ext>`, old columns) are still read correctly
+(`stage_column_sources` keeps the old names as a fallback).
+
+---
+
 ## ADR-025 – Stage: one notebook per table; get_increment_stage loads by delta column and watermark
 **Date:** 2026-12-23 · **Phase:** 4.4d · **Status:** Accepted (replaces the single get_increment_stage notebook)
 

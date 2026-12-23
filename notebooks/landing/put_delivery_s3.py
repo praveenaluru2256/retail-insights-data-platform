@@ -10,8 +10,11 @@
 # MAGIC both places, so the Stage models read the volume directly and never touch S3:
 # MAGIC
 # MAGIC ```
-# MAGIC data_generator (day N)  ->  s3://<bucket>/raw/<system>/<object>.<ext>                   e.g. raw/salesforce/customers.csv
-# MAGIC                         ->  /Volumes/retail_insights/landing/raw_files/raw/<system>/<object>.<ext>
+# MAGIC data_generator (day N)  ->  s3://<bucket>/raw/<system>/<object>_<YYYYMMDD>.<ext>        e.g. raw/salesforce/customers_20260113.csv
+# MAGIC                         ->  /Volumes/retail_insights/landing/raw_files/raw/<system>/<object>_<YYYYMMDD>.<ext>
+# MAGIC
+# MAGIC File columns = the stage table's business columns (UPPER CASE, same order); no LH columns, no CDC columns,
+# MAGIC deleted records are not delivered (handled in a later layer).
 # MAGIC ```
 # MAGIC
 # MAGIC * `day` empty = the next day after the last delivery in `metadata.delivery_log` (first run: enter `9`;
@@ -109,7 +112,7 @@ print(f"S3 in step with the volume: {len(moves)} moved, {len(copies)} copied")
 with tempfile.TemporaryDirectory() as tmp:
     zip_path, _, files = build_delivery(DAY, Path(tmp) / "out")
     with zipfile.ZipFile(zip_path) as zf:
-        keys = sorted(n for n in zf.namelist() if not n.endswith("/"))      # raw/<system>/<object>.<ext>
+        keys = sorted(n for n in zf.namelist() if not n.endswith("/"))      # raw/<system>/<object>_<YYYYMMDD>.<ext>
         zf.extractall(os.path.join(tmp, "files"))
     waiting = [f"s3://{BUCKET}/{k}" for k in waiting_in_s3(client, BUCKET, keys)] + \
               [f"volume {k}" for k in waiting_in_volume(cfg.landing_root, keys)]
@@ -130,7 +133,7 @@ spark.createDataFrame([(DAY, delivery_date, len(keys), rows, keys)],
 
 for k, v in zip(keys, in_volume):
     print(f"s3://{BUCKET}/{k}\n    + {v}")
-cols = [c for c in ("entity", "rows", "inserts", "updates", "deletes") if c in files.columns]
+cols = [c for c in ("entity", "rows", "inserts", "updates", "deletes_not_sent") if c in files.columns]
 display(files[cols])
 print(f"Day {DAY} ({delivery_date}): {len(keys)} file(s) in s3://{BUCKET}/raw/ and {cfg.landing_root}/raw/. "
       "Next: run the stage notebooks in notebooks/stage/<schema>/")

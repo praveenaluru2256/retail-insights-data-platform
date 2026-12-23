@@ -43,25 +43,41 @@ class Batch:
     is_new: bool
 
 
-def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext) -> Batch:
-    """Return the run's batch id, allocating the next 5-digit number on first call."""
-    table = cfg.table("batch_log")
-    existing = spark.sql(f"SELECT batch_id FROM {table} WHERE run_id = :r", args={"r": ctx.run_id}).first()
-    if existing:
-        return Batch(int(existing[0]), ctx.run_id, False)
+def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, *, attempts: int = 6) -> Batch:
+    """Return the run's batch id, allocating the next 5-digit number on first call.
 
-    current = spark.sql(f"SELECT max(batch_id) FROM {table}").first()[0]
-    batch_id = next_batch_id(current)
-    spark.sql(
-        f"""INSERT INTO {table} (batch_id, run_id, job_id, task_key, executed_by, created_at)
-            VALUES (:b, :r, :j, :t, :u, current_timestamp())""",
-        args={"b": batch_id, "r": ctx.run_id, "j": ctx.job_id, "t": ctx.task_key, "u": ctx.executed_by},
-    )
-    # Guard against two runs allocating at the same moment (PK constraints are informational).
-    dupes = spark.sql(f"SELECT count(*) FROM {table} WHERE batch_id = :b", args={"b": batch_id}).first()[0]
-    if dupes != 1:
-        raise RuntimeError(f"batch_id {batch_id} was allocated twice; re-run to get a new batch id")
-    return Batch(batch_id, ctx.run_id, True)
+    Safe when several tasks of one job run (same run_id) ask at the same moment: the insert is one MERGE
+    keyed on run_id, so at most one row per run is written. If two tasks commit at once, Delta rejects one
+    of them (concurrent append); that task waits briefly, retries and finds the batch the other created.
+    """
+    import random
+    import time
+
+    table = cfg.table("batch_log")
+    for attempt in range(1, attempts + 1):
+        existing = spark.sql(f"SELECT batch_id FROM {table} WHERE run_id = :r", args={"r": ctx.run_id}).first()
+        if existing:
+            return Batch(int(existing[0]), ctx.run_id, False)
+        batch_id = next_batch_id(spark.sql(f"SELECT max(batch_id) FROM {table}").first()[0])
+        try:
+            spark.sql(
+                f"""MERGE INTO {table} t
+                    USING (SELECT CAST(:b AS INT) AS batch_id, :r AS run_id) s
+                    ON t.run_id = s.run_id OR t.batch_id = s.batch_id
+                    WHEN NOT MATCHED THEN INSERT (batch_id, run_id, job_id, task_key, executed_by, created_at)
+                      VALUES (s.batch_id, s.run_id, :j, :t, :u, current_timestamp())""",
+                args={"b": batch_id, "r": ctx.run_id, "j": ctx.job_id, "t": ctx.task_key, "u": ctx.executed_by},
+            )
+        except Exception as exc:  # noqa: BLE001 - Delta write conflict between parallel tasks
+            if "concurrent" not in str(exc).lower() or attempt == attempts:
+                raise
+            time.sleep(random.uniform(1, 3) * attempt)
+            continue
+        mine = spark.sql(f"SELECT batch_id FROM {table} WHERE run_id = :r", args={"r": ctx.run_id}).first()
+        if mine:
+            return Batch(int(mine[0]), ctx.run_id, int(mine[0]) == batch_id)
+        # another run took that number first -> try the next one
+    raise RuntimeError(f"Could not allocate a batch id for run {ctx.run_id} after {attempts} attempts")
 
 
 def release_batch_if_unused(spark: "SparkSession", cfg: FrameworkConfig, batch_id: int) -> bool:

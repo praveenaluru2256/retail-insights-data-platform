@@ -29,23 +29,24 @@ Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver �
 ```
 s3://<bucket>/
 ├── raw/                                   # incoming files, waiting to be loaded
-│   ├── salesforce/customers.csv
-│   ├── salesforce_mc/promotions.json
-│   ├── sap_s4hana/products.json
-│   ├── sap_ariba/suppliers.csv
-│   ├── workday/stores.csv
-│   ├── oracle_xstore/orders.parquet, order_items.parquet, returns.json
-│   ├── adyen/payments.csv
-│   └── manhattan_wms/inventory.csv
-├── archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext>   # loaded (processing date)
+│   ├── salesforce/customers_20260113.csv
+│   ├── salesforce_mc/promotions_<YYYYMMDD>.json
+│   ├── sap_s4hana/products_20260113.json
+│   ├── sap_ariba/suppliers_<YYYYMMDD>.csv
+│   ├── workday/stores_<YYYYMMDD>.csv
+│   ├── oracle_xstore/orders_20260113.parquet, order_items_20260113.parquet, returns_20260113.json
+│   ├── adyen/payments_20260113.csv
+│   └── manhattan_wms/inventory_20260113.csv
+├── archive/<system>/<YYYY>/<MM>/<DD>/<object>_<YYYYMMDD>.<ext>   # loaded (processing date)
 └── error/<system>/<YYYY>/<MM>/<DD>/<file>             # rejected by the file checks (processing date)
 ```
 
 Design choices:
 - The system folder = `object_config.landing_subpath` (`raw/<lower(source_system)>`) = the stage schema
   (`stage_<system>`), so a file's owner is obvious end to end.
-- No dates in file names: the source drops `customers.csv`; the pipeline dates it when it archives it. A
-  second file with the same name on the same processing date gets a time suffix (`customers_143005.csv`).
+- File names carry the delivery date: `<object>_<YYYYMMDD>.<ext>` (ADR-026). A stage notebook loads every waiting
+  file of its table, oldest first. Files delivered before ADR-026 are named `<object>.<ext>`.
+- File columns = the stage table's business columns (same names and order); Stage only adds the LH columns.
 - Mixed formats (CSV, JSON, Parquet) deliberately exercise the framework's format handling.
 
 The Unity Catalog volume `retail_insights.landing.raw_files` shows exactly this layout. On Free Edition it is

@@ -3,12 +3,15 @@
 The generator simulates day after day from one seed, so generating N incremental days reproduces
 days 1..N-1 byte for byte and adds day N. This module keeps only day N's valid files.
 
-In Databricks, notebooks/landing/put_delivery_s3 calls build_delivery() and uploads the files straight to
-s3://<bucket>/raw/<system>/<object>.<ext>. Locally it builds the day as a zip:
+Files are delivered in the source layout (data_generator/source_layout.py): the stage table's business columns,
+UPPER CASE, no LH / CDC columns, no deleted records, named <object>_<YYYYMMDD>.<ext>.
+
+In Databricks, notebooks/landing/put_delivery_s3 calls build_delivery() and uploads the files to
+s3://<bucket>/raw/<system>/<object>_<YYYYMMDD>.<ext> and the landing volume. Locally it builds the day as a zip:
 
     python -m data_generator.delivery --day 8 --output-dir ./deliveries
-    -> deliveries/retail_pos_delivery_20260108.zip     raw/<system>/<object>.<ext>
-    -> deliveries/retail_pos_delivery_20260108.csv     expected rows / inserts / updates / deletes per file
+    -> deliveries/retail_pos_delivery_20260108.zip     raw/<system>/<object>_20260108.<ext>
+    -> deliveries/retail_pos_delivery_20260108.csv     rows / inserts / updates per file
 
 Day 0 = the baseline delivery (2025-12-31); day 9 = 2026-01-09.
 """
@@ -26,6 +29,7 @@ import pandas as pd
 
 from .generate import generate
 from .settings import GeneratorSettings
+from .source_layout import convert_file, dated_name
 
 
 def build_delivery(day: int, output_dir: Path, seed: int = 42) -> tuple[Path, Path, pd.DataFrame]:
@@ -48,9 +52,17 @@ def build_delivery(day: int, output_dir: Path, seed: int = 42) -> tuple[Path, Pa
             raise RuntimeError(f"No files generated for {load_date}")
 
         zip_path = output_dir / f"retail_pos_delivery_{stamp}.zip"
+        paths, rows, skipped = [], [], []
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for rel in day_files["path"]:
-                zf.write(root / rel, rel[len(prefix):])          # raw/<system>/<object>.<ext>
+            for f in day_files.itertuples():
+                name = f"raw/{f.system}/{dated_name(f.entity, f.format, stamp)}"   # raw/<system>/<object>_<YYYYMMDD>.<ext>
+                out = root / "source" / name
+                n, deleted = convert_file(root / f.path, out, f.format)        # = stage business columns
+                zf.write(out, name)
+                paths.append(f"{prefix}{name}")
+                rows.append(n)
+                skipped.append(deleted)
+        day_files = day_files.assign(path=paths, rows=rows, deletes_not_sent=skipped).drop(columns=["deletes", "bytes"])
         csv_path = output_dir / f"retail_pos_delivery_{stamp}.csv"
         day_files.to_csv(csv_path, index=False)
     return zip_path, csv_path, day_files
