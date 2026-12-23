@@ -28,6 +28,7 @@ resources:
         Deliver the next simulated source day to S3 + the landing volume (put_delivery_s3), then load the
         10 stage tables incrementally (delta column LASTMODIFIEDDATE > watermark) in two waves of 5.
       max_concurrent_runs: 1
+      performance_target: STANDARD       # Free Edition: standard serverless uses less of the daily quota
       queue:
         enabled: true
       timeout_seconds: 7200
