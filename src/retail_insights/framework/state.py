@@ -21,7 +21,7 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> di
         return rows[0].asDict()
     return {
         "object_id": object_id, "last_processed_load_date": None,
-        "last_watermark_value": None, "last_load_type": None, "last_run_id": None,
+        "last_watermark_value": None, "last_watermark_epoch": None, "last_load_type": None, "last_run_id": None,
         "last_status": "NEVER_RUN", "last_success_at": None, "consecutive_failures": 0,
     }
 
@@ -34,12 +34,26 @@ def mark_success(
     load_type: str,
     load_date: date | None,
     watermark_value: datetime | None,
+    watermark_epoch: int | None = None,
 ) -> None:
     """Advance watermarks after a successful load.
 
-    Watermarks only move forward: GREATEST() keeps the higher value, so re-running an old
-    load_date (recovery / replay) can never move the watermark backwards.
+    Without watermark_epoch: watermarks only move forward - GREATEST() keeps the higher value, so
+    re-running an old load_date can never move the watermark backwards.
+
+    With watermark_epoch (stage delta-column watermark): last_watermark_epoch and last_watermark_value
+    are SET to it. The stage load computes it from the table it is filling (0 for an empty / rebuilt
+    table, then the max delta column loaded), so state always matches what the stage table holds.
     """
+    if watermark_epoch is not None:
+        wm_sql = ("t.last_watermark_epoch = CAST(:epoch AS BIGINT),\n"
+                  "          t.last_watermark_value = timestamp_seconds(CAST(:epoch AS BIGINT)),")
+        ins_cols, ins_vals = ", last_watermark_epoch", ", CAST(:epoch AS BIGINT)"
+        ins_wm = "timestamp_seconds(CAST(:epoch AS BIGINT))"
+    else:
+        wm_sql = "t.last_watermark_value = greatest(t.last_watermark_value, CAST(:watermark AS TIMESTAMP)),"
+        ins_cols = ins_vals = ""
+        ins_wm = "CAST(:watermark AS TIMESTAMP)"
     spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t
@@ -47,7 +61,7 @@ def mark_success(
         ON t.object_id = s.object_id
         WHEN MATCHED THEN UPDATE SET
           t.last_processed_load_date = greatest(t.last_processed_load_date, CAST(:load_date AS DATE)),
-          t.last_watermark_value = greatest(t.last_watermark_value, CAST(:watermark AS TIMESTAMP)),
+          {wm_sql}
           t.last_load_type = :load_type,
           t.last_run_id = :run_id,
           t.last_status = 'SUCCEEDED',
@@ -56,11 +70,11 @@ def mark_success(
           t.updated_at = current_timestamp()
         WHEN NOT MATCHED THEN INSERT (
           object_id, last_processed_load_date, last_watermark_value,
-          last_load_type, last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
+          last_load_type, last_run_id, last_status, last_success_at, consecutive_failures, updated_at{ins_cols})
         VALUES (
           s.object_id,
-          CAST(:load_date AS DATE), CAST(:watermark AS TIMESTAMP),
-          :load_type, :run_id, 'SUCCEEDED', current_timestamp(), 0, current_timestamp())
+          CAST(:load_date AS DATE), {ins_wm},
+          :load_type, :run_id, 'SUCCEEDED', current_timestamp(), 0, current_timestamp(){ins_vals})
         """,
         args={
             "object_id": object_id,
@@ -68,6 +82,7 @@ def mark_success(
             "load_type": load_type,
             "load_date": load_date.isoformat() if load_date else None,
             "watermark": watermark_value.isoformat(sep=" ") if watermark_value else None,
+            **({"epoch": int(watermark_epoch)} if watermark_epoch is not None else {}),
         },
     )
 

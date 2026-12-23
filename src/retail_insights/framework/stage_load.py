@@ -5,6 +5,7 @@ Per object, in delivery order, into stage_<system_of_record>.<object>:
     raw/<system>/<object>.<ext>
                  ──► read as delivered (every business value as STRING)
                  ──► column standard (UPPER CASE names) + the 11 LH columns
+                 ──► keep rows WHERE epoch(<watermark_column>) > object_state.last_watermark_epoch
                  ──► APPEND under the run's batch id (LH_BATCH_ID)
                  ──► execution_log row per file (batch_id, counts, watermark), object_state advanced
                  ──► file moved to archive/<system>/<YYYY>/<MM>/<DD>/ (processing date)
@@ -13,8 +14,17 @@ Identity of a delivery = its archive path. It is decided before the load (dated 
 time suffix if the name is taken that day), stored in LH_SOURCE_FILE_PATH and
 execution_log.source_file, and the file is moved there once its load SUCCEEDED.
 
+Delta-column watermark (object_config.watermark_column, e.g. LASTMODIFIEDDATE):
+    * Each file keeps only rows whose delta column, as epoch seconds, is above the watermark
+      (rows with an empty / unreadable delta column are kept - they cannot be compared).
+    * The watermark starts from object_state.last_watermark_epoch (0 for an empty or rebuilt table),
+      moves to the max loaded value after every file, and is stored back in object_state.
+    * A file whose rows are all at or below the watermark loads 0 rows; it still counts as loaded
+      (archived, execution_log SUCCEEDED with rows_inserted = 0) but does not hold the batch id.
+
 Batches:
-    * A run gets a batch id only if it has at least one new file (LazyBatch).
+    * A run gets a batch id only if it has at least one new file (LazyBatch); the notebook gives it
+      back when no file loaded a row.
     * Rows of earlier batches are never replaced: each batch's rows stay with their LH_BATCH_ID.
     * reload_all is the only exception: an explicit rebuild of the table from every archived file.
 
@@ -26,7 +36,7 @@ raw/ and the object's later files wait, so deliveries are never applied out of o
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Callable, Iterable
 
 from .config import FrameworkConfig, ObjectConfig
@@ -35,8 +45,9 @@ from .landing import LandingFile, dated_rel_path, delivery_order, move_to_archiv
 from .pipeline import LoadOutcome, run_object_load
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec, ensure_columns
+from .state import get_state
 from .stage import (
-    LH_STAGE_COLUMN_NAMES, DeliveryMode, business_column_comment, resolve_delivery_mode, stage_business_columns,
+    LH_STAGE_COLUMN_NAMES, business_column_comment, resolve_delivery_mode, stage_business_columns,
     stage_column_sources,
 )
 
@@ -62,6 +73,58 @@ def files_in_table(spark: "SparkSession", stage_table: str) -> set[str]:
     rows = spark.sql(f"SELECT DISTINCT LH_SOURCE_FILE_PATH FROM {stage_table} "
                      f"WHERE LH_SOURCE_FILE_PATH IS NOT NULL").collect()
     return {r[0] for r in rows}
+
+
+DEFAULT_DELTA_COLUMN = "LASTMODIFIEDDATE"
+
+
+def delta_column(obj: ObjectConfig) -> str:
+    """Stage column the watermark is compared with (object_config.watermark_column), UPPER CASE."""
+    return (obj.watermark_column or DEFAULT_DELTA_COLUMN).strip().upper()
+
+
+def epoch_to_datetime(epoch: int | None) -> datetime | None:
+    """Epoch seconds -> naive UTC datetime (how timestamps are written to the metadata tables)."""
+    if epoch is None:
+        return None
+    return datetime.fromtimestamp(int(epoch), tz=timezone.utc).replace(tzinfo=None)
+
+
+def files_without_new_rows(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
+                           stage_table: str) -> set[str]:
+    """Deliveries loaded with 0 rows (all at or below the watermark) since the stage table was created.
+
+    They hold no rows, so files_in_table() cannot see them; without this they would be read again
+    from archive/ on every run.
+    """
+    created = spark.sql(f"DESCRIBE DETAIL {stage_table}").first()["createdAt"]
+    rows = spark.sql(
+        f"""SELECT DISTINCT source_file FROM {cfg.table('execution_log')}
+            WHERE object_id = :oid AND layer = :layer AND status = 'SUCCEEDED' AND source_file IS NOT NULL
+              AND rows_inserted = 0 AND start_ts >= CAST(:created AS TIMESTAMP)""",
+        args={"oid": obj.object_id, "layer": Layer.STAGE, "created": str(created)},
+    ).collect()
+    return {r[0] for r in rows}
+
+
+def start_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, stage_table: str,
+                    *, fresh: bool) -> int:
+    """Watermark (epoch seconds) the object's first pending file is filtered with.
+
+    fresh (empty table or reload_all) -> 0: every row of every file is a candidate again.
+    Otherwise object_state.last_watermark_epoch; if that is still NULL (first run after this
+    feature was added) the stage table's own max delta column.
+    """
+    if fresh:
+        return 0
+    epoch = get_state(spark, cfg, obj.object_id).get("last_watermark_epoch")
+    if epoch is not None:
+        return int(epoch)
+    col = delta_column(obj)
+    if col not in spark.table(stage_table).columns:
+        return 0
+    value = spark.sql(f"SELECT max(unix_timestamp(try_cast(`{col}` AS TIMESTAMP))) FROM {stage_table}").first()[0]
+    return int(value or 0)
 
 
 def archive_loaded_files(cfg: FrameworkConfig, targets: dict[str, str]) -> dict[str, str]:
@@ -167,6 +230,8 @@ class ObjectStageResult:
     outcomes: list[LoadOutcome] = field(default_factory=list)
     message: str | None = None
     archive_targets: dict[str, str] = field(default_factory=dict)   # loaded raw rel_path -> archive rel_path
+    watermark_before: int | None = None    # epoch seconds the first file was filtered with
+    watermark_after: int | None = None     # epoch seconds after the last file (stored in object_state)
 
 
 def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, obj: ObjectConfig,
@@ -189,8 +254,10 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
     run_date = run_date or date.today()
     result = ObjectStageResult(obj.object_name)
     empty = spark.table(stage_table).limit(1).count() == 0
+    fresh = reload or empty
     # An empty table (new or rebuilt) is filled from every valid file; nothing to replace.
-    todo = pending_files(files, set() if (reload or empty) else files_in_table(spark, stage_table), reload or empty)
+    loaded = set() if fresh else files_in_table(spark, stage_table) | files_without_new_rows(spark, cfg, obj, stage_table)
+    todo = pending_files(files, loaded, fresh)
     result.files_pending = len(todo)
     if not todo:
         with ExecutionLogger(spark, cfg, ctx, obj, Layer.STAGE) as ex:
@@ -204,12 +271,17 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         raise ValueError("No batch id: pass get_batch_id (e.g. LazyBatch) or a ctx with batch_id")
     batch_id = ctx.batch_id
     result.batch_id = batch_id
+    delta = delta_column(obj)
+    if delta not in business_columns:
+        raise ValueError(f"{obj.object_name}: watermark_column '{delta}' is not a column of {stage_table}")
+    watermark = start_watermark(spark, cfg, obj, stage_table, fresh=fresh)
+    result.watermark_before = watermark
 
     if reload and not empty:
         row_offset = 0
     else:
         row_offset = int(spark.sql(f"SELECT coalesce(max(LH_ROW_ID), 0) FROM {stage_table}").first()[0])
-    written: dict[str, int] = {}
+    written: dict[str, tuple[int, int, int]] = {}     # identity -> (rows loaded, watermark after, max LH_ROW_ID)
     planned: set[str] = set()
     for i, f in enumerate(todo):
         if f.area == "raw":       # identity = the archive path this delivery will be moved to
@@ -222,7 +294,8 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         replace = reload and not empty and i == 0          # only an explicit rebuild replaces rows
 
         def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, replace: bool = replace,
-                 identity: str = identity, load_dt: date | None = load_dt) -> None:
+                 identity: str = identity, load_dt: date | None = load_dt, wm: int = watermark,
+                 row_offset: int = row_offset) -> None:
             raw = read_as_delivered(spark, f.path, obj.source_format)
             wanted = stage_business_columns([c for c in raw.columns if c != "_src_row_num"], obj.excluded_columns)
             new_cols = [c for c in wanted if c not in business_columns]
@@ -233,6 +306,10 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             df = add_lh_columns(raw, obj, batch_id=batch_id, delivery_mode=mode,
                                 business_columns=business_columns, row_offset=row_offset,
                                 source_file_path=identity, load_date=load_dt)
+            # Delta column filter: SELECT * ... WHERE epoch(delta column) > watermark
+            epoch = F.unix_timestamp(F.expr(f"try_cast(`{delta}` AS TIMESTAMP)"))
+            df = df.where(epoch.isNull() | (epoch > F.lit(int(wm))))
+            rows_in_file = raw.count()
             writer = df.writeTo(stage_table)
             if replace:
                 writer.overwrite(F.lit(True))   # explicit rebuild (reload_all): atomic replace
@@ -242,15 +319,26 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
                               args={"b": batch_id, "lo": row_offset})
                 writer.append()                 # earlier batches are never replaced
             stats = spark.sql(
-                f"""SELECT count(*) AS n, count_if(LH_DELETE_FLAG) AS d, max(LH_SRC_CHANGE_DTS) AS wm
+                f"""SELECT count(*) AS n, count_if(LH_DELETE_FLAG) AS d, max(LH_ROW_ID) AS hi,
+                           max(unix_timestamp(try_cast(`{delta}` AS TIMESTAMP))) AS wm_epoch
                     FROM {stage_table} WHERE LH_BATCH_ID = :b AND LH_ROW_ID > :lo""",
                 args={"b": batch_id, "lo": row_offset},
             ).first()
-            ex.counts.read = ex.counts.inserted = int(stats["n"])
+            n = int(stats["n"])
+            wm_after = max(int(wm), int(stats["wm_epoch"] or 0))
+            ex.counts.read, ex.counts.inserted = rows_in_file, n
             ex.counts.deleted = int(stats["d"])       # rows the source flagged as deleted
-            ex.watermark_after = stats["wm"] if mode == DeliveryMode.INCREMENTAL else None
-            ex.message = f"{mode} delivery -> {stage_table} batch {batch_id} ({'rebuild' if replace else 'append'})"
-            written[identity] = ex.counts.inserted
+            ex.rows_filtered = rows_in_file - n
+            ex.watermark_epoch_before, ex.watermark_epoch_after = int(wm), wm_after
+            ex.watermark_before, ex.watermark_after = epoch_to_datetime(wm), epoch_to_datetime(wm_after)
+            if n == 0:
+                ex.batch_used = False             # nothing written: this row does not claim the batch id
+                ex.message = (f"{mode} delivery -> {stage_table}: 0 new rows "
+                              f"(all {rows_in_file} have {delta} <= watermark {wm})")
+            else:
+                ex.message = (f"{mode} delivery -> {stage_table} batch {batch_id} ({'rebuild' if replace else 'append'}), "
+                              f"{n} of {rows_in_file} rows with {delta} > watermark {wm}")
+            written[identity] = (n, wm_after, int(stats["hi"] or row_offset))
 
         outcome = run_object_load(spark, cfg, ctx, obj, layer=Layer.STAGE, work=work,
                                   load_type=f.load_type, load_date=load_dt, source_file=identity)
@@ -260,12 +348,16 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
             result.message = f"stopped at {f.file_name}: {outcome.message}"
             return result
         result.files_loaded += 1
-        row_offset += written[identity]
+        _, watermark, row_offset = written[identity]      # next file: filtered with the moved watermark
         if f.area == "raw":
             result.archive_targets[f.rel_path] = identity
 
     totals = spark.sql(f"SELECT count(*) n, count_if(LH_DELETE_FLAG) d FROM {stage_table} WHERE LH_BATCH_ID = :b",
                        args={"b": batch_id}).first()
     result.rows_loaded, result.rows_flagged_deleted = int(totals["n"]), int(totals["d"])
+    result.watermark_after = watermark
+    if result.rows_loaded == 0:
+        result.batch_id = None
+        result.message = f"no rows above watermark {result.watermark_before}"
     result.status = Status.SUCCEEDED
     return result

@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-023 – Row-level delta column watermark in Stage (epoch in object_state)
+**Date:** 2026-12-23 · **Phase:** 4.4c · **Status:** Accepted
+
+**Decision.** Besides loading only new files, `get_increment_stage` loads only rows whose delta column is
+newer than the table's watermark: `unix_timestamp(LASTMODIFIEDDATE) > object_state.last_watermark_epoch`.
+The delta column is `object_config.watermark_column` (`LASTMODIFIEDDATE` = source `updated_at`, all 10 tables).
+The watermark is stored as epoch seconds (BIGINT) in `object_state.last_watermark_epoch`, moves after every
+file, and is set (not GREATEST) so it always matches what the stage table holds: 0 for an empty or rebuilt table.
+`execution_log` records `watermark_epoch_before/after` and `rows_filtered` per file.
+
+**Why.** A re-sent or overlapping extract no longer duplicates rows in Stage; it is the standard
+`WHERE delta_column > watermark` pattern. Epoch is a plain number: easy to compare, store and pass between tools.
+
+**Trade-offs.** Rows that arrive late with an older `LASTMODIFIEDDATE` than the watermark are skipped
+(the source's change date must increase). The generated data was checked: days 0–12 lose no rows.
+A day delivered twice loads 0 rows the second time and creates no batch.
+
+---
+
 ## ADR-022 – S3 sync from Databricks (boto3 + secret scope), no CloudShell
 **Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
 

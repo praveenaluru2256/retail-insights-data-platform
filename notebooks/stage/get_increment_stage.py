@@ -20,6 +20,9 @@
 # MAGIC 3. **Incremental load**: pending = every file in `raw/`, plus archived files a table does not hold yet
 # MAGIC    (`LH_SOURCE_FILE_PATH`). The run gets a 5-digit batch id (10001, 10002, …) **only if it has new records**;
 # MAGIC    rows are appended under that `LH_BATCH_ID`, earlier batches are never replaced.
+# MAGIC    **Delta column filter**: from each file only rows with
+# MAGIC    `epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch` are loaded (`object_config.watermark_column`);
+# MAGIC    the watermark then moves to the max loaded value (epoch seconds). Empty / rebuilt table → watermark 0.
 # MAGIC 4. **Archive**: loaded files move to `archive/<system>/<YYYY>/<MM>/<DD>/`; a failed file stays in `raw/` and is
 # MAGIC    retried next run. The same moves (and the `error/` moves) are then applied in S3.
 # MAGIC
@@ -83,7 +86,7 @@ from retail_insights.framework import (  # noqa: E402
     s3_move_commands, stage_table_spec, validate_object_files, validate_unrecognised_files,
 )
 from retail_insights.framework.schema_evolution import (  # noqa: E402
-    EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
+    EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, OBJECT_STATE_V2_COLUMNS, sync_column_comments,
 )
 from retail_insights.framework.s3_bridge import has_s3_secret, mirror_moves, pull_raw, s3_client  # noqa: E402
 from retail_insights.framework.stage import excluded_columns_present, layout_needs_rebuild  # noqa: E402
@@ -128,6 +131,8 @@ elif S3_SYNC:
 
 ensure_columns(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 ensure_columns(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
+ensure_columns(spark, cfg.table("object_state"), OBJECT_STATE_V2_COLUMNS)       # last_watermark_epoch
+sync_column_comments(spark, cfg.table("object_state"), OBJECT_STATE_V2_COLUMNS)
 sync_column_comments(spark, cfg.table("object_config"), OBJECT_CONFIG_V2_COLUMNS)
 sync_column_comments(spark, cfg.table("execution_log"), EXECUTION_LOG_V2_COLUMNS)
 ensure_batch_log(spark, cfg)
@@ -199,18 +204,20 @@ for obj in objects:
     s3_commands += s3_move_commands(cfg, BUCKET, archived)
     results.append((obj.object_id, obj.object_name, spec.table, res.batch_id, len(checked.rejected),
                     res.files_pending, res.files_loaded, res.rows_loaded, res.rows_flagged_deleted,
-                    len(archived), res.status, res.message))
+                    res.watermark_before, res.watermark_after, len(archived), res.status, res.message))
     print(f"{obj.object_name:<12} {res.status:<9} files={res.files_loaded}/{res.files_pending} "
-          f"rows={res.rows_loaded} deletes={res.rows_flagged_deleted} archived={len(archived)} {res.message or ''}")
+          f"rows={res.rows_loaded} deletes={res.rows_flagged_deleted} "
+          f"watermark={res.watermark_before}->{res.watermark_after} archived={len(archived)} {res.message or ''}")
 
 if batch.release_if_unused():
     print("Nothing was loaded -> the batch id was released (the next run with new records gets it)")
 display(spark.createDataFrame(results, "object_id INT, object_name STRING, stage_table STRING, batch_id INT, "
                                        "files_rejected INT, files_pending INT, files_loaded INT, rows_loaded BIGINT, "
-                                       "rows_flagged_deleted BIGINT, files_archived INT, status STRING, message STRING"))
+                                       "rows_flagged_deleted BIGINT, watermark_epoch_before BIGINT, watermark_epoch_after BIGINT, "
+                                       "files_archived INT, status STRING, message STRING"))
 print(f"NEW BATCH {batch.batch_id} created for run {ctx.run_id}" if batch.batch_id
       else "No new records loaded -> no batch id created; earlier batches untouched")
-failed = [r[1] for r in results if r[10] == "FAILED"]
+failed = [r[1] for r in results if r[12] == "FAILED"]
 
 # COMMAND ----------
 
@@ -245,3 +252,17 @@ display(spark.sql(f"""
     LEFT JOIN {cfg.table('execution_log')} e
       ON e.batch_id = b.batch_id AND e.layer = 'STAGE' AND e.status = 'SUCCEEDED'
     GROUP BY ALL ORDER BY b.batch_id"""))
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Watermark per table (delta column, epoch seconds)
+
+# COMMAND ----------
+
+display(spark.sql(f"""
+    SELECT c.object_name, c.stage_table, c.watermark_column AS delta_column,
+           s.last_watermark_epoch, timestamp_seconds(s.last_watermark_epoch) AS last_watermark_ts, s.last_status
+    FROM {cfg.table('object_config')} c
+    JOIN {cfg.table('object_state')} s USING (object_id)
+    ORDER BY c.object_id"""))
