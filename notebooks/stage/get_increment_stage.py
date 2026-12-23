@@ -8,6 +8,8 @@
 # MAGIC
 # MAGIC The one notebook (job task `get_increment_stage`) for the Stage layer. Every run:
 # MAGIC
+# MAGIC 0. **From S3**: copies new files of `s3://<bucket>/raw/` into the volume `raw/` (AWS key in the secret scope
+# MAGIC    `aws`, set once with `notebooks/landing/setup_aws_secret`). Without the key it reads the volume only.
 # MAGIC 1. **Prepare** (safe to re-run, only changes what is missing): metadata columns and `batch_log`, re-seed
 # MAGIC    `metadata.object_config`, one schema per system of record (`stage_salesforce`, …) and one table per object:
 # MAGIC    the 11 **LH columns first**, then the business columns (STRING, UPPER CASE) read from the landing files.
@@ -19,7 +21,7 @@
 # MAGIC    (`LH_SOURCE_FILE_PATH`). The run gets a 5-digit batch id (10001, 10002, …) **only if it has new records**;
 # MAGIC    rows are appended under that `LH_BATCH_ID`, earlier batches are never replaced.
 # MAGIC 4. **Archive**: loaded files move to `archive/<system>/<YYYY>/<MM>/<DD>/`; a failed file stays in `raw/` and is
-# MAGIC    retried next run. Then run `python3 s3_volume_sync.py mirror` in CloudShell to apply the same moves in S3.
+# MAGIC    retried next run. The same moves (and the `error/` moves) are then applied in S3.
 # MAGIC
 # MAGIC ```
 # MAGIC raw/<system>/<object>.<ext>                         raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet
@@ -39,6 +41,7 @@ dbutils.widgets.text("through_load_date", "")   # optional YYYY-MM-DD: replay hi
 dbutils.widgets.text("objects", "all")
 dbutils.widgets.dropdown("archive_loaded", "true", ["true", "false"])
 dbutils.widgets.dropdown("reload_all", "false", ["false", "true"])
+dbutils.widgets.dropdown("s3_sync", "true", ["true", "false"])   # S3 raw/ -> volume before, archive/error moves -> S3 after
 
 import datetime as _dt
 
@@ -50,6 +53,7 @@ if THROUGH:
 ONLY = {o.strip() for o in dbutils.widgets.get("objects").split(",") if o.strip() and o.strip() != "all"}
 ARCHIVE = dbutils.widgets.get("archive_loaded") == "true"
 RELOAD = dbutils.widgets.get("reload_all") == "true"
+S3_SYNC = dbutils.widgets.get("s3_sync") == "true"
 
 import os
 import sys
@@ -81,15 +85,39 @@ from retail_insights.framework import (  # noqa: E402
 from retail_insights.framework.schema_evolution import (  # noqa: E402
     EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
 )
+from retail_insights.framework.s3_bridge import has_s3_secret, mirror_moves, pull_raw, s3_client  # noqa: E402
 from retail_insights.framework.stage import excluded_columns_present, layout_needs_rebuild  # noqa: E402
 
 CONFIG_PATH = os.path.join(REPO_ROOT, "config", "environments", "dev.yaml")
 cfg = FrameworkConfig.from_yaml(CONFIG_PATH)
 with open(CONFIG_PATH) as fh:
-    BUCKET = yaml.safe_load(fh)["aws"]["bucket"]
+    AWS = yaml.safe_load(fh)["aws"]
+BUCKET, SCOPE = AWS["bucket"], AWS.get("secret_scope", "aws")
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 print(f"run_id={ctx.run_id}  run_date={RUN_DATE}  through_load_date={THROUGH or '-'}  objects={sorted(ONLY) or 'all'}  "
-      f"archive_loaded={ARCHIVE}  reload_all={RELOAD}")
+      f"archive_loaded={ARCHIVE}  reload_all={RELOAD}  s3_sync={S3_SYNC}")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 0. From S3: new files of raw/ into the volume
+
+# COMMAND ----------
+
+s3 = None
+if S3_SYNC and has_s3_secret(dbutils, SCOPE):
+    s3 = s3_client(dbutils, SCOPE, AWS["region"])
+    # First finish any moves a previous run made in the volume but not yet in S3 (so nothing is pulled twice)
+    moves, copies = mirror_moves(s3, BUCKET, cfg.landing_root)
+    if moves or copies:
+        print(f"S3 catch-up: {len(moves)} moved, {len(copies)} copied from an earlier run")
+    pulled = pull_raw(s3, BUCKET, cfg.landing_root)
+    print(f"from s3://{BUCKET}/raw/: {len(pulled)} new file(s) copied into the volume")
+    for k in pulled:
+        print("  ", k)
+elif S3_SYNC:
+    print(f"S3 sync skipped: no AWS key in secret scope '{SCOPE}' (run notebooks/landing/setup_aws_secret once). "
+          "Reading the volume only.")
 
 # COMMAND ----------
 
@@ -187,14 +215,20 @@ failed = [r[1] for r in results if r[10] == "FAILED"]
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Keep S3 in step
-# MAGIC
-# MAGIC Free Edition cannot write to S3. `python3 s3_volume_sync.py mirror` (CloudShell) applies the same raw/ → archive/
-# MAGIC and raw/ → error/ moves in S3; the commands below are the same moves for reference.
+# MAGIC ## 5. Same moves in S3 (raw/ → archive/ and raw/ → error/)
 
 # COMMAND ----------
 
-print("\n".join(s3_commands) if s3_commands else "Nothing to move in S3 for this run.")
+if s3 is not None:
+    moves, copies = mirror_moves(s3, BUCKET, cfg.landing_root)
+    for raw, dest in moves:
+        print(f"S3 moved   {raw} -> {dest}")
+    for dest in copies:
+        print(f"S3 copied  {dest}")
+    print(f"S3: {len(moves)} moved, {len(copies)} copied")
+else:
+    print("S3 not updated (s3_sync off or no AWS key). Moves made in the volume:")
+    print("\n".join(s3_commands) if s3_commands else "  none")
 assert not failed, f"Stage load failed for: {failed} - the failed file stays in raw/ and is retried next run (see metadata.error_log)"
 
 # COMMAND ----------

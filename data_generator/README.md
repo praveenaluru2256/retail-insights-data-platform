@@ -56,7 +56,10 @@ One day at a time: `python3 -m data_generator.delivery --day N --to-s3` writes t
 
 Files arrive one delivery at a time, as the source systems would send them (same names every day):
 
-All in AWS CloudShell (free, region us-east-2, already signed in to AWS – no keys needed):
+**Databricks (recommended, no CloudShell):** `notebooks/landing/put_delivery_s3` generates the next day straight
+into S3, then `notebooks/stage/get_increment_stage` pulls, loads and archives (see `docs/s3-volume-sync.md`).
+
+Alternative – AWS CloudShell (free, region us-east-2, already signed in to AWS – no keys needed):
 
 1. **S3 (the source)** – generate the day straight into the bucket's `raw/`:
    ```bash
