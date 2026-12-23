@@ -6,19 +6,26 @@
 #   -> replace everything with this file -> Save.
 #   Later changes: edit this file in Git, then paste it again the same way.
 #
-#   put_delivery_s3
-#        │
-#        ├── wave 1 (master data)   stage_suppliers  stage_stores  stage_promotions  stage_products  stage_customers
-#        │
-#        └── wave 2 (transactions)  stage_orders  stage_order_items  stage_payments  stage_returns  stage_inventory
+#   put_delivery_s3   first
+#   stage_suppliers, stage_stores, stage_promotions, stage_customers   after put_delivery_s3
+#   stage_products      after suppliers
+#   stage_orders        after customers, stores, promotions
+#   stage_inventory     after stores, products
+#   stage_order_items   after orders, products
+#   stage_payments      after orders
+#   stage_returns       after order_items, customers
 #
-# * Free Edition runs at most 5 job tasks at the same time per account, so the 10 stage tables run in
-#   two waves of 5 (wave 2 waits for wave 1).
+# * Each stage table runs after the tables its data-quality relationships rules check (metadata.dq_rules),
+#   so a child row is never checked before its parent's file of the same day is loaded.
+# * Free Edition runs at most 5 job tasks at the same time per account; this graph never has more than 4.
 # * Job parameter run_id = {{job.run_id}} is passed to every notebook, so all 10 tables of one run share
 #   one 5-digit batch (metadata.batch_log). run_date = the job's start date (archive/ folder + LH_LOAD_DATE).
 # * Notebooks run from the Databricks Git folder (pull the branch you want first).
+# * No automatic retries: a failed stage task (e.g. an ERROR data-quality rule) is looked at, fixed and
+#   re-run with Repair run; a blind retry would find its file already archived and end green.
 # * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
-# * Adding a table later: copy one stage_... task block, change task_key and notebook_path, add it to a wave.
+# * Adding a table later: copy one stage_... task block, change task_key and notebook_path, set depends_on
+#   to its parent tables.
 # =============================================================
 resources:
   jobs:
@@ -26,7 +33,8 @@ resources:
       name: daily_load
       description: >-
         Deliver the next simulated source day to S3 + the landing volume (put_delivery_s3), then load the
-        10 stage tables incrementally (delta column LASTMODIFIEDDATE > watermark) in two waves of 5.
+        10 stage tables incrementally (delta column LASTMODIFIEDDATE > watermark) with data-quality checks,
+        parents before children.
       max_concurrent_runs: 1
       performance_target: STANDARD       # Free Edition: standard serverless uses less of the daily quota
       queue:
@@ -55,106 +63,80 @@ resources:
           timeout_seconds: 1800
           max_retries: 0                   # a refused delivery (files still waiting) fails the same way again
 
-        # ---------------------------------------------------------------- stage wave 1: master data
+        # ---------------------------------------------------------------- stage: a table runs after the tables
+        # its relationships rules point to (parents loaded first), e.g. order_items after orders and products
         - task_key: stage_suppliers
           depends_on:
             - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_ariba/suppliers
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800
         - task_key: stage_stores
           depends_on:
             - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_workday/stores
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800
         - task_key: stage_promotions
           depends_on:
             - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce_mc/promotions
-          max_retries: 1
-          min_retry_interval_millis: 60000
-          timeout_seconds: 1800
-        - task_key: stage_products
-          depends_on:
-            - task_key: put_delivery_s3
-          notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_s4hana/products
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800
         - task_key: stage_customers
           depends_on:
             - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce/customers
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800
-
-        # ---------------------------------------------------------------- stage wave 2: transactions
+        - task_key: stage_products
+          depends_on:
+            - task_key: stage_suppliers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_s4hana/products
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          timeout_seconds: 1800
         - task_key: stage_orders
           depends_on:
-            - task_key: stage_suppliers
+            - task_key: stage_customers
             - task_key: stage_stores
             - task_key: stage_promotions
-            - task_key: stage_products
-            - task_key: stage_customers
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/orders
-          max_retries: 1
-          min_retry_interval_millis: 60000
-          timeout_seconds: 1800
-        - task_key: stage_order_items
-          depends_on:
-            - task_key: stage_suppliers
-            - task_key: stage_stores
-            - task_key: stage_promotions
-            - task_key: stage_products
-            - task_key: stage_customers
-          notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/order_items
-          max_retries: 1
-          min_retry_interval_millis: 60000
-          timeout_seconds: 1800
-        - task_key: stage_payments
-          depends_on:
-            - task_key: stage_suppliers
-            - task_key: stage_stores
-            - task_key: stage_promotions
-            - task_key: stage_products
-            - task_key: stage_customers
-          notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_adyen/payments
-          max_retries: 1
-          min_retry_interval_millis: 60000
-          timeout_seconds: 1800
-        - task_key: stage_returns
-          depends_on:
-            - task_key: stage_suppliers
-            - task_key: stage_stores
-            - task_key: stage_promotions
-            - task_key: stage_products
-            - task_key: stage_customers
-          notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/returns
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800
         - task_key: stage_inventory
           depends_on:
-            - task_key: stage_suppliers
             - task_key: stage_stores
-            - task_key: stage_promotions
             - task_key: stage_products
-            - task_key: stage_customers
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_manhattan_wms/inventory
-          max_retries: 1
-          min_retry_interval_millis: 60000
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          timeout_seconds: 1800
+        - task_key: stage_order_items
+          depends_on:
+            - task_key: stage_orders
+            - task_key: stage_products
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/order_items
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          timeout_seconds: 1800
+        - task_key: stage_payments
+          depends_on:
+            - task_key: stage_orders
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_adyen/payments
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          timeout_seconds: 1800
+        - task_key: stage_returns
+          depends_on:
+            - task_key: stage_order_items
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/returns
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           timeout_seconds: 1800

@@ -84,12 +84,16 @@ retail-insights-data-platform/
 ├── powerbi/                 # semantic model notes, DAX measures, report screenshots
 ├── sql/
 │   ├── setup/               # catalog, schemas (incl. 8 stage_<system> schemas), volume
-│   ├── metadata/            # metadata table DDL (6 tables) + seed data
-│   └── stage/<schema>/<table>.sql   # one DDL file per stage table (10)
+│   ├── metadata/            # metadata table DDL (9 tables, incl. dq_rules + dq_results) + seed data
+│   └── stage/<schema>/<table>.sql   # one DDL file per stage table (10) + its data-quality rules (MERGE)
 ├── src/
 │   └── retail_insights/
 │       ├── framework/       # building blocks: config, file checks, DataFrame load, batch log, logging, S3
 │       └── macros/          # reusable functions the models call, e.g. get_increment_stage('<table>')
+├── tests/
+│   ├── dq.py                # data-quality runner the stage notebooks call
+│   ├── schema/              # header, column (not_null, unique, accepted_values, relationships), row, table checks
+│   └── validation/          # reconciliation: source -> stage, stage -> source, sums, total records
 ├── .env.example             # placeholder environment variables
 └── .gitignore
 ```
@@ -153,6 +157,7 @@ See [`data_generator/README.md`](data_generator/README.md) and [`docs/s3-volume-
 ### Step 5 – Create the metadata and stage tables
 In the SQL Editor run, one at a time: `sql/metadata/01_create_metadata_tables.sql`,
 `sql/metadata/02_seed_object_config.sql`, then each `sql/stage/<schema>/<table>.sql` (see the table in Step 1).
+Each stage script ends with a MERGE that writes the table's data-quality rules to `metadata.dq_rules`.
 
 ### Step 6 – Stage layer: one notebook per table (Phase 4)
 Each stage table has its own notebook, e.g. `notebooks/stage/stage_salesforce/customers.py`:
@@ -170,6 +175,12 @@ watermark from `metadata.object_state.last_watermark_epoch`, adds the LH columns
 column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the new
 watermark. See [`docs/stage-layer.md`](docs/stage-layer.md).
 
+**Data quality.** Around the load, the notebook checks each file (name, not empty, columns – a bad file goes to
+`error/`), reconciles it after archiving (source → stage, stage → source, sums), then runs the column, row and
+table rules on the rows it loaded (`not_null`, `unique`, `accepted_values`, `relationships`, expressions,
+row count, freshness, total records). Results → `metadata.dq_results`; a failed `ERROR` rule fails the task,
+`WARN` is logged. See [`docs/data-quality.md`](docs/data-quality.md).
+
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
 All in Databricks:
 
@@ -186,15 +197,19 @@ All in Databricks:
 Steps 1–2 above run as one job, defined in [`jobs/daily_load.yml`](jobs/daily_load.yml):
 
 ```
-put_delivery_s3 ──► wave 1: suppliers, stores, promotions, products, customers
-                └─► wave 2: orders, order_items, payments, returns, inventory  (after wave 1)
+put_delivery_s3 ──► suppliers, stores, promotions, customers
+suppliers ──► products            customers + stores + promotions ──► orders
+stores + products ──► inventory   orders + products ──► order_items ──► returns (+ customers)
+orders ──► payments
 ```
 
 - **Create / update:** Jobs & Pipelines → `daily_load` → ⋮ → *Edit as YAML* → paste the file → Save.
 - **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch) and
   `run_date = {{job.start_time.iso_date}}` (archive folder date).
-- **Two waves of 5:** Free Edition runs at most 5 job tasks at once.
-- **Retries:** stage tasks retry once after 60 s; `put_delivery_s3` never retries (a refused delivery fails the same way).
+- **Parents before children:** each table waits for the tables its `relationships` rules check; never more than
+  4 tasks at once (Free Edition limit: 5).
+- **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden
+  (the file is already archived); look at `metadata.dq_results`, fix, then *Repair run*.
 - **Schedule:** 06:30 America/Chicago, created **paused** – turn it on under *Schedules & Triggers*.
 - **Failure email** to the job owner. Compute: serverless, *Performance optimized* off (standard).
 - **Run order before the job runs:** pull the branch into the Databricks Git folder (the tasks run the notebooks from it).
@@ -225,7 +240,7 @@ pip install -r requirements-dev.txt
 | 4.2 | File discovery and validation, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Done |
 | 4.4 | Daily deliveries, archive, reruns and recovery | Done |
-| 4.5 | Stage validation and PR | Planned |
+| 4.5 | Stage data quality + reconciliation (`dq_rules`, `dq_results`, `tests/`) | Done |
 | 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
 | 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |
