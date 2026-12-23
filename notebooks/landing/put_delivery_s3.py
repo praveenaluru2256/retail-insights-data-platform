@@ -19,7 +19,7 @@
 # MAGIC * Needs the AWS key in the secret scope `aws` (one-time: `setup_aws_secret`).
 # MAGIC
 # MAGIC Then run `notebooks/stage/get_increment_stage` – it copies the new files from S3 into the volume, loads them
-# MAGIC and moves them to `archive/` in both places. No CloudShell.
+# MAGIC and moves them to `archive/` in both places.
 
 # COMMAND ----------
 

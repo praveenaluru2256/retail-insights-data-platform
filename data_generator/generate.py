@@ -6,12 +6,12 @@ Usage (from the repository root):
 Output:
     <output-dir>/deliveries/2025-12-31/raw/<system>/<entity>.<ext>   baseline delivery (all rows)
     <output-dir>/deliveries/2026-01-0N/raw/<system>/<entity>.<ext>   daily incremental (CDC) deliveries
-    Each deliveries/<date>/raw/ folder is copied as-is to the bucket's raw/ (CloudShell), e.g.
+    Each deliveries/<date>/raw/ folder matches the bucket's raw/ layout, e.g.
     raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet.
     <output-dir>/_metadata/files.csv           one row per generated file (rows, op counts, bytes)
     <output-dir>/_metadata/row_issues.csv      dirty rows injected on purpose (for Silver DQ)
     <output-dir>/_metadata/bad_files.csv       files that the file checks must route to error/
-    <output-dir>/retail_pos_deliveries.zip     deliveries/ folder zipped (with --zip; for CloudShell -> S3 only)
+    <output-dir>/retail_pos_deliveries.zip     deliveries/ folder zipped (with --zip)
 """
 
 from __future__ import annotations
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--incremental-days", default=7, type=int)
     parser.add_argument("--no-row-issues", action="store_true", help="do not inject dirty rows")
     parser.add_argument("--no-bad-files", action="store_true", help="do not create file-level failures")
-    parser.add_argument("--zip", action="store_true", help="also create retail_pos_deliveries.zip (for CloudShell -> S3)")
+    parser.add_argument("--zip", action="store_true", help="also create retail_pos_deliveries.zip")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
