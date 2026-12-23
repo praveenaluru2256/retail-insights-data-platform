@@ -57,22 +57,22 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
-## ADR-025 – Stage as dbt-style models: one DDL file + one model notebook per table, one reusable macro
+## ADR-025 – Stage: one notebook per table; get_increment_stage loads by delta column and watermark
 **Date:** 2026-12-23 · **Phase:** 4.4d · **Status:** Accepted (replaces the single get_increment_stage notebook)
 
-**Decision.** Each stage table has its own DDL file (`sql/stage/<schema>/<table>.sql`) and model notebook
-(`notebooks/stage/models/<schema>/<table>.py`). A model only calls the macro `get_increment_stage(spark, "<table>")`
-(`src/retail_insights/macros/stage.py`), which creates the table from its DDL file, checks the files, loads new rows
-with DataFrames (read → LH columns → watermark `where` → `writeTo().append()` → `agg()` stats) and archives them.
-`notebooks/stage/run_stage` runs all models (or a list) under one run id, so one run = one batch.
-Configuration stays in `metadata.object_config`; `full_refresh = true` rebuilds a table like dbt `--full-refresh`.
+**Decision.** Each stage table has its own notebook (`notebooks/stage/<schema>/<table>.py`) with three visible
+steps: read the source file into a DataFrame, call `get_increment_stage(spark, df, object_name, target_table,
+delta_column, ...)`, move the file to `archive/`. `get_increment_stage` (`src/retail_insights/macros/stage.py`)
+does only the incremental load: watermark from `object_state.last_watermark_epoch`, LH columns,
+`WHERE epoch(delta column) > watermark`, append under a 5-digit batch, new watermark back to `object_state`.
+Stage tables are created once from `sql/stage/<schema>/<table>.sql` by the setup notebook.
 
-**Why.** A table can be run, debugged and changed on its own; adding a table = one DDL file + one 10-line model
-(+ a seed row). The logic exists once, so every table behaves the same. The layout reads like a dbt project,
-which is familiar to reviewers.
+**Why.** Each table can be read, run and debugged on its own, and the incremental rule is visible in one function.
+DDL stays in SQL scripts because creating a table is a one-time step, not part of the daily load.
 
-**Trade-offs.** Each model in `run_stage` starts its own notebook context (a few seconds each). Table layout
-changes are explicit (edit the DDL, run with `full_refresh`) instead of being derived from the files.
+**Trade-offs.** Ten notebooks repeat a few setup lines. File-name/format checks and `error/` routing are no longer
+part of Stage (a notebook only reads its own `<table>.<ext>`). Running all tables in one go needs a Workflows job
+(planned).
 
 ---
 

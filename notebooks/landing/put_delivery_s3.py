@@ -23,8 +23,8 @@
 # MAGIC Every run first applies the previous load's moves to S3 (volume `archive/` and `error/` → same paths in S3), so S3
 # MAGIC stays a copy of the volume and its `raw/` only holds deliveries that are not loaded yet.
 # MAGIC
-# MAGIC Then run `notebooks/stage/run_stage` (all tables) or one model in `notebooks/stage/models/` – they load the new
-# MAGIC files from the volume and move them to `archive/` in the volume.
+# MAGIC Then run the stage notebook of each table (`notebooks/stage/<schema>/<table>`) – each loads its new rows from the
+# MAGIC volume and moves its file to `archive/` in the volume.
 
 # COMMAND ----------
 
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
               [f"volume {k}" for k in waiting_in_volume(cfg.landing_root, keys)]
     if waiting and not OVERWRITE:
         raise RuntimeError("Not delivered - files of an earlier delivery are still waiting in raw/: "
-                           f"{waiting}. Run notebooks/stage/run_stage first (or set overwrite = true).")
+                           f"{waiting}. Run the stage notebooks first (or set overwrite = true).")
     upload_files(client, BUCKET, os.path.join(tmp, "files"), keys)                  # 1. S3 (system of record)
     in_volume = copy_to_volume(os.path.join(tmp, "files"), cfg.landing_root, keys)  # 2. landing volume
 
@@ -140,4 +140,4 @@ for k, v in zip(keys, in_volume):
 cols = [c for c in ("entity", "rows", "inserts", "updates", "deletes") if c in files.columns]
 display(files[cols])
 print(f"Day {DAY} ({delivery_date}): {len(keys)} file(s) in s3://{BUCKET}/raw/ and {cfg.landing_root}/raw/. "
-      "Next: run notebooks/stage/run_stage")
+      "Next: run the stage notebooks in notebooks/stage/<schema>/")

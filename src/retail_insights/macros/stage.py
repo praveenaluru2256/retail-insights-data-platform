@@ -1,105 +1,44 @@
-"""Stage macros - the reusable functions every Stage model calls (like dbt macros).
+"""Stage macros - reusable functions the per-table stage notebooks call.
 
-A Stage *model* is one small notebook per table (notebooks/stage/models/<schema>/<table>.py) plus one DDL file
-(sql/stage/<schema>/<table>.sql). The model only names its table; everything else happens here, with DataFrames:
+Each stage table has its own notebook (notebooks/stage/<schema>/<table>.py):
 
-    get_increment_stage(spark, "customers")
-        1. create_stage_table      run sql/stage/stage_salesforce/customers.sql (CREATE TABLE IF NOT EXISTS)
-        2. check_landing_files     raw/salesforce/customers.csv: name, format, not empty -> bad files to error/
-        3. load_object_to_stage    read file -> DataFrame -> LH columns -> WHERE epoch(LASTMODIFIEDDATE) > watermark
-                                   -> append under the run's 5-digit batch -> execution_log + object_state
-        4. archive                 loaded files raw/ -> archive/<system>/YYYY/MM/DD/
+    df = spark.read...(source file)                              1. read the source
+    get_increment_stage(spark, df, object_name=..., ...)         2. load only new rows, update the watermark
+    archive_file(cfg, source_path, archive_rel)                  3. move the file to archive/
 
-Input is the landing volume only: notebooks/landing/put_delivery_s3 writes every delivery to S3 *and* the volume,
-and keeps S3 archive/ and error/ in step. Nothing in Stage talks to S3.
+get_increment_stage:
+    a. watermark  = object_state.last_watermark_epoch   (0 when the stage table is empty)
+    b. stage rows = source columns UPPER CASE (updated_at -> LASTMODIFIEDDATE, ...) + 11 LH columns
+    c. new rows   = WHERE epoch(<delta column>) > watermark
+    d. INSERT     = append to the stage table under the run's 5-digit batch id (only if there are new rows)
+    e. watermark  = max(<delta column>) loaded -> object_state.last_watermark_epoch; one execution_log row
 
-Run once per pipeline run (not per model): prepare_stage_metadata() and reject_unrecognised_files() - the runner
-notebook notebooks/stage/run_stage.py calls them, a model run on its own calls prepare_stage_metadata() itself.
+Stage tables are created once by notebooks/metadata/00_setup_metadata_framework (sql/stage/<schema>/<table>.sql).
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, dataclass, field
+import shutil
 from datetime import date
 from typing import TYPE_CHECKING
 
-from ..framework.batch import LazyBatch, ensure_batch_log
+from ..framework.batch import allocate_batch
 from ..framework.config import FrameworkConfig, ObjectConfig, load_object_configs
-from ..framework.landing import (
-    discover_archived_files, log_rejected_files, validate_object_files, validate_unrecognised_files,
-)
+from ..framework.execution import ExecutionLogger, Layer
+from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext
-from ..framework.schema_evolution import (
-    EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, OBJECT_STATE_V2_COLUMNS, ensure_columns,
-    sync_column_comments,
-)
-from ..framework.sql_runner import run_sql_file
-from ..framework.stage import LH_STAGE_COLUMNS, excluded_columns_present
-from ..framework.stage_load import archive_loaded_files, load_object_to_stage
+from ..framework.schema_evolution import ColumnSpec, ensure_columns
+from ..framework.stage import LH_STAGE_COLUMNS, business_column_comment, stage_business_columns, table_delivery_mode
+from ..framework.stage_load import add_lh_columns, epoch_seconds, epoch_to_datetime
+from ..framework.state import get_state, mark_failure, mark_success
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyspark.sql import SparkSession
+    from pyspark.sql import DataFrame, SparkSession
 
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
 
 
-@dataclass
-class StageModelResult:
-    """What one model run did (returned to the runner as JSON through dbutils.notebook.exit)."""
-    object_name: str
-    stage_table: str
-    status: str = "SKIPPED"
-    batch_id: int | None = None
-    files_rejected: int = 0
-    files_pending: int = 0
-    files_loaded: int = 0
-    rows_loaded: int = 0
-    rows_flagged_deleted: int = 0
-    watermark_epoch_before: int | None = None
-    watermark_epoch_after: int | None = None
-    files_archived: int = 0
-    message: str | None = None
-    notes: list[str] = field(default_factory=list)
-
-    def as_dict(self) -> dict:
-        return asdict(self)
-
-
-# ---------------------------------------------------------------------------- paths
-def ddl_path(repo_root: str, obj: ObjectConfig) -> str:
-    """sql/stage/<schema>/<table>.sql for the object (schema = stage_<system of record>)."""
-    schema, table = obj.stage_table.split(".")[-2:]
-    return os.path.join(repo_root, "sql", "stage", schema, f"{table}.sql")
-
-
-def model_path(obj: ObjectConfig) -> str:
-    """Notebook path of the object's model, relative to notebooks/stage/."""
-    schema, table = obj.stage_table.split(".")[-2:]
-    return f"./models/{schema}/{table}"
-
-
-# ---------------------------------------------------------------------------- once per run
-def prepare_stage_metadata(spark: "SparkSession", cfg: FrameworkConfig, repo_root: str) -> None:
-    """Metadata columns added since Phase 3, batch_log, and the object_config seed (safe to re-run)."""
-    for table, cols in (("object_config", OBJECT_CONFIG_V2_COLUMNS), ("execution_log", EXECUTION_LOG_V2_COLUMNS),
-                        ("object_state", OBJECT_STATE_V2_COLUMNS)):
-        ensure_columns(spark, cfg.table(table), cols)
-        sync_column_comments(spark, cfg.table(table), cols)
-    ensure_batch_log(spark, cfg)
-    run_sql_file(spark, os.path.join(repo_root, "sql", "metadata", "02_seed_object_config.sql"), verbose=False)
-
-
-def reject_unrecognised_files(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext,
-                              run_date: date) -> list[str]:
-    """Files in raw/ that belong to no configured object (e.g. payment.csv) -> error/ + error_log."""
-    unknown = validate_unrecognised_files(cfg, load_object_configs(spark, cfg), run_date=run_date)
-    if unknown.rejected:
-        log_rejected_files(spark, cfg, ctx, None, unknown)
-    return sorted(unknown.moved)
-
-
-# ---------------------------------------------------------------------------- per model
 def get_object(spark: "SparkSession", cfg: FrameworkConfig, object_name: str) -> ObjectConfig:
     found = load_object_configs(spark, cfg, [object_name])
     if not found:
@@ -107,86 +46,115 @@ def get_object(spark: "SparkSession", cfg: FrameworkConfig, object_name: str) ->
     return found[0]
 
 
-def create_stage_table(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, repo_root: str, *,
-                       full_refresh: bool = False) -> tuple[str, list[str]]:
-    """Create the model's table from its DDL file (like dbt materialising a model). Returns (table, notes).
+def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, target_table: str,
+                      delta_column: str) -> int:
+    """Epoch seconds the source rows are compared with (0 = load everything)."""
+    from pyspark.sql import functions as F
 
-    * full_refresh = drop first; the load then refills the empty table from archive/ (watermark 0).
-    * object_config.excluded_columns still in the table are dropped in place (Delta column mapping, rows stay).
+    target = spark.table(target_table)
+    if target.limit(1).count() == 0:                       # new or emptied table: load all rows again
+        return 0
+    epoch = get_state(spark, cfg, obj.object_id).get("last_watermark_epoch")
+    if epoch is not None:
+        return int(epoch)
+    # first run after the watermark column was added: what the table already holds
+    return int(target.agg(F.max(epoch_seconds(delta_column))).first()[0] or 0)
+
+
+def to_stage_rows(df: "DataFrame", obj: ObjectConfig, *, business_columns: list[str], batch_id: int,
+                  row_offset: int, source_file: str | None, load_date: date) -> "DataFrame":
+    """Source DataFrame (as delivered) -> stage layout: 11 LH columns + business columns, all values STRING."""
+    from pyspark.sql import Window
+    from pyspark.sql import functions as F
+
+    src = df.select([F.col(f"`{c}`").cast("string").alias(c) for c in df.columns])
+    src = (src.withColumn("_mid", F.monotonically_increasing_id())
+              .withColumn("_src_row_num", F.row_number().over(Window.orderBy("_mid")).cast("bigint"))
+              .drop("_mid"))
+    return add_lh_columns(src, obj, batch_id=batch_id, delivery_mode=table_delivery_mode(obj),
+                          business_columns=business_columns, row_offset=row_offset,
+                          source_file_path=source_file, load_date=load_date)
+
+
+def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: str, target_table: str,
+                        delta_column: str, cfg: FrameworkConfig, ctx: RunContext,
+                        source_file: str | None = None, run_date: date | None = None) -> dict:
+    """Insert the rows of `df` whose delta column is newer than the watermark; then move the watermark.
+
+    Returns a summary dict: rows_read, rows_loaded, rows_filtered, watermark_before/after, batch_id, status.
     """
-    table = cfg.qualify(obj.stage_table)
-    path = ddl_path(repo_root, obj)
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"No DDL for {table}: create {os.path.relpath(path, repo_root)}")
-    notes = []
-    schema = table.rsplit(".", 1)[0]
-    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {schema} COMMENT 'Stage: deliveries from {obj.source_system} - "
-              f"business columns as delivered (STRING) + LH columns'")
-    if full_refresh and spark.catalog.tableExists(table):
-        spark.sql(f"DROP TABLE {table}")
-        notes.append("full refresh: table dropped and recreated")
-    run_sql_file(spark, path, verbose=False)
-    if dropped := excluded_columns_present(spark, table, obj):
-        spark.sql(f"ALTER TABLE {table} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
-                  f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
-        spark.sql(f"ALTER TABLE {table} DROP COLUMNS ({', '.join(f'`{c}`' for c in dropped)})")
-        notes.append(f"dropped excluded column(s) {dropped}")
-    sync_column_comments(spark, table, LH_STAGE_COLUMNS)
-    return table, notes
+    from pyspark.sql import functions as F
 
-
-def get_increment_stage(spark: "SparkSession", object_name: str, *, cfg: FrameworkConfig, ctx: RunContext,
-                        repo_root: str, run_date: date | None = None, through_load_date: str | None = None,
-                        full_refresh: bool = False, archive_loaded: bool = True,
-                        prepare: bool = True) -> StageModelResult:
-    """Load one Stage table incrementally from the landing volume. The only function a model calls.
-
-    Incremental on two levels: new files only (not yet in the table / execution_log), and inside each file only
-    rows with epoch(<object_config.watermark_column>) > object_state.last_watermark_epoch.
-    Batch: the run's 5-digit batch id (shared by every model of the same run_id), allocated only when a file is
-    pending and given back when nothing was loaded.
-    """
     run_date = run_date or date.today()
-    if prepare:
-        prepare_stage_metadata(spark, cfg, repo_root)
+    delta_column = delta_column.upper()
     obj = get_object(spark, cfg, object_name)
-    table, notes = create_stage_table(spark, cfg, obj, repo_root, full_refresh=full_refresh)
-    out = StageModelResult(obj.object_name, table, notes=notes)
+    if not spark.catalog.tableExists(target_table):
+        raise ValueError(f"{target_table} does not exist - run notebooks/metadata/00_setup_metadata_framework once")
 
-    # File checks: bad files -> error/<system>/YYYY/MM/DD/ + error_log
-    checked = validate_object_files(cfg, obj, run_date=run_date)
-    if checked.rejected:
-        log_rejected_files(spark, cfg, ctx, obj, checked)
-    out.files_rejected = len(checked.rejected)
+    # stage columns: what the table has, plus any new source column (added at the end)
+    business = [c for c in spark.table(target_table).columns if c not in LH_NAMES]
+    new_cols = [c for c in stage_business_columns(df.columns, obj.excluded_columns) if c not in business]
+    if new_cols:
+        ensure_columns(spark, target_table, [ColumnSpec(c, "STRING", business_column_comment(c)) for c in new_cols])
+        business += new_cols
+    if delta_column not in business:
+        raise ValueError(f"delta column {delta_column} is not a column of {target_table}")
 
-    # New files wait in raw/; archived ones are read only when the table lacks them (empty / refreshed table)
-    files = checked.valid + discover_archived_files(cfg, obj)
-    if through_load_date:
-        files = [f for f in files if (f.load_date_text or "") <= through_load_date]
+    watermark = current_watermark(spark, cfg, obj, target_table, delta_column)
+    row_offset = int(spark.table(target_table).agg(F.coalesce(F.max("LH_ROW_ID"), F.lit(0))).first()[0])
 
-    business = [c for c in spark.table(table).columns if c not in LH_NAMES]
-    batch = LazyBatch(spark, cfg, ctx)
-    res = load_object_to_stage(spark, cfg, ctx, obj, files, stage_table=table, business_columns=business,
-                               get_batch_id=batch, run_date=run_date)
-    archived = archive_loaded_files(cfg, res.archive_targets) if archive_loaded else {}
-    if batch.release_if_unused():
-        notes.append("nothing loaded: batch id given back")
+    def stage_rows(batch_id: int) -> "DataFrame":
+        rows = to_stage_rows(df, obj, business_columns=business, batch_id=batch_id, row_offset=row_offset,
+                             source_file=source_file, load_date=run_date)
+        epoch = epoch_seconds(delta_column)
+        return rows.where(epoch.isNull() | (epoch > F.lit(watermark)))     # only new rows
 
-    out.status, out.batch_id, out.message = res.status, res.batch_id, res.message
-    out.files_pending, out.files_loaded = res.files_pending, res.files_loaded
-    out.rows_loaded, out.rows_flagged_deleted = res.rows_loaded, res.rows_flagged_deleted
-    out.watermark_epoch_before, out.watermark_epoch_after = res.watermark_before, res.watermark_after
-    out.files_archived = len(archived)
-    return out
+    rows_read = df.count()
+    rows_new = stage_rows(0).count()
+    batch_id = allocate_batch(spark, cfg, ctx).batch_id if rows_new else None   # batch only for new records
+    run_ctx = ctx.with_batch(batch_id) if batch_id else ctx
+
+    with ExecutionLogger(spark, cfg, run_ctx, obj, Layer.STAGE, load_type="incremental", load_date=run_date,
+                         source_file=source_file) as ex:
+        try:
+            wm_after = watermark
+            if rows_new:
+                stage_rows(batch_id).writeTo(target_table).append()                    # INSERT
+                stats = (spark.table(target_table)
+                         .where((F.col("LH_BATCH_ID") == batch_id) & (F.col("LH_ROW_ID") > row_offset))
+                         .agg(F.count(F.lit(1)).alias("n"), F.count_if(F.col("LH_DELETE_FLAG")).alias("d"),
+                              F.max(epoch_seconds(delta_column)).alias("wm")).first())
+                rows_new, wm_after = int(stats["n"]), max(watermark, int(stats["wm"] or 0))
+                ex.counts.deleted = int(stats["d"])
+            else:
+                ex.batch_used = False
+            ex.counts.read, ex.counts.inserted, ex.rows_filtered = rows_read, rows_new, rows_read - rows_new
+            ex.watermark_epoch_before, ex.watermark_epoch_after = watermark, wm_after
+            ex.watermark_before, ex.watermark_after = epoch_to_datetime(watermark), epoch_to_datetime(wm_after)
+            ex.message = (f"{rows_new} of {rows_read} rows with {delta_column} > {watermark} -> {target_table}"
+                          + (f" (batch {batch_id})" if batch_id else ""))
+        except Exception:
+            mark_failure(spark, cfg, obj.object_id, ctx.run_id)
+            raise
+    mark_success(spark, cfg, obj.object_id, ctx.run_id, "incremental", run_date, ex.watermark_after,
+                 watermark_epoch=wm_after)
+    return {"object_name": object_name, "target_table": target_table, "status": ex.status, "batch_id": batch_id,
+            "rows_read": rows_read, "rows_loaded": rows_new, "rows_filtered": rows_read - rows_new,
+            "watermark_before": watermark, "watermark_after": wm_after, "source_file": source_file}
 
 
-RESULT_SCHEMA = ("object_name STRING, stage_table STRING, status STRING, batch_id INT, files_rejected INT, "
-                 "files_pending INT, files_loaded INT, rows_loaded BIGINT, rows_flagged_deleted BIGINT, "
-                 "watermark_epoch_before BIGINT, watermark_epoch_after BIGINT, files_archived INT, message STRING, "
-                 "notes ARRAY<STRING>")
+# ---------------------------------------------------------------------------- source files
+def archive_path(cfg: FrameworkConfig, source_path: str, run_date: date | None = None) -> str:
+    """raw/<system>/<file> -> archive/<system>/YYYY/MM/DD/<file> (time suffix if that name is taken that day)."""
+    system, file_name = os.path.basename(os.path.dirname(source_path)), os.path.basename(source_path)
+    return dated_rel_path(cfg, cfg.archive_prefix, system, file_name, run_date or date.today())
 
 
-def results_dataframe(spark: "SparkSession", results: list[dict]):
-    """Model results (dicts from StageModelResult.as_dict) -> one DataFrame for display."""
-    names = [c.split()[0] for c in RESULT_SCHEMA.split(", ")]
-    return spark.createDataFrame([tuple(r.get(n) for n in names) for r in results], RESULT_SCHEMA)
+def archive_file(cfg: FrameworkConfig, source_path: str, archive_rel: str) -> str:
+    """Move the loaded source file to its archive path; returns the new absolute path."""
+    dest = os.path.join(cfg.landing_root.rstrip("/"), archive_rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        raise FileExistsError(f"Not overwriting {archive_rel}")
+    shutil.move(source_path, dest)
+    return dest
