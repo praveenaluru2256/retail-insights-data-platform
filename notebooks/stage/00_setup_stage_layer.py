@@ -8,7 +8,7 @@
 # MAGIC
 # MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
 # MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
-# MAGIC 3. Create one stage table per active object: the 12 **LH columns first** (all column names UPPER CASE), then the
+# MAGIC 3. Create one stage table per active object: the 11 **LH columns first** (all column names UPPER CASE), then the
 # MAGIC    **business columns (STRING)** in source order, with the stage column standard applied:
 # MAGIC    `updated_at` → `LASTMODIFIEDDATE`, new `SYSTEMMODIFIEDDATE` just before it, `cdc_op` / `cdc_ts` removed
 # MAGIC    (their values live in `LH_DELETE_FLAG` / `LH_SRC_CHANGE_DTS`).

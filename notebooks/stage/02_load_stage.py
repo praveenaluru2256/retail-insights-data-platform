@@ -13,7 +13,7 @@
 # MAGIC 2. **Pending files** = valid files the stage table does not hold yet (no rows with that `LH_SOURCE_FILE_PATH`):
 # MAGIC    new files in `raw/`, or files in `archive/` after a rebuild / reset (catch-up). An empty stage table is
 # MAGIC    rebuilt from every valid file. `through_load_date` (optional) replays history up to that delivery date only.
-# MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 12 **LH columns first** (all column names UPPER CASE).
+# MAGIC 3. Each file is read **as delivered** (every business value STRING) and gets the 11 **LH columns first** (all column names UPPER CASE).
 # MAGIC 4. **Every table is `INCREMENTAL`**: deliveries land in `load_type=incremental/` only; the first one is the baseline.
 # MAGIC 5. **Batches**: the run gets a 5-digit batch id (10001, 10002, … from `metadata.batch_log`) **only if it
 # MAGIC    has new records**. New rows are **appended** under that `LH_BATCH_ID`; rows of earlier batches are never
