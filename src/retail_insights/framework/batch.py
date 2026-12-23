@@ -8,6 +8,7 @@ stored in metadata.batch_log. A run with no new records gets no batch id (see La
   so retries and re-executed cells never burn a new number.
 * Numbers only go up and are never reused, even if a run fails (the failed batch stays visible).
 * 5 digits: 10001 .. 99999. Running out raises an error instead of silently going to 6 digits.
+* The table itself is created by sql/metadata/01_create_metadata_tables.sql (never from code).
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig
-from .schema_evolution import ColumnSpec
 from .run_context import RunContext
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -24,24 +24,6 @@ if TYPE_CHECKING:  # pragma: no cover
 
 FIRST_BATCH_ID = 10001
 LAST_BATCH_ID = 99999
-
-BATCH_LOG_COMMENT = "One row per run that loaded new records: maps the run id to its 5-digit batch id (LH_BATCH_ID)"
-BATCH_LOG_COLUMNS = [
-    ColumnSpec("batch_id", "INT NOT NULL",
-               "5-digit batch number (10001, 10002, ...), one per run that loaded new records; = LH_BATCH_ID"),
-    ColumnSpec("run_id", "STRING NOT NULL",
-               "Workflow / notebook run id the batch belongs to (= execution_log.run_id)"),
-    ColumnSpec("job_id", "STRING", "Databricks job id, NULL for interactive runs"),
-    ColumnSpec("task_key", "STRING", "Databricks task key, NULL for interactive runs"),
-    ColumnSpec("executed_by", "STRING", "User or service principal that started the run"),
-    ColumnSpec("created_at", "TIMESTAMP NOT NULL", "When the batch id was allocated"),
-]
-BATCH_LOG_DDL = (
-    "\nCREATE TABLE IF NOT EXISTS {table} (\n"
-    + "".join(f"  {c.name:<12} {c.data_type:<18} COMMENT '{c.comment}',\n" for c in BATCH_LOG_COLUMNS)
-    + "  CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)\n)\n"
-    + f"COMMENT '{BATCH_LOG_COMMENT}'\n"
-)
 
 
 def next_batch_id(current_max: int | None) -> int:
@@ -61,20 +43,9 @@ class Batch:
     is_new: bool
 
 
-def ensure_batch_log(spark: "SparkSession", cfg: FrameworkConfig) -> None:
-    """Create metadata.batch_log if missing and keep its descriptions identical to the DDL."""
-    from .schema_evolution import sync_column_comments
-
-    table = cfg.table("batch_log")
-    spark.sql(BATCH_LOG_DDL.format(table=table))
-    spark.sql(f"COMMENT ON TABLE {table} IS '{BATCH_LOG_COMMENT}'")
-    sync_column_comments(spark, table, BATCH_LOG_COLUMNS)
-
-
 def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext) -> Batch:
     """Return the run's batch id, allocating the next 5-digit number on first call."""
     table = cfg.table("batch_log")
-    ensure_batch_log(spark, cfg)
     existing = spark.sql(f"SELECT batch_id FROM {table} WHERE run_id = :r", args={"r": ctx.run_id}).first()
     if existing:
         return Batch(int(existing[0]), ctx.run_id, False)
@@ -111,8 +82,7 @@ def release_batch_if_unused(spark: "SparkSession", cfg: FrameworkConfig, batch_i
 class LazyBatch:
     """Allocates the run's batch id on first use only.
 
-    Pass the instance as get_batch_id to load_object_to_stage: if no object has new files, it is
-    never called and no batch number is consumed.
+    Call it only when there is something to load, so a run with nothing new consumes no batch number.
     """
 
     def __init__(self, spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, allocator=None):

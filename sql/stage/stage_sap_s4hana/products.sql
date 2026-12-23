@@ -1,11 +1,11 @@
 -- =============================================================
--- Stage model DDL: retail_insights.stage_sap_s4hana.products
--- Used by  : notebooks/stage/models/stage_sap_s4hana/products.py -> get_increment_stage('products')
---            (src/retail_insights/macros/stage.py runs this file before every load; IF NOT EXISTS = no-op)
+-- Stage table DDL: retail_insights.stage_sap_s4hana.products
+-- Loaded by: notebooks/stage/stage_sap_s4hana/products.py -> get_increment_stage(df, 'products')
+-- Run      : once, in the Databricks SQL Editor (never from a notebook)
 -- Config   : metadata.object_config WHERE object_name = 'products' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 14 business columns (STRING, as delivered, UPPER CASE)
--- Change it: edit this file, then run the model with full_refresh = true (drop + recreate + reload
---            from archive/). New source columns are added automatically at the end (no edit needed).
+-- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (e.g. a new source
+--            column: ALTER TABLE ... ADD COLUMNS (NEW_COL STRING)). The load stops on a column it does not know.
 -- =============================================================
 
 CREATE TABLE IF NOT EXISTS retail_insights.stage_sap_s4hana.products (

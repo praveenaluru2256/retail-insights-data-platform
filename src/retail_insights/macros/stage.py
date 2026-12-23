@@ -13,7 +13,8 @@ get_increment_stage:
     d. INSERT     = append to the stage table under the run's 5-digit batch id (only if there are new rows)
     e. watermark  = max(<delta column>) loaded -> object_state.last_watermark_epoch; one execution_log row
 
-Stage tables are created once by notebooks/metadata/00_setup_metadata_framework (sql/stage/<schema>/<table>.sql).
+No DDL runs from Python: each stage table is created once by running its own script sql/stage/<schema>/<table>.sql
+in the Databricks SQL Editor (metadata tables: sql/metadata/01_create_metadata_tables.sql).
 """
 
 from __future__ import annotations
@@ -28,8 +29,7 @@ from ..framework.config import FrameworkConfig, ObjectConfig, load_object_config
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext
-from ..framework.schema_evolution import ColumnSpec, ensure_columns
-from ..framework.stage import LH_STAGE_COLUMNS, business_column_comment, stage_business_columns, table_delivery_mode
+from ..framework.stage import LH_STAGE_COLUMNS, stage_business_columns, table_delivery_mode
 from ..framework.stage_load import add_lh_columns, epoch_seconds, epoch_to_datetime
 from ..framework.state import get_state, mark_failure, mark_success
 
@@ -89,14 +89,17 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
     delta_column = delta_column.upper()
     obj = get_object(spark, cfg, object_name)
     if not spark.catalog.tableExists(target_table):
-        raise ValueError(f"{target_table} does not exist - run notebooks/metadata/00_setup_metadata_framework once")
+        raise ValueError(f"{target_table} does not exist - run its DDL script once in the SQL Editor: "
+                         f"sql/stage/{target_table.split('.')[-2]}/{target_table.split('.')[-1]}.sql")
 
-    # stage columns: what the table has, plus any new source column (added at the end)
+    # stage columns = the table's columns (its DDL). A source column the table does not have stops the load:
+    # add it to the DDL script and run ALTER TABLE yourself (no DDL is run from code).
     business = [c for c in spark.table(target_table).columns if c not in LH_NAMES]
     new_cols = [c for c in stage_business_columns(df.columns, obj.excluded_columns) if c not in business]
     if new_cols:
-        ensure_columns(spark, target_table, [ColumnSpec(c, "STRING", business_column_comment(c)) for c in new_cols])
-        business += new_cols
+        add = ", ".join(f"{c} STRING" for c in new_cols)
+        raise ValueError(f"New source column(s) {new_cols} are not in {target_table}. Add them to its DDL script and "
+                         f"run: ALTER TABLE {target_table} ADD COLUMNS ({add})")
     if delta_column not in business:
         raise ValueError(f"delta column {delta_column} is not a column of {target_table}")
 

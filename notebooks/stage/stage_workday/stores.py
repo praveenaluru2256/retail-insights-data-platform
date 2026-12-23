@@ -12,7 +12,7 @@
 # MAGIC | 2. Load | `get_increment_stage`: rows with `LASTMODIFIEDDATE` > watermark → insert into stage; new watermark → `object_state` |
 # MAGIC | 3. Archive | the file moves to `archive/workday/YYYY/MM/DD/` |
 # MAGIC
-# MAGIC The table is created once by `notebooks/metadata/00_setup_metadata_framework` (`sql/stage/stage_workday/stores.sql`).
+# MAGIC The table is created once by running its DDL script in the SQL Editor (`sql/stage/stage_workday/stores.sql`).
 
 # COMMAND ----------
 
