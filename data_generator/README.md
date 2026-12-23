@@ -57,10 +57,11 @@ One day at a time: `notebooks/landing/put_delivery_s3` (Databricks) writes that 
 
 Files arrive one delivery at a time, as the source systems would send them (same names every day):
 
-1. `notebooks/landing/put_delivery_s3` – generates the next day straight into `s3://<bucket>/raw/<system>/`
-   (`day` empty = next day; a day is delivered once; files still waiting in `raw/` are never overwritten).
-2. `notebooks/stage/get_increment_stage` – copies the new files into the Databricks volume, loads them into stage
-   and moves them to `archive/` in the volume and in S3.
+1. `notebooks/landing/put_delivery_s3` – generates the next day into `s3://<bucket>/raw/<system>/` and the
+   landing volume `raw/<system>/` (`day` empty = next day; a day is delivered once; files still waiting in
+   `raw/` are never overwritten).
+2. `notebooks/stage/<schema>/<table>` – one notebook per stage table; each loads its new rows and moves its file to
+   `archive/` in the volume (the next `put_delivery_s3` applies the moves to S3).
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 

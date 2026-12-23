@@ -1,11 +1,11 @@
 """S3 bucket <-> landing volume, from Databricks (boto3, AWS key read from a Databricks secret scope).
 
-The S3 bucket is the source of the pipeline. Free Edition cannot read S3 through an external location, so
-the notebooks copy the bucket's files into the Unity Catalog volume and apply the pipeline's moves back:
+The S3 bucket is the system of record for the source files. Free Edition cannot read S3 through an external
+location, so every delivery is written to both places and the pipeline's moves are applied back to S3:
 
-    raw/<system>/<object>.<ext>          S3 -> volume   pull_raw()       new deliveries
-    archive/<system>/YYYY/MM/DD/<file>   volume -> S3   mirror_moves()   loaded files
-    error/<system>/YYYY/MM/DD/<file>     volume -> S3   mirror_moves()   rejected files
+    raw/<system>/<object>.<ext>          put_delivery_s3   upload_files() + copy_to_volume()   new deliveries
+    archive/<system>/YYYY/MM/DD/<file>   volume -> S3      mirror_moves()                      loaded files
+    error/<system>/YYYY/MM/DD/<file>     volume -> S3      mirror_moves()                      rejected files
 
 Credentials: an IAM access key limited to the bucket, stored once in the Databricks secret scope
 (default ``aws``: keys ``access_key_id`` and ``secret_access_key``) by notebooks/landing/setup_aws_secret.
@@ -17,7 +17,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import tempfile
 from typing import Any
 
 ACCESS_KEY_ID = "access_key_id"
@@ -34,11 +33,6 @@ def raw_key_for(moved_key: str) -> str | None:
         return None
     system, name = parts[1], SUFFIX.sub("", parts[-1])
     return f"raw/{name}" if system == "_root" else f"raw/{system}/{name}"
-
-
-def plan_pull(s3_raw: dict[str, int], volume_raw: dict[str, int]) -> list[str]:
-    """S3 raw keys to copy into the volume: missing there or a different size."""
-    return sorted(k for k, size in s3_raw.items() if volume_raw.get(k) != size)
 
 
 def plan_mirror(volume_moved: dict[str, int], s3_all: dict[str, int]) -> tuple[list[tuple[str, str]], list[str]]:
@@ -99,20 +93,6 @@ def volume_list(root: str, area: str) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------- actions
-def pull_raw(client: Any, bucket: str, root: str, dry_run: bool = False) -> list[str]:
-    """Copy new or changed files of S3 raw/ into the volume raw/ (same relative path)."""
-    todo = plan_pull(s3_list(client, bucket, "raw/"), volume_list(root, "raw"))
-    with tempfile.TemporaryDirectory() as tmp:
-        for key in todo:
-            if dry_run:
-                continue
-            local, dest = os.path.join(tmp, "f"), os.path.join(root, key)
-            client.download_file(bucket, key, local)              # local first, then into the volume
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copyfile(local, dest)
-    return todo
-
-
 def mirror_moves(client: Any, bucket: str, root: str, dry_run: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
     """Apply the pipeline's raw/ -> archive|error/ moves of the volume to S3."""
     moved = {**volume_list(root, "archive"), **volume_list(root, "error")}
@@ -139,3 +119,19 @@ def upload_files(client: Any, bucket: str, local_root: str, keys: list[str]) -> 
     """Upload <local_root>/<key> to s3://<bucket>/<key> for every key."""
     for key in keys:
         client.upload_file(os.path.join(local_root, key), bucket, key)
+
+
+def waiting_in_volume(root: str, keys: list[str]) -> list[str]:
+    """Keys that already exist in the volume (an earlier delivery not loaded yet)."""
+    return [k for k in keys if os.path.exists(os.path.join(root, k))]
+
+
+def copy_to_volume(local_root: str, root: str, keys: list[str]) -> list[str]:
+    """Copy <local_root>/<key> to <volume root>/<key> (raw/<system>/<object>.<ext>); returns the volume paths."""
+    written = []
+    for key in keys:
+        dest = os.path.join(root.rstrip("/"), key)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(os.path.join(local_root, key), dest)
+        written.append(dest)
+    return written
