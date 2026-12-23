@@ -12,7 +12,6 @@ databricks:
     gold: gold
     metadata: metadata
   landing_volume: raw_files
-  host: https://dbc-7492f17b-ffbf.cloud.databricks.com   # used by scripts/s3_volume_sync.py (not a secret)
 
 storage:
   # Where ingestion reads source files from. The S3 bucket is the source; get_increment_stage copies its

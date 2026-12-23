@@ -89,7 +89,7 @@ the business retires, and keeps the code generic (no hard-coded column names).
 ---
 
 ## ADR-020 – S3 as source: system-of-record folders, dated archive/error, CloudShell sync
-**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted – S3 sync part superseded by ADR-022 (CloudShell tools removed)
 
 **Decision.** The bucket layout is `raw/<system>/<object>.<ext>` (e.g. `raw/salesforce/customers.csv`),
 `archive/<system>/YYYY/MM/DD/` and `error/<system>/YYYY/MM/DD/`, dated by the processing date; a name clash
@@ -223,7 +223,7 @@ the generator manifest; customers FULL 2,005 (`LH_ROW_ID` 1–2005) + INCREMENTA
 ---
 
 ## ADR-012 – File checks in Python on the volume; S3 kept in step from CloudShell
-**Date:** 2026-12-21 · **Phase:** 4.2 · **Status:** Accepted (validated)
+**Date:** 2026-12-21 · **Phase:** 4.2 · **Status:** Accepted – S3 sync part superseded by ADR-022 (CloudShell tools removed); validated
 
 **Decision.** The 8 file checks run in plain Python (`framework/landing.py`) over the landing
 volume, before any Spark read. Every failed rule is reported (not just the first) as one

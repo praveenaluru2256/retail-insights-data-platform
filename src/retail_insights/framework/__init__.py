@@ -31,7 +31,6 @@ from .landing import (
     discover_unrecognised_files, log_rejected_files, move_to_archive, move_to_error, s3_mirror_commands,
     s3_move_commands, system_folder, validate_file, validate_object_files, validate_unrecognised_files,
 )
-from .migration import system_layout_path
 from .notifications import notify
 from .pipeline import LoadOutcome, run_object_load
 from .retry import RetryExhausted, run_with_retry
@@ -54,7 +53,7 @@ __all__ = [
     "ObjectStageResult", "add_lh_columns", "archive_loaded_files", "load_object_to_stage", "read_as_delivered",
     "discover_archived_files", "move_to_archive", "s3_move_commands", "files_in_table",
     "UNRECOGNISED", "dated_rel_path", "discover_unrecognised_files", "move_to_error", "system_folder",
-    "validate_unrecognised_files", "system_layout_path",
+    "validate_unrecognised_files",
     "notify",
     "LoadOutcome", "run_object_load",
     "RetryExhausted", "run_with_retry",

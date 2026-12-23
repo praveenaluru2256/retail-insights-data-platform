@@ -9,7 +9,6 @@
 
 Both use `boto3` with an IAM access key read from the Databricks secret scope `aws`
 (`access_key_id`, `secret_access_key`) – code in `src/retail_insights/framework/s3_bridge.py`.
-`scripts/s3_volume_sync.py` (CloudShell) still works but is no longer needed.
 
 ## One-time setup: IAM key limited to the bucket (AWS console, free)
 
@@ -60,31 +59,13 @@ s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/lan
 Dates in `archive/` and `error/` are the **processing date** (`run_date` of `get_increment_stage`). File names
 carry no date; a second file with the same name on the same day gets a time suffix (`customers_143005.csv`).
 
-## Why a sync and not an external location
+## Why a copy and not an external location
 
 The enterprise design is an **external location** on the bucket and an **external volume** on top of it
 (below). Databricks Free Edition does not support custom storage locations – storage-credential validation
-fails at *Assume Role* – so on Free Edition `scripts/s3_volume_sync.py` keeps the managed volume a
-file-for-file copy of the bucket. Nothing is uploaded as a zip; the pipeline code is identical either way
+fails at *Assume Role* – so `get_increment_stage` copies the bucket's files into the managed volume and applies
+the archive/error moves back to S3 (boto3, key in the secret scope). The pipeline code is identical either way
 (it only sees `landing_root`).
-
-## Daily routine (Free Edition)
-
-1. A source system drops its files into `s3://…/raw/<system>/` (simulation: unzip a delivery built with
-   `python -m data_generator.delivery --day N` in CloudShell and `aws s3 cp raw s3://<bucket>/raw --recursive`).
-2. CloudShell: `python3 s3_volume_sync.py sync` – copies the new raw files into the volume.
-3. Databricks: run `notebooks/stage/get_increment_stage.py` – loads them, moves them to `archive/` (or `error/`).
-4. CloudShell: `python3 s3_volume_sync.py mirror` (or the next `sync`) – applies the same moves in S3.
-
-`status` shows the counts per area and what `push` / `mirror` would do; every command accepts `--dry-run`.
-
-### One-time setup
-
-* Databricks: **Settings → Developer → Access tokens → Generate new token** (e.g. 30 days). Copy it.
-* CloudShell: upload `scripts/s3_volume_sync.py` (Actions → Upload file). Run `python3 s3_volume_sync.py status`
-  and paste the token at the hidden prompt – or `read -s DATABRICKS_TOKEN; export DATABRICKS_TOKEN` once per
-  session. The token is never printed, stored or committed. AWS access uses CloudShell's own login.
-* Cost: CloudShell, S3 requests of this size and the Databricks Files API are free / fractions of a cent.
 
 ## Production design: external location + external volume (paid workspace)
 

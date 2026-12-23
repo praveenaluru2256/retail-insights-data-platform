@@ -21,7 +21,7 @@ python -m data_generator.generate --output-dir ./data --zip
 | `--incremental-days` | `7` | number of daily CDC folders after 2025-12-31 |
 | `--no-row-issues` | off | skip dirty rows |
 | `--no-bad-files` | off | skip file-level failures |
-| `--zip` | off | also create `retail_pos_deliveries.zip` (for CloudShell → S3 only) |
+| `--zip` | off | also create `retail_pos_deliveries.zip` (a portable copy of all deliveries) |
 
 Runtime: about 30 seconds. Output: 70 files, about 1.5 MB zipped.
 
@@ -37,8 +37,9 @@ data/
 └── retail_pos_deliveries.zip  (with --zip)
 ```
 
-One day at a time: `python3 -m data_generator.delivery --day N --to-s3` writes that day's files straight into
-`s3://<bucket>/raw/<system>/` (day 0 = baseline 2025-12-31, day 9 = 2026-01-09). Without `--to-s3` it builds a zip.
+One day at a time: `notebooks/landing/put_delivery_s3` (Databricks) writes that day's files straight into
+`s3://<bucket>/raw/<system>/` (day 0 = baseline 2025-12-31, day 9 = 2026-01-09). Locally,
+`python -m data_generator.delivery --day N` builds the same day as a zip.
 
 ## How the code is organised
 
@@ -56,22 +57,10 @@ One day at a time: `python3 -m data_generator.delivery --day N --to-s3` writes t
 
 Files arrive one delivery at a time, as the source systems would send them (same names every day):
 
-**Databricks (recommended, no CloudShell):** `notebooks/landing/put_delivery_s3` generates the next day straight
-into S3, then `notebooks/stage/get_increment_stage` pulls, loads and archives (see `docs/s3-volume-sync.md`).
-
-Alternative – AWS CloudShell (free, region us-east-2, already signed in to AWS – no keys needed):
-
-1. **S3 (the source)** – generate the day straight into the bucket's `raw/`:
-   ```bash
-   cd ~/retail && python3 -m data_generator.delivery --day 9 --to-s3
-   ```
-   `--dry-run` shows the uploads first. Files of an earlier delivery still waiting in `raw/` are never overwritten
-   (load them first, or pass `--overwrite`).
-2. **Databricks volume** – `python3 scripts/s3_volume_sync.py sync` (copies the new raw files into the volume).
-3. Run `notebooks/stage/get_increment_stage.py`, then `python3 scripts/s3_volume_sync.py mirror` (archive/error moves in S3).
-
-One-time CloudShell setup: put `data_generator/`, `config/environments/dev.yaml` and `scripts/s3_volume_sync.py`
-in `~/retail` (same layout as the repo) and `pip3 install --user -r ~/retail/data_generator/requirements.txt`.
+1. `notebooks/landing/put_delivery_s3` – generates the next day straight into `s3://<bucket>/raw/<system>/`
+   (`day` empty = next day; a day is delivered once; files still waiting in `raw/` are never overwritten).
+2. `notebooks/stage/get_increment_stage` – copies the new files into the Databricks volume, loads them into stage
+   and moves them to `archive/` in the volume and in S3.
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 
