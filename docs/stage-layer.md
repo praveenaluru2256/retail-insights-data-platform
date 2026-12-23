@@ -33,7 +33,7 @@ Every table notebook does three steps:
 
 | Step | Code | What happens |
 |---|---|---|
-| 1. Read | `df = spark.read...(SOURCE_PATH)` | the delivery `raw/<system>/<table>.<ext>` as a DataFrame; no file → notebook exits |
+| 1. Read | `df = spark.read...(source_path)` | each waiting `raw/<system>/<table>_<YYYYMMDD>.<ext>`, oldest first; no file → notebook exits |
 | 2. Load | `get_increment_stage(spark, df, object_name, target_table, delta_column, ...)` | see below |
 | 3. Archive | `archive_file(cfg, SOURCE_PATH, archive_rel)` | file → `archive/<system>/YYYY/MM/DD/` (= `LH_SOURCE_FILE_PATH`) |
 
@@ -63,7 +63,7 @@ business columns as delivered. **Every stage column name is UPPER CASE** (LH and
 | 4 | `LH_SOURCE_SYSTEM` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `LH_SOURCE_FILE_NAME` | STRING | Source feed (object) the row came from | `customers`, `products`, `orders` |
 | 6 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
-| 7 | `LH_DELETE_FLAG` | BOOLEAN | `false` by default; `true` when the source deleted the record (source `cdc_op = D`) | `false` |
+| 7 | `LH_DELETE_FLAG` | BOOLEAN | `false`; deletes are handled in a later layer (only older files with `cdc_op = D` set it) | `false` |
 | 8 | `LH_DELIVERY_MODE` | STRING | Delivery mode of the table: always `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `LH_SOURCE_FILE_PATH` | STRING | The delivery's archive path (= `execution_log.source_file`). Also how the load knows which files a table already holds | `archive/salesforce/2026/01/08/customers.csv` |
 | 10 | `LH_LOAD_DATE` | DATE | Processing date (`run_date`; the date folder in `archive/`) | `2026-01-08` |
@@ -144,15 +144,16 @@ deleted rows (`cdc_op`, `cdc_ts`).
 
 ## Business columns (stage column standard)
 
-The sources deliver keys, `created_at`, `updated_at` and – in incremental files – the CDC columns
-`cdc_op` / `cdc_ts`. Every stage table applies one standard on load (source files are unchanged).
-All stage names are UPPER CASE (`customer_id` → `CUSTOMER_ID`); source names are matched in any case:
+**Since ADR-026 the source files are delivered in this standard already**: a file's columns are exactly the stage
+table's business columns (same names, same order, no LH columns), so Stage maps them 1:1 and only adds the LH
+columns. The table below is how older files (`<object>.<ext>`, lower case with `cdc_op` / `cdc_ts`) are still mapped
+when they are read again from `archive/`. All stage names are UPPER CASE; source names are matched in any case:
 
 | Source column | Stage column | Rule |
 |---|---|---|
 | `updated_at` | `LASTMODIFIEDDATE` | rename |
 | `cdc_ts`, else `updated_at` | `SYSTEMMODIFIEDDATE` | new column, placed right before `LASTMODIFIEDDATE` |
-| `cdc_op` | – | removed; `cdc_op = 'D'` → `LH_DELETE_FLAG = true` |
+| `cdc_op` | – | removed; `cdc_op = 'D'` → `LH_DELETE_FLAG = true` (older files only – new files carry no deletes) |
 | `cdc_ts` | – | removed; feeds `SYSTEMMODIFIEDDATE` and `LH_SRC_CHANGE_DTS` |
 | `object_config.excluded_columns` | – | removed, never loaded (customers: `loyalty_tier`, ADR-021) |
 
@@ -319,7 +320,7 @@ ORDER BY start_ts DESC;
 **Life of a file**
 
 ```
-put_delivery_s3 ──► S3 raw/ + volume raw/<system>/<object>.<ext> ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
+put_delivery_s3 ──► S3 raw/ + volume raw/<system>/<object>_<YYYYMMDD>.<ext> ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
                                                                  └─────► good ─► stage load ─► SUCCEEDED ─► archive/<system>/YYYY/MM/DD/
                                                                                             └► FAILED    ─► stays in raw/, retried next run
 volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves in S3

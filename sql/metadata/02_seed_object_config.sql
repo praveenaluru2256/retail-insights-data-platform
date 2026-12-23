@@ -53,7 +53,7 @@ WHEN MATCHED THEN UPDATE SET
   t.bronze_table = s.bronze_table, t.silver_table = s.silver_table, t.gold_table = s.gold_table,
   t.gold_scd_type = s.gold_scd_type, t.load_order = s.load_order, t.description = s.description,
   t.delivery_mode = s.delivery_mode, t.stage_table = concat('stage_', lower(s.source_system), '.', s.object_name),
-  t.change_ts_columns = array('cdc_ts', 'updated_at'), t.excluded_columns = s.excluded_columns,
+  t.change_ts_columns = array('SYSTEMMODIFIEDDATE', 'LASTMODIFIEDDATE', 'cdc_ts', 'updated_at'), t.excluded_columns = s.excluded_columns,
   t.updated_at = current_timestamp()
 WHEN NOT MATCHED THEN INSERT (
   object_id, object_name, source_system, source_format, source_options, landing_subpath, file_name_regex,
@@ -68,7 +68,7 @@ WHEN NOT MATCHED THEN INSERT (
   s.primary_keys, s.watermark_column, 'cdc_op', 'D', s.bronze_table, s.silver_table, s.gold_table,
   s.gold_scd_type, s.load_order, true, 2, 30, true,
   array('data-team@example.com'), true, s.description, current_timestamp(), current_timestamp(),
-  s.delivery_mode, concat('stage_', lower(s.source_system), '.', s.object_name), array('cdc_ts', 'updated_at'),
+  s.delivery_mode, concat('stage_', lower(s.source_system), '.', s.object_name), array('SYSTEMMODIFIEDDATE', 'LASTMODIFIEDDATE', 'cdc_ts', 'updated_at'),
   s.excluded_columns
 );
 
