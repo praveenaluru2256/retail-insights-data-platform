@@ -146,10 +146,11 @@ See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 3. Open the Git folder → branch selector → switch to the current `feature/*` branch.
 4. Notebooks run straight from the repo; use **Pull** in the Git dialog after pushing from VS Code.
 
-### Step 4 – Generate source data and land it
-Follow [`data_generator/README.md`](data_generator/README.md): generate files, upload `raw/` to S3,
-upload the zip to the volume, run `notebooks/landing/01_extract_landing_zip.py`, then
-[`sql/validation/phase2_landing_checks.sql`](sql/validation/phase2_landing_checks.sql).
+### Step 4 – Generate source data and land it in S3
+Follow [`data_generator/README.md`](data_generator/README.md): generate the deliveries and copy them to the
+bucket's `raw/<system>/` folders from AWS CloudShell. The volume gets the same files with
+`python3 scripts/s3_volume_sync.py sync` (CloudShell) – never by uploading zips; see
+[`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
 
 ### Step 5 – Create the metadata framework
 In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`, then
@@ -163,8 +164,8 @@ See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Check landing files (Phase 4.2)
 Run `notebooks/stage/01_validate_landing_files.py` with `dry_run = true` to preview, then with
-`dry_run = false` to move bad files to `error/` and log them. Apply the printed `aws s3 mv`
-commands in AWS CloudShell so S3 matches. Checks:
+`dry_run = false` to move bad files to `error/<system>/YYYY/MM/DD/` and log them; then
+`python3 s3_volume_sync.py mirror` in CloudShell so S3 matches. Checks:
 [`sql/validation/phase4_2_file_validation_checks.sql`](sql/validation/phase4_2_file_validation_checks.sql).
 
 ### Step 8 – Load Stage (Phase 4.3)
@@ -172,11 +173,11 @@ Run `notebooks/stage/02_load_stage.py`, then
 [`sql/validation/phase4_3_stage_load_checks.sql`](sql/validation/phase4_3_stage_load_checks.sql).
 
 ### Step 9 – Daily delivery, archive and recovery (Phase 4.4)
-1. `python -m data_generator.delivery --day 8 --output-dir ./deliveries` → `retail_pos_delivery_20260108.zip`.
-2. Upload the zip to S3 (CloudShell) and to `/Volumes/retail_insights/landing/raw_files/_uploads/`.
-3. Run `notebooks/landing/01_extract_landing_zip.py` (`zip_path` = the delivery zip).
-4. Run `notebooks/stage/02_load_stage.py` → new batch, loaded files archived; run the printed
-   `aws s3 mv` commands in CloudShell.
+1. `python -m data_generator.delivery --day 9 --output-dir ./deliveries` → `retail_pos_delivery_20260109.zip`
+   (`raw/<system>/<object>.<ext>`).
+2. CloudShell: unzip and `aws s3 cp raw s3://<bucket>/raw --recursive`, then `python3 s3_volume_sync.py sync`.
+3. Run `notebooks/stage/02_load_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
+4. CloudShell: `python3 s3_volume_sync.py mirror` → the same moves in S3.
 5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
 Recovery rehearsal: `notebooks/stage/03_recovery_drill.py`.
 

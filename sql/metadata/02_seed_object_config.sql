@@ -12,11 +12,13 @@
 --   ORACLE_XSTORE  point of sale - orders, order lines, returns
 --   ADYEN          payment gateway - payments
 --   MANHATTAN_WMS  warehouse management - inventory
--- All feeds land in the same folder family raw/retail_pos/<object>/ (landing_subpath).
+-- Landing (S3 bucket = volume): raw/<system>/<object>.<ext>, e.g. raw/salesforce/customers.csv
+--   landing_subpath = raw/<lower(source_system)>, file_name_regex = ^<object>\.<format>$
+--   loaded files -> archive/<system>/YYYY/MM/DD/, rejected files -> error/<system>/YYYY/MM/DD/ (processing date)
 --
 -- stage_table   = stage_<system_of_record>.<object>  (e.g. stage_salesforce.customers)
--- delivery_mode = INCREMENTAL for every table: all deliveries land in raw/.../load_type=incremental/;
---   the first delivery (baseline) holds every row, later ones only new / changed / deleted rows (CDC).
+-- delivery_mode = INCREMENTAL for every table: the first delivery (baseline) holds every row,
+--   later ones only new / changed / deleted rows (CDC).
 -- =============================================================
 
 MERGE INTO retail_insights.metadata.object_config AS t
@@ -40,8 +42,8 @@ ON t.object_id = s.object_id
 WHEN MATCHED THEN UPDATE SET
   t.object_name = s.object_name, t.source_system = s.source_system,
   t.source_format = s.source_format, t.source_options = s.source_options,
-  t.landing_subpath = concat('raw/retail_pos/', s.object_name),
-  t.file_name_regex = concat('^', s.object_name, '_(\\d{8})\\.', s.source_format, '$'),
+  t.landing_subpath = concat('raw/', lower(s.source_system)),
+  t.file_name_regex = concat('^', s.object_name, '\\.', s.source_format, '$'),
   t.primary_keys = s.primary_keys, t.watermark_column = s.watermark_column,
   t.bronze_table = s.bronze_table, t.silver_table = s.silver_table, t.gold_table = s.gold_table,
   t.gold_scd_type = s.gold_scd_type, t.load_order = s.load_order, t.description = s.description,
@@ -56,8 +58,8 @@ WHEN NOT MATCHED THEN INSERT (
   delivery_mode, stage_table, change_ts_columns
 ) VALUES (
   s.object_id, s.object_name, s.source_system, s.source_format, s.source_options,
-  concat('raw/retail_pos/', s.object_name),
-  concat('^', s.object_name, '_(\\d{8})\\.', s.source_format, '$'),
+  concat('raw/', lower(s.source_system)),
+  concat('^', s.object_name, '\\.', s.source_format, '$'),
   s.primary_keys, s.watermark_column, 'cdc_op', 'D', s.bronze_table, s.silver_table, s.gold_table,
   s.gold_scd_type, s.load_order, true, 2, 30, true,
   array('data-team@example.com'), true, s.description, current_timestamp(), current_timestamp(),

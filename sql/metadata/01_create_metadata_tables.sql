@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM)',
   source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
   source_options            MAP<STRING, STRING>     COMMENT 'Reader options, e.g. {header: true}',
-  landing_subpath           STRING         NOT NULL COMMENT 'Path under landing_root, e.g. raw/retail_pos/customers',
+  landing_subpath           STRING         NOT NULL COMMENT 'Folder of the system of record under landing_root, e.g. raw/salesforce (files: <object>.<ext>)',
   file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
   primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
   watermark_column          STRING                  COMMENT 'Source column used for the record watermark (cdc_ts)',
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   description               STRING                  COMMENT 'Business description',
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (load_type=incremental deliveries; the first is the baseline)',
+  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (the first delivery is the baseline, later ones CDC changes)',
   stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)

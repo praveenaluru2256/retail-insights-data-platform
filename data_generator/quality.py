@@ -2,7 +2,7 @@
 
 Two kinds:
   * Row-level issues inside otherwise valid files -> handled by Silver data-quality rules.
-  * File-level problems (bad name / date / format / empty) -> routed to error/ by Bronze.
+  * File-level problems (bad name / format / empty) -> routed to error/ by the file checks.
 
 Every injected issue is recorded so tests and validation queries know what to expect.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .settings import SOURCE_SYSTEM
+from .settings import ENTITY_SYSTEMS
 
 
 @dataclass
@@ -122,12 +122,12 @@ def inject_row_issues(entity: str, df: pd.DataFrame, rng: np.random.Generator,
 
 
 def write_bad_files(root: Path, written: dict[tuple[str, str], Path]) -> list[dict]:
-    """Create file-level failures next to real files. Returns a list describing each one.
+    """Create file-level failures next to real files in the delivery folders. Returns a description of each.
 
     `written` maps (entity, load_date) -> path of a real incremental file.
     """
-    def entity_dir(entity: str, load_date: str) -> Path:
-        d = root / "raw" / SOURCE_SYSTEM / entity / "load_type=incremental" / f"load_date={load_date}"
+    def system_dir(entity: str, load_date: str) -> Path:
+        d = root / "deliveries" / load_date / "raw" / ENTITY_SYSTEMS[entity]
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -136,37 +136,37 @@ def write_bad_files(root: Path, written: dict[tuple[str, str], Path]) -> list[di
     def add(path: Path, check: int, reason: str) -> None:
         bad.append({"path": str(path.relative_to(root)).replace("\\", "/"), "failed_check": check, "reason": reason})
 
-    # 1/2: file name does not match <entity>_<YYYYMMDD>.<ext> (singular entity name)
+    # 1: name is not <object>.<ext> - singular entity name
     src = written.get(("payments", "2026-01-03"))
     if src:
-        p = entity_dir("payments", "2026-01-03") / "payment_20260103.csv"
+        p = system_dir("payments", "2026-01-03") / "payment.csv"
         p.write_bytes(src.read_bytes())
-        add(p, 2, "entity in file name 'payment' does not match folder 'payments'")
+        add(p, 1, "'payment.csv' is not a configured object (expected payments.csv)")
 
-    # 4: date in file name does not match load_date folder
+    # 1: name is not <object>.<ext> - a date in the name
     src = written.get(("returns", "2026-01-04"))
     if src:
-        p = entity_dir("returns", "2026-01-04") / "returns_20260105.json"
+        p = system_dir("returns", "2026-01-04") / "returns_20260105.json"
         p.write_bytes(src.read_bytes())
-        add(p, 4, "file date 20260105 does not match load_date=2026-01-04")
+        add(p, 1, "'returns_20260105.json' is not <object>.<ext> (expected returns.json)")
 
-    # 7: extension does not match configured format (orders are parquet)
+    # 2: extension does not match configured format (orders are parquet)
     src = written.get(("orders", "2026-01-02"))
     if src:
-        p = entity_dir("orders", "2026-01-02") / "orders_20260102.csv"
+        p = system_dir("orders", "2026-01-02") / "orders.csv"
         pd.read_parquet(src).head(25).to_csv(p, index=False)
-        add(p, 7, "orders expected as parquet, received csv")
+        add(p, 2, "orders expected as .parquet, received orders.csv")
 
-    # 8: empty file
-    p = entity_dir("stores", "2026-01-06") / "stores_20260106.csv"
+    # 3: empty file
+    p = system_dir("stores", "2026-01-06") / "stores.csv"
     p.write_bytes(b"")
-    add(p, 8, "file is empty (0 bytes)")
+    add(p, 3, "file is empty (0 bytes)")
 
-    # 3: impossible calendar date in file name
+    # 1: name is not <object>.<ext> - impossible date in the name
     src = written.get(("customers", "2026-01-02"))
     if src:
-        p = entity_dir("customers", "2026-01-02") / "customers_20260231.csv"
+        p = system_dir("customers", "2026-01-02") / "customers_20260231.csv"
         p.write_bytes(src.read_bytes())
-        add(p, 3, "20260231 is not a valid date")
+        add(p, 1, "'customers_20260231.csv' is not <object>.<ext> (expected customers.csv)")
 
     return bad

@@ -55,15 +55,15 @@ LEFT JOIN (SELECT source_file, max_by(rows_inserted, start_ts) AS rows_inserted
 ORDER BY t.LH_LOAD_DATE, t.LH_SOURCE_FILE_PATH;
 
 -- 4. Files per landing area. Expected after a clean run: raw/ 0, archive/ = all loaded files (72 after day 8),
---    error/ 5. During the drill the broken file is the only one left in raw/.
+--    error/ 5. During the drill the broken file is the only one left in raw/ (_drill_backup/ holds its copy).
 SELECT split(replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/', ''), '/')[0] AS area,
        count(*) AS files
 FROM read_files('/Volumes/retail_insights/landing/raw_files/',
                 format => 'binaryFile', recursiveFileLookup => true)
-WHERE path NOT LIKE '%/_uploads/%'
 GROUP BY ALL ORDER BY area;
 
--- 5. Every loaded file is in archive/ and nothing loaded is still waiting in raw/ (expect 0 rows).
+-- 5. Every loaded file is at its archive path (execution_log.source_file = LH_SOURCE_FILE_PATH = archive path).
+--    Expect 0 rows.
 WITH loaded AS (
   SELECT DISTINCT source_file FROM retail_insights.metadata.execution_log
   WHERE layer = 'STAGE' AND status = 'SUCCEEDED' AND source_file IS NOT NULL
@@ -73,11 +73,10 @@ landing AS (
   FROM read_files('/Volumes/retail_insights/landing/raw_files/',
                   format => 'binaryFile', recursiveFileLookup => true)
 )
-SELECT l.source_file, r.rel IS NOT NULL AS still_in_raw, a.rel IS NOT NULL AS in_archive
+SELECT l.source_file
 FROM loaded l
-LEFT JOIN landing r ON r.rel = l.source_file
-LEFT JOIN landing a ON a.rel = concat('archive/', substr(l.source_file, 5))
-WHERE r.rel IS NOT NULL OR a.rel IS NULL;
+LEFT JOIN landing a ON a.rel = l.source_file
+WHERE a.rel IS NULL;
 
 -- 6. Recovery drill: the broken file failed with retries (attempts 1..3), was logged CRITICAL and notified,
 --    then loaded in a later batch (notification severity ERROR, error_log severity WARNING per retry + CRITICAL).
@@ -85,7 +84,7 @@ WHERE r.rel IS NOT NULL OR a.rel IS NULL;
 --    then one SUCCEEDED row with batch_id 10004.
 SELECT e.batch_id, e.attempt, e.status, e.rows_inserted, e.start_ts, left(e.message, 100) AS message
 FROM retail_insights.metadata.execution_log e
-WHERE e.layer = 'STAGE' AND e.source_file LIKE '%load_date=2026-01-09/orders_20260109.parquet'
+WHERE e.layer = 'STAGE' AND e.source_file LIKE 'archive/oracle_xstore/2026/01/09/orders%.parquet'
 ORDER BY e.start_ts;
 
 SELECT severity, error_type, error_code, left(error_message, 120) AS error_message, created_at

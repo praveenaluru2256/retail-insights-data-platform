@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from data_generator.generate import generate
-from data_generator.settings import ENTITY_KEYS, GeneratorSettings
+from data_generator.settings import ENTITY_KEYS, ENTITY_SYSTEMS, GeneratorSettings
 
 SMALL = GeneratorSettings(
     n_customers=200, n_products=60, n_stores=6, n_suppliers=10, n_promotions=8,
@@ -34,50 +34,55 @@ def out(tmp_path_factory) -> Path:
     return root
 
 
-def test_every_entity_has_a_baseline_delivery_in_the_incremental_folder(out):
+def test_every_entity_has_a_baseline_delivery(out):
+    """deliveries/2025-12-31/raw/<system>/<entity>.<ext> - the first delivery holds every row."""
     for entity in ENTITY_KEYS:
-        files = list((out / "raw/retail_pos" / entity / "load_type=incremental" / "load_date=2025-12-31").glob("*"))
-        assert len(files) == 1, entity
-        assert read(files[0]).shape[0] > 0
-    assert not list((out / "raw").rglob("load_type=full"))          # no full folders any more
+        f = out / "deliveries" / "2025-12-31" / "raw" / ENTITY_SYSTEMS[entity] / f"{entity}.{SMALL.formats[entity]}"
+        assert f.exists(), entity
+        assert read(f).shape[0] > 0
 
 
 def test_valid_files_follow_naming_convention(out):
+    """Every valid file is deliveries/<date>/raw/<its system>/<entity>.<configured ext>."""
     bad = set(pd.read_csv(out / "_metadata/bad_files.csv")["path"])
-    for p in (out / "raw").rglob("*.*"):
+    files = [p for p in (out / "deliveries").rglob("*") if p.is_file()]
+    assert files
+    for p in files:
         rel = p.relative_to(out).as_posix()
         if rel in bad:
             continue
-        m = NAME.match(p.name)
-        assert m, rel
-        assert m["entity"] == p.parts[-4], rel
-        assert m["d"] == p.parent.name.split("=")[1].replace("-", ""), rel
+        _, day, raw, system, name = rel.split("/")
+        entity, ext = name.split(".")
+        assert raw == "raw" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day), rel
+        assert ENTITY_SYSTEMS[entity] == system and SMALL.formats[entity] == ext, rel
 
 
 def test_bad_files_are_created_and_documented(out):
     bad = pd.read_csv(out / "_metadata/bad_files.csv")
-    assert set(bad["failed_check"]) == {2, 3, 4, 7, 8}
+    assert set(bad["failed_check"]) == {1, 2, 3}
+    assert {Path(p).name for p in bad["path"]} == {"payment.csv", "returns_20260105.json", "orders.csv",
+                                                    "stores.csv", "customers_20260231.csv"}
     for rel in bad["path"]:
         assert (out / rel).exists()
 
 
 def test_incremental_files_have_valid_cdc_ops(out):
-    for p in (out / "raw").rglob("load_type=incremental/*/*"):
-        if not NAME.match(p.name) or p.stat().st_size == 0 or p.suffix != f".{SMALL.formats[p.parts[-4]]}":
+    bad = set(pd.read_csv(out / "_metadata/bad_files.csv")["path"])
+    for p in (out / "deliveries").rglob("*.*"):
+        if p.relative_to(out).as_posix() in bad:
             continue
         df = read(p)
-        if "load_date=2025-12-31" in p.as_posix():                   # baseline: every row, no CDC columns
+        if "/2025-12-31/" in p.as_posix():                        # baseline: every row, no CDC columns
             assert "cdc_op" not in df.columns, p
             continue
         assert set(df["cdc_op"]) <= {"I", "U", "D"}, p
 
 
 def test_orders_reference_existing_customers_and_stores(out):
-    base = out / "raw/retail_pos"
-    baseline = "load_type=incremental/load_date=2025-12-31"
-    orders = read(next((base / "orders" / baseline).rglob("*.parquet")))
-    customers = read(next((base / "customers" / baseline).rglob("*.csv")))
-    stores = read(next((base / "stores" / baseline).rglob("*.csv")))
+    base = out / "deliveries" / "2025-12-31" / "raw"
+    orders = read(base / "oracle_xstore" / "orders.parquet")
+    customers = read(base / "salesforce" / "customers.csv")
+    stores = read(base / "workday" / "stores.csv")
     assert orders["customer_id"].dropna().isin(customers["customer_id"]).all()
     assert orders["store_id"].isin(stores["store_id"]).all()
 

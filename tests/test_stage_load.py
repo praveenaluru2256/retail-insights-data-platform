@@ -25,7 +25,7 @@ def spark():
 def obj(fmt: str = "csv") -> ObjectConfig:
     return ObjectConfig.from_row({
         "object_id": 5, "object_name": "customers", "source_system": "SALESFORCE", "source_format": fmt,
-        "landing_subpath": "raw/retail_pos/customers", "file_name_regex": None, "primary_keys": ["customer_id"],
+        "landing_subpath": "raw/salesforce", "file_name_regex": None, "primary_keys": ["customer_id"],
         "bronze_table": "bronze.customers", "silver_table": "silver.customers", "load_order": 20,
         "is_active": True, "max_retries": 0, "retry_delay_seconds": 0, "notify_on_failure": False,
         "dq_enabled": False, "cdc_op_column": "cdc_op", "cdc_delete_value": "D",
@@ -62,15 +62,13 @@ def test_read_as_delivered_keeps_text_and_order(spark, tmp_path: Path, fmt):
 
 
 def test_lh_columns_first_and_values(spark, tmp_path: Path):
-    path = tmp_path / "customers_20260102.csv"
+    path = tmp_path / "customers.csv"
     ROWS.to_csv(path, index=False)
     raw = read_as_delivered(spark, str(path), "csv")
-    rel = "raw/retail_pos/customers/load_type=incremental/load_date=2026-01-02/customers_20260102.csv"
-    from datetime import datetime
-    src = LandingFile(str(path), rel, "customers", "incremental", "2026-01-02", "customers_20260102.csv",
-                      path.stat().st_size, datetime(2026, 1, 2))
+    rel = "archive/salesforce/2026/01/02/customers.csv"          # identity = the archive path
+    from datetime import date
     out = add_lh_columns(raw, obj(), batch_id=10001, delivery_mode="INCREMENTAL",
-                         business_columns=BUSINESS, row_offset=10, source_file=src)
+                         business_columns=BUSINESS, row_offset=10, source_file_path=rel, load_date=date(2026, 1, 2))
     assert out.columns == [*LH_STAGE_COLUMN_NAMES, *BUSINESS]
     assert all(c == c.upper() for c in out.columns)                  # every header UPPER CASE
     r = {x["CUSTOMER_ID"]: x for x in out.collect()}
@@ -116,11 +114,11 @@ def test_baseline_file_without_cdc_columns(spark, tmp_path: Path):
     assert rows[0]["SYSTEMMODIFIEDDATE"] == rows[0]["LASTMODIFIEDDATE"] == "2026-01-02T08:00:00"  # no cdc_ts
 
 
-def test_pending_files_skips_loaded_unless_reload():
+def test_pending_files_skips_archived_files_the_table_holds_unless_reload():
     from datetime import datetime
-    mk = lambda rel: LandingFile(rel, rel, "customers", "incremental", "2026-01-02", rel.rsplit("/", 1)[-1],
-                                 10, datetime(2026, 1, 2))
-    files = [mk("raw/a/customers_20260101.csv"), mk("raw/a/customers_20260102.csv")]
-    assert [f.rel_path for f in pending_files(files, {"raw/a/customers_20260101.csv"})] == \
-        ["raw/a/customers_20260102.csv"]
-    assert len(pending_files(files, {"raw/a/customers_20260101.csv"}, reload=True)) == 2
+    mk = lambda rel: LandingFile(rel, rel, "customers", "salesforce", rel.rsplit("/", 1)[-1], 10, datetime(2026, 1, 2))
+    a1, a2 = "archive/salesforce/2026/01/01/customers.csv", "archive/salesforce/2026/01/02/customers.csv"
+    files = [mk("raw/salesforce/customers.csv"), mk(a2), mk(a1)]
+    assert [f.rel_path for f in pending_files(files, {a1, a2})] == ["raw/salesforce/customers.csv"]
+    assert [f.rel_path for f in pending_files(files, {a1})] == [a2, "raw/salesforce/customers.csv"]
+    assert len(pending_files(files, {a1, a2}, reload=True)) == 3

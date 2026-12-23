@@ -1,26 +1,36 @@
-"""Phase 4.2 - file discovery, the 8 file checks and error/ routing (no Spark needed)."""
+"""Landing layout raw/<system>/<object>.<ext>, file checks, archive/ and error/ routing (no Spark needed)."""
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
 from retail_insights.framework.config import FrameworkConfig, ObjectConfig
 from retail_insights.framework.landing import (
-    discover_files, error_path, s3_mirror_commands, validate_file, validate_object_files,
+    dated_rel_path, discover_archived_files, discover_files, discover_unrecognised_files, move_to_archive,
+    s3_move_commands, system_folder, validate_file, validate_object_files, validate_unrecognised_files,
 )
+from retail_insights.framework.migration import system_layout_path
+from retail_insights.framework.stage_load import archive_loaded_files, pending_files
 
-TODAY = date(2026, 1, 31)
+RUN = date(2026, 1, 8)
+SYSTEMS = {"customers": "salesforce", "orders": "oracle_xstore", "returns": "oracle_xstore",
+           "payments": "adyen", "stores": "workday"}
+FORMATS = {"customers": "csv", "orders": "parquet", "returns": "json", "payments": "csv", "stores": "csv"}
 
 
-def make_obj(name: str, fmt: str) -> ObjectConfig:
+def make_obj(name: str, fmt: str | None = None, oid: int = 1) -> ObjectConfig:
     return ObjectConfig.from_row({
-        "object_id": 1, "object_name": name, "source_system": "TEST", "source_format": fmt,
-        "landing_subpath": f"raw/retail_pos/{name}", "file_name_regex": None, "primary_keys": ["id"],
-        "watermark_column": None, "bronze_table": f"bronze.{name}", "silver_table": f"silver.{name}",
-        "scd_type": 1, "load_order": 10, "is_active": True, "max_retries": 0, "retry_delay_seconds": 0,
-        "notify_on_failure": False, "dq_enabled": False, "notification_recipients": [],
+        "object_id": oid, "object_name": name, "source_system": SYSTEMS[name].upper(),
+        "source_format": fmt or FORMATS[name], "landing_subpath": f"raw/{SYSTEMS[name]}",
+        "file_name_regex": None, "primary_keys": ["id"], "watermark_column": None,
+        "bronze_table": f"bronze.{name}", "silver_table": f"silver.{name}", "scd_type": 1, "load_order": 10,
+        "is_active": True, "max_retries": 0, "retry_delay_seconds": 0, "notify_on_failure": False,
+        "dq_enabled": False, "notification_recipients": [],
     })
+
+
+ALL = [make_obj(n, oid=i) for i, n in enumerate(SYSTEMS, start=1)]
 
 
 def write(root: Path, rel: str, content: str = "id\n1\n") -> Path:
@@ -35,159 +45,149 @@ def cfg(tmp_path: Path) -> FrameworkConfig:
     return FrameworkConfig(environment="test", catalog="c", landing_root=str(tmp_path))
 
 
-def checks(cfg: FrameworkConfig, obj: ObjectConfig, rel: str, content: str = "id\n1\n") -> list[int]:
-    write(Path(cfg.landing_root), rel, content)
-    [f] = [x for x in discover_files(cfg, obj) if x.rel_path == rel]
-    return [c.check for c in validate_file(obj, f, TODAY)]
+def test_system_folder_from_landing_subpath():
+    assert system_folder(make_obj("customers")) == "salesforce"
+    assert system_folder(make_obj("orders")) == "oracle_xstore"
 
 
-INC = "raw/retail_pos/{o}/load_type=incremental/load_date={d}/{f}"
-
-
-@pytest.mark.parametrize("obj_name, fmt, rel, expected", [
-    # valid
-    ("orders", "csv", INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv"), []),
-    # 1 bad name
-    ("orders", "csv", INC.format(o="orders", d="2026-01-02", f="orders-jan.csv"), [1]),
-    # 2 entity mismatch (generator bad file: payment_20260103.csv under payments/)
-    ("payments", "csv", INC.format(o="payments", d="2026-01-03", f="payment_20260103.csv"), [2]),
-    # 3 impossible date (generator: customers_20260231.csv)
-    ("customers", "csv", INC.format(o="customers", d="2026-01-02", f="customers_20260231.csv"), [3]),
-    ("orders", "csv", INC.format(o="orders", d="2026-01-02", f="orders_2026011.csv"), [3]),
-    # 4 file date != load_date (generator: returns_20260105.json under 2026-01-04)
-    ("returns", "json", INC.format(o="returns", d="2026-01-04", f="returns_20260105.json"), [4]),
-    # 5 future / invalid load_date
-    ("orders", "csv", INC.format(o="orders", d="2026-02-15", f="orders_20260215.csv"), [5]),
-    ("orders", "csv", INC.format(o="orders", d="2026-13-01", f="orders_20260101.csv"), [5]),
-    # 6 bad load_type
-    ("orders", "csv", "raw/retail_pos/orders/load_type=delta/load_date=2026-01-02/orders_20260102.csv", [6]),
-    # 7 wrong format (generator: orders_20260102.csv where parquet is expected)
-    ("orders", "parquet", INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv"), [7]),
+# ---------------------------------------------------------------------------- checks
+@pytest.mark.parametrize("name, file_name, content, expected", [
+    ("customers", "customers.csv", "id\n1\n", []),                       # valid
+    ("orders", "orders.parquet", "x", []),
+    ("orders", "orders.csv", "id\n1\n", [2]),                            # wrong format (generator bad file)
+    ("orders", "orders.CSV", "id\n1\n", [2]),
+    ("stores", "stores.csv", "", [3]),                                   # empty (generator bad file)
+    ("customers", "customers.csv.bak", "x", [1, 2]),                     # extra part in the name
 ])
-def test_each_check(cfg, obj_name, fmt, rel, expected):
-    assert checks(cfg, make_obj(obj_name, fmt), rel) == expected
+def test_each_check(cfg, name, file_name, content, expected):
+    obj = make_obj(name)
+    write(Path(cfg.landing_root), f"raw/{SYSTEMS[name]}/{file_name}", content)
+    [f] = discover_files(cfg, obj)
+    assert [c.check for c in validate_file(obj, f)] == expected
 
 
-def test_check_6_full_folder_is_rejected(cfg):
-    """Only load_type=incremental is a valid landing folder (the baseline is the first incremental delivery)."""
-    obj = make_obj("stores", "csv")
-    assert checks(cfg, obj, INC.format(o="stores", d="2026-01-03", f="stores_20260103.csv")) == []
-    full = "raw/retail_pos/stores/load_type=full/load_date=2026-01-03/stores_20260103.csv"
-    assert checks(cfg, obj, full) == [6]
-
-
-def test_check_8_empty_file(cfg):
-    obj = make_obj("stores", "csv")
-    assert checks(cfg, obj, INC.format(o="stores", d="2026-01-06", f="stores_20260106.csv"), "") == [8]
-
-
-def test_multiple_failures_are_all_reported(cfg):
-    obj = make_obj("orders", "parquet")
-    rel = "raw/retail_pos/orders/load_type=delta/load_date=2026-01-02/order_20260103.csv"
-    assert checks(cfg, obj, rel, "") == [2, 4, 6, 7, 8]
-
-
-def test_discovery_order_oldest_delivery_first(cfg):
+def test_discovery_finds_only_this_objects_files_in_its_system_folder(cfg):
     root = Path(cfg.landing_root)
-    obj = make_obj("orders", "csv")
-    write(root, INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv"))
-    write(root, INC.format(o="orders", d="2025-12-31", f="orders_20251231.csv"))      # baseline
-    write(root, INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv"))
-    got = [f.load_date_text for f in discover_files(cfg, obj)]
-    assert got == ["2025-12-31", "2026-01-01", "2026-01-02"]
+    for rel in ("raw/oracle_xstore/orders.parquet", "raw/oracle_xstore/returns.json",
+                "raw/oracle_xstore/orders.csv", "raw/salesforce/customers.csv"):
+        write(root, rel)
+    assert [f.rel_path for f in discover_files(cfg, make_obj("orders"))] == \
+        ["raw/oracle_xstore/orders.csv", "raw/oracle_xstore/orders.parquet"]
+    [f] = discover_files(cfg, make_obj("customers"))
+    assert (f.system_folder, f.object_name, f.area, f.load_date_text) == ("salesforce", "customers", "raw", None)
 
 
-def test_missing_object_folder_returns_nothing(cfg):
-    assert discover_files(cfg, make_obj("suppliers", "csv")) == []
-
-
-def test_rejected_files_move_to_error_with_same_subpath(cfg):
+def test_unrecognised_files_are_found_and_explained(cfg):
     root = Path(cfg.landing_root)
-    obj = make_obj("payments", "csv")
-    good = INC.format(o="payments", d="2026-01-03", f="payments_20260103.csv")
-    bad = INC.format(o="payments", d="2026-01-03", f="payment_20260103.csv")
-    write(root, good)
-    write(root, bad)
+    for rel in ("raw/adyen/payment.csv",                         # singular name (generator bad file)
+                "raw/oracle_xstore/returns_20260105.json",       # date in the name (generator bad file)
+                "raw/salesforce/customers_20260231.csv",         # date in the name (generator bad file)
+                "raw/salesforce/old/customers.csv",              # sub-folder
+                "raw/sap/products.json",                         # unknown system folder
+                "raw/customers.csv",                             # no system folder
+                "raw/salesforce/customers.csv"):                 # valid - not unrecognised
+        write(root, rel)
+    found = discover_unrecognised_files(cfg, ALL)
+    assert [f.rel_path for f in found] == [
+        "raw/adyen/payment.csv", "raw/customers.csv", "raw/oracle_xstore/returns_20260105.json",
+        "raw/salesforce/customers_20260231.csv", "raw/salesforce/old/customers.csv", "raw/sap/products.json"]
+    res = validate_unrecognised_files(cfg, ALL, run_date=RUN)
+    msg = {f.rel_path: f.failures[0].message for f in res.rejected}
+    assert "expected one of: payments.csv" in msg["raw/adyen/payment.csv"]
+    assert "no objects configured" in msg["raw/sap/products.json"]
+    assert {Path(p).relative_to(root).as_posix() for p in res.moved.values()} == {
+        "error/adyen/2026/01/08/payment.csv", "error/_root/2026/01/08/customers.csv",
+        "error/oracle_xstore/2026/01/08/returns_20260105.json", "error/salesforce/2026/01/08/customers_20260231.csv",
+        "error/salesforce/2026/01/08/customers.csv", "error/sap/2026/01/08/products.json"}
+    assert (root / "raw/salesforce/customers.csv").exists()            # valid file untouched
 
-    res = validate_object_files(cfg, obj, today=TODAY)
-    assert [f.rel_path for f in res.valid] == [good]
-    assert [f.rel_path for f in res.rejected] == [bad]
-    expected = root / "error" / bad.removeprefix("raw/")
-    assert expected.exists() and not (root / bad).exists()
-    assert res.moved[bad] == str(expected)
-    assert error_path(cfg, res.rejected[0]) == str(expected)
-    assert s3_mirror_commands(cfg, "bkt", res) == [f"aws s3 mv s3://bkt/{bad} s3://bkt/error/{bad[4:]}"]
 
-    # Re-run is idempotent: bad file is gone from raw/, nothing new rejected
-    again = validate_object_files(cfg, obj, today=TODAY)
-    assert again.rejected == [] and [f.rel_path for f in again.valid] == [good]
+# ---------------------------------------------------------------------------- error/ and archive/
+def test_rejected_files_move_to_dated_error_folder(cfg):
+    root = Path(cfg.landing_root)
+    write(root, "raw/oracle_xstore/orders.csv")
+    write(root, "raw/oracle_xstore/orders.parquet", "x")
+    res = validate_object_files(cfg, make_obj("orders"), run_date=RUN)
+    assert [f.file_name for f in res.valid] == ["orders.parquet"]
+    assert [Path(p).relative_to(root).as_posix() for p in res.moved.values()] == ["error/oracle_xstore/2026/01/08/orders.csv"]
+    assert not (root / "raw/oracle_xstore/orders.csv").exists()
 
 
 def test_dry_run_moves_nothing(cfg):
     root = Path(cfg.landing_root)
-    obj = make_obj("stores", "csv")
-    rel = INC.format(o="stores", d="2026-01-06", f="stores_20260106.csv")
-    write(root, rel, "")
-    res = validate_object_files(cfg, obj, move_rejected=False, today=TODAY)
-    assert len(res.rejected) == 1 and res.moved == {} and (root / rel).exists()
+    write(root, "raw/workday/stores.csv", "")
+    res = validate_object_files(cfg, make_obj("stores"), move_rejected=False)
+    assert len(res.rejected) == 1 and res.moved == {} and (root / "raw/workday/stores.csv").exists()
 
 
-# ---------------------------------------------------------------- Phase 4.4: archive
-def test_archive_moves_file_keeping_subpath_and_identity(cfg):
-    from retail_insights.framework.landing import discover_archived_files, move_to_archive
+def test_dated_path_never_overwrites(cfg):
     root = Path(cfg.landing_root)
-    obj = make_obj("orders", "csv")
-    rel = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
-    write(root, rel)
-    [f] = discover_files(cfg, obj)
-    assert f.area == "raw" and f.raw_rel_path == rel
-    dest = move_to_archive(cfg, f)
-    assert dest == str(root / "archive" / rel.removeprefix("raw/")) and not (root / rel).exists()
-    assert discover_files(cfg, obj) == []
-    [a] = discover_archived_files(cfg, obj)
-    assert a.area == "archive" and a.raw_rel_path == rel          # same identity after archiving
+    now = datetime(2026, 1, 8, 14, 30, 5)
+    first = dated_rel_path(cfg, "archive", "salesforce", "customers.csv", RUN, now=now)
+    assert first == "archive/salesforce/2026/01/08/customers.csv"
+    write(root, first)
+    assert dated_rel_path(cfg, "archive", "salesforce", "customers.csv", RUN, now=now) == \
+        "archive/salesforce/2026/01/08/customers_143005.csv"
+    assert dated_rel_path(cfg, "archive", "salesforce", "customers.csv", RUN, now=now,
+                          taken={"archive/salesforce/2026/01/08/customers_143005.csv"}) == \
+        "archive/salesforce/2026/01/08/customers_143005_2.csv"
 
 
-def test_pending_files_skip_archived_unless_rebuild_and_prefer_raw_copy(cfg):
-    from retail_insights.framework.landing import discover_archived_files, move_to_archive
-    from retail_insights.framework.stage_load import pending_files
+def test_archive_and_rediscover(cfg):
     root = Path(cfg.landing_root)
-    obj = make_obj("orders", "csv")
-    d1 = INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv")
-    d2 = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
-    write(root, d1)
-    write(root, d2)
-    move_to_archive(cfg, discover_files(cfg, obj)[0])              # day 1 loaded + archived
-    files = discover_files(cfg, obj) + discover_archived_files(cfg, obj)
-    assert [f.raw_rel_path for f in pending_files(files, {d1})] == [d2]          # normal run: new file only
-    rebuild = pending_files(files, set(), reload=True)                         # rebuild: both, in order
-    assert [f.raw_rel_path for f in rebuild] == [d1, d2] and [f.area for f in rebuild] == ["archive", "raw"]
-    write(root, d1, "id\n9\n")                                                  # re-delivered day 1 in raw/
-    files = discover_files(cfg, obj) + discover_archived_files(cfg, obj)
-    assert [f.area for f in pending_files(files, set(), reload=True)] == ["raw", "raw"]
+    write(root, "raw/salesforce/customers.csv")
+    [f] = discover_files(cfg, make_obj("customers"))
+    move_to_archive(cfg, f, "archive/salesforce/2026/01/08/customers.csv")
+    write(root, "archive/salesforce/2026/01/09/customers_101500.csv")
+    write(root, "archive/salesforce/2026/01/09/notes.txt")                    # not this object
+    assert discover_files(cfg, make_obj("customers")) == []
+    got = [(a.rel_path, a.load_date_text, a.area) for a in discover_archived_files(cfg, make_obj("customers"))]
+    assert got == [("archive/salesforce/2026/01/08/customers.csv", "2026-01-08", "archive"),
+                   ("archive/salesforce/2026/01/09/customers_101500.csv", "2026-01-09", "archive")]
 
 
-def test_s3_move_commands_for_archive(cfg):
-    from retail_insights.framework.landing import s3_move_commands
+def test_archive_loaded_files_moves_to_planned_paths(cfg):
+    root = Path(cfg.landing_root)
+    write(root, "raw/salesforce/customers.csv")
+    moved = archive_loaded_files(cfg, {"raw/salesforce/customers.csv": "archive/salesforce/2026/01/08/customers.csv"})
+    assert Path(moved["raw/salesforce/customers.csv"]).relative_to(root).as_posix() == \
+        "archive/salesforce/2026/01/08/customers.csv"
+    assert not (root / "raw/salesforce/customers.csv").exists()
+
+
+# ---------------------------------------------------------------------------- pending files
+def test_pending_files_raw_always_archived_only_when_missing_from_table(cfg):
+    root = Path(cfg.landing_root)
+    d1 = "archive/oracle_xstore/2026/01/07/orders.parquet"
+    d2 = "archive/oracle_xstore/2026/01/08/orders.parquet"
+    write(root, d1, "x")
+    write(root, d2, "x")
+    write(root, "raw/oracle_xstore/orders.parquet", "x")
+    obj = make_obj("orders")
+    files = discover_files(cfg, obj) + discover_archived_files(cfg, obj)
+    assert [f.rel_path for f in pending_files(files, {d1, d2})] == ["raw/oracle_xstore/orders.parquet"]
+    assert [f.rel_path for f in pending_files(files, {d1})] == [d2, "raw/oracle_xstore/orders.parquet"]  # catch-up
+    assert [f.rel_path for f in pending_files(files, set(), reload=True)] == \
+        [d1, d2, "raw/oracle_xstore/orders.parquet"]                     # rebuild: oldest first, raw last
+
+
+# ---------------------------------------------------------------------------- S3 + migration
+def test_s3_move_commands(cfg):
     root = cfg.landing_root.rstrip("/")
-    moved = {"raw/retail_pos/orders/x.csv": f"{root}/archive/retail_pos/orders/x.csv"}
+    moved = {"raw/salesforce/customers.csv": f"{root}/archive/salesforce/2026/01/08/customers.csv"}
     assert s3_move_commands(cfg, "bkt", moved) == [
-        "aws s3 mv s3://bkt/raw/retail_pos/orders/x.csv s3://bkt/archive/retail_pos/orders/x.csv"]
+        "aws s3 mv s3://bkt/raw/salesforce/customers.csv s3://bkt/archive/salesforce/2026/01/08/customers.csv"]
 
 
-def test_pending_files_catch_up_archived_files_missing_from_the_table(cfg):
-    """After a rebuild / reset the table is empty or partial: archived files it lacks are loaded again,
-    in delivery order (replay keeps one batch per run)."""
-    from retail_insights.framework.landing import discover_archived_files, move_to_archive
-    from retail_insights.framework.stage_load import pending_files
-    root = Path(cfg.landing_root)
-    obj = make_obj("orders", "csv")
-    d1 = INC.format(o="orders", d="2026-01-01", f="orders_20260101.csv")
-    d2 = INC.format(o="orders", d="2026-01-02", f="orders_20260102.csv")
-    write(root, d1)
-    write(root, d2)
-    for f in discover_files(cfg, obj):
-        move_to_archive(cfg, f)                                   # both loaded earlier and archived
-    archived = discover_archived_files(cfg, obj)
-    assert [f.raw_rel_path for f in pending_files(archived, {d1})] == [d2]      # table holds day 1 only
-    assert pending_files(archived, {d1, d2}) == []                              # nothing to catch up
+@pytest.mark.parametrize("old, new", [
+    ("archive/retail_pos/customers/load_type=incremental/load_date=2026-01-08/customers_20260108.csv",
+     "archive/salesforce/2026/01/08/customers.csv"),
+    ("archive/retail_pos/orders/load_type=incremental/load_date=2025-12-31/orders_20251231.parquet",
+     "archive/oracle_xstore/2025/12/31/orders.parquet"),
+    ("error/retail_pos/payments/load_type=incremental/load_date=2026-01-03/payment_20260103.csv",
+     "error/adyen/2026/01/03/payment_20260103.csv"),                      # rejected files keep their name
+    ("archive/salesforce/2026/01/08/customers.csv", None),                # already new layout
+    ("archive/retail_pos/unknown/load_type=incremental/load_date=2026-01-08/unknown_20260108.csv", None),
+])
+def test_migration_mapping(old, new):
+    assert system_layout_path(old, SYSTEMS) == new

@@ -57,6 +57,24 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-020 – S3 as source: system-of-record folders, dated archive/error, CloudShell sync
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** The bucket layout is `raw/<system>/<object>.<ext>` (e.g. `raw/salesforce/customers.csv`),
+`archive/<system>/YYYY/MM/DD/` and `error/<system>/YYYY/MM/DD/`, dated by the processing date; a name clash
+on the same day gets a time suffix. A delivery's archive path is its identity (`LH_SOURCE_FILE_PATH`,
+`execution_log.source_file`). File checks become: name `<object>.<ext>` for an object of that system folder,
+configured format, not empty. The volume mirrors the bucket file-for-file through
+`scripts/s3_volume_sync.py` (Databricks Files API, run in CloudShell); zip uploads to the volume and the
+extract notebook are removed. Supersedes the folder layout of ADR-017/019.
+
+**Why.** S3 is the source of truth and should look like a real landing zone: one folder per system of
+record, files as the systems drop them. An external location/volume is the production design, but Free
+Edition does not support custom storage locations, so a free CloudShell sync keeps the same paths with no
+code difference (`landing_root` only).
+
+---
+
 ## ADR-019 – Incremental deliveries only (no load_type=full, no FULL_SNAPSHOT)
 **Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
 
