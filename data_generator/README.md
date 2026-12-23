@@ -37,9 +37,8 @@ data/
 └── retail_pos_deliveries.zip  (with --zip)
 ```
 
-One day at a time: `python -m data_generator.delivery --day N` builds that day's zip (`raw/<system>/...`, day 0 =
-baseline). In CloudShell: unzip, `aws s3 cp raw s3://<bucket>/raw --recursive`, then
-`python3 scripts/s3_volume_sync.py sync` to bring the files into the Databricks volume.
+One day at a time: `python3 -m data_generator.delivery --day N --to-s3` writes that day's files straight into
+`s3://<bucket>/raw/<system>/` (day 0 = baseline 2025-12-31, day 9 = 2026-01-09). Without `--to-s3` it builds a zip.
 
 ## How the code is organised
 
@@ -57,14 +56,19 @@ baseline). In CloudShell: unzip, `aws s3 cp raw s3://<bucket>/raw --recursive`, 
 
 Files arrive one delivery at a time, as the source systems would send them (same names every day):
 
-1. **S3 (the source)** – AWS CloudShell (free, region us-east-2): `Actions` → `Upload file` →
-   `retail_pos_delivery_<YYYYMMDD>.zip` (from `python -m data_generator.delivery --day N`), then:
+All in AWS CloudShell (free, region us-east-2, already signed in to AWS – no keys needed):
+
+1. **S3 (the source)** – generate the day straight into the bucket's `raw/`:
    ```bash
-   unzip -q -o retail_pos_delivery_20260109.zip -d d && aws s3 cp d/raw s3://praveen-retail-insights-raw-400399/raw --recursive
-   rm -rf d retail_pos_delivery_20260109.zip
+   cd ~/retail && python3 -m data_generator.delivery --day 9 --to-s3
    ```
-2. **Databricks volume** – CloudShell: `python3 s3_volume_sync.py sync` (copies the new raw files; no zip upload).
-3. Run `notebooks/stage/get_increment_stage.py`, then `python3 s3_volume_sync.py mirror` (archive/error moves in S3).
+   `--dry-run` shows the uploads first. Files of an earlier delivery still waiting in `raw/` are never overwritten
+   (load them first, or pass `--overwrite`).
+2. **Databricks volume** – `python3 scripts/s3_volume_sync.py sync` (copies the new raw files into the volume).
+3. Run `notebooks/stage/get_increment_stage.py`, then `python3 scripts/s3_volume_sync.py mirror` (archive/error moves in S3).
+
+One-time CloudShell setup: put `data_generator/`, `config/environments/dev.yaml` and `scripts/s3_volume_sync.py`
+in `~/retail` (same layout as the repo) and `pip3 install --user -r ~/retail/data_generator/requirements.txt`.
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 
