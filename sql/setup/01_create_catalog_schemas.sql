@@ -3,7 +3,7 @@
 -- Purpose : Create Unity Catalog structure for Retail Insights
 -- Where   : Databricks SQL Editor (Serverless Starter Warehouse)
 -- Safe to re-run: yes (IF NOT EXISTS)
--- Order   : 1) this file  2) sql/metadata/01..02  3) sql/stage/01 (or notebooks/stage/00_setup_stage_layer.py)
+-- Order   : 1) this file  2) sql/metadata/01..02  3) sql/stage/01 (or notebooks/stage/get_increment_stage.py)
 -- Note    : Unity Catalog does not support ALTER CATALOG ... RENAME.
 --           To rename, create the new catalog and drop the old one.
 -- =============================================================
@@ -13,7 +13,7 @@ CREATE CATALOG IF NOT EXISTS retail_insights COMMENT 'Retail Insights - enterpri
 CREATE SCHEMA IF NOT EXISTS retail_insights.landing COMMENT 'Raw source files mirrored from S3 - stored in volumes';
 
 -- Stage: one schema per system of record (= stage_ + lower(object_config.source_system)).
--- notebooks/stage/00_setup_stage_layer.py also creates them from object_config, so a new source
+-- notebooks/stage/get_increment_stage.py also creates them from object_config, so a new source
 -- system only needs a config row. Tables: sql/stage/01_create_stage_tables.sql.
 CREATE SCHEMA IF NOT EXISTS retail_insights.stage_salesforce    COMMENT 'Stage: deliveries from SALESFORCE - business columns as delivered (STRING) + LH columns';
 CREATE SCHEMA IF NOT EXISTS retail_insights.stage_salesforce_mc COMMENT 'Stage: deliveries from SALESFORCE_MC - business columns as delivered (STRING) + LH columns';

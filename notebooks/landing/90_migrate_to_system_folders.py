@@ -52,7 +52,7 @@ with open(CONFIG_PATH) as fh:
     BUCKET = yaml.safe_load(fh)["aws"]["bucket"]
 ROOT = cfg.landing_root.rstrip("/")
 # The system folder is lower(source_system); it is used directly (not landing_subpath) so this
-# works whether or not 00_setup_stage_layer has already re-seeded object_config.
+# works whether or not get_increment_stage has already re-seeded object_config.
 systems = {o.object_name: o.source_system.lower() for o in load_object_configs(spark, cfg)}
 print("system folders:", systems)
 
