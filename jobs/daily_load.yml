@@ -53,6 +53,7 @@ resources:
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/landing/put_delivery_s3
           timeout_seconds: 1800
+          max_retries: 0                   # a refused delivery (files still waiting) fails the same way again
 
         # ---------------------------------------------------------------- stage wave 1: master data
         - task_key: stage_suppliers
