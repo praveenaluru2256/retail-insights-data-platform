@@ -164,12 +164,14 @@ loads new files incrementally under a new 5-digit batch and archives them. Then 
 [`phase4_3`](sql/validation/phase4_3_stage_load_checks.sql). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
-1. CloudShell: `cd ~/retail && python3 -m data_generator.delivery --day 9 --to-s3` → files straight into
-   `s3://<bucket>/raw/<system>/<object>.<ext>` (setup: [`data_generator/README.md`](data_generator/README.md)).
-2. CloudShell: `python3 scripts/s3_volume_sync.py sync` → the new files into the Databricks volume.
-3. Run `notebooks/stage/get_increment_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
-4. CloudShell: `python3 scripts/s3_volume_sync.py mirror` → the same moves in S3.
-5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
+All in Databricks – no CloudShell:
+
+0. One-time: an IAM user limited to the bucket + access key (AWS console, IAM is free), stored with
+   `notebooks/landing/setup_aws_secret` (hidden prompts → secret scope `aws`). See [`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
+1. `notebooks/landing/put_delivery_s3` → generates the next day straight into `s3://<bucket>/raw/<system>/<object>.<ext>`.
+2. `notebooks/stage/get_increment_stage` → copies the new S3 files into the volume, loads them under a new batch,
+   moves them to `archive/<system>/YYYY/MM/DD/` (rejected ones to `error/`) in the volume **and** in S3.
+3. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
 
 ### Local development
 ```bash

@@ -1,3 +1,39 @@
+# S3 ↔ Databricks volume
+
+## Daily flow (all in Databricks, ADR-022)
+
+| Step | Notebook | What happens |
+|---|---|---|
+| 1 | `notebooks/landing/put_delivery_s3` | generates the next day → `s3://<bucket>/raw/<system>/<object>.<ext>` |
+| 2 | `notebooks/stage/get_increment_stage` | S3 `raw/` → volume `raw/`; file checks; load (new batch); `archive/` + `error/` moves in the volume and in S3 |
+
+Both use `boto3` with an IAM access key read from the Databricks secret scope `aws`
+(`access_key_id`, `secret_access_key`) – code in `src/retail_insights/framework/s3_bridge.py`.
+`scripts/s3_volume_sync.py` (CloudShell) still works but is no longer needed.
+
+## One-time setup: IAM key limited to the bucket (AWS console, free)
+
+1. AWS console → **IAM** → **Users** → **Create user** → name `databricks-retail-s3` → no console access → **Next**.
+2. **Attach policies directly** → **Create policy** → **JSON** → paste (bucket only) → name `retail-insights-s3-bucket`:
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       {"Effect": "Allow", "Action": ["s3:ListBucket"],
+        "Resource": "arn:aws:s3:::praveen-retail-insights-raw-400399"},
+       {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+        "Resource": "arn:aws:s3:::praveen-retail-insights-raw-400399/*"}
+     ]
+   }
+   ```
+3. Back on the user: attach `retail-insights-s3-bucket` → **Create user**.
+4. User → **Security credentials** → **Create access key** → *Application running outside AWS* → **Create**.
+5. Databricks: run `notebooks/landing/setup_aws_secret` and paste the two values into the hidden boxes.
+   Never paste them into a cell, a widget, a file or Git. Rotate: create a new key, run the notebook again,
+   then deactivate the old key in IAM.
+
+---
+
 # S3 source → Databricks landing volume
 
 The **S3 bucket is the source** of the pipeline. The Databricks landing volume
