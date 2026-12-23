@@ -1,7 +1,11 @@
 -- =============================================================
 -- Stage table DDL: retail_insights.stage_salesforce.customers
 -- Loaded by: notebooks/stage/stage_salesforce/customers.py -> get_increment_stage(df, 'customers')
--- Run      : once, in the Databricks SQL Editor (never from a notebook)
+-- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'customers' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 16 business columns (STRING, as delivered, UPPER CASE)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (e.g. a new source
@@ -39,3 +43,56 @@ CREATE TABLE IF NOT EXISTS retail_insights.stage_salesforce.customers (
 )
 COMMENT 'Stage: customers from SALESFORCE, INCREMENTAL (LH columns + business columns as delivered)'
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'customers', 'retail_insights.source_system' = 'SALESFORCE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
+
+-- =============================================================
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (19 rules: HEADER 4, COLUMN 6, ROW 3, TABLE 3, RECONCILIATION 3;
+-- 10 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- changing a rule: this block is the full rule set of 'customers' (a rule removed here is deleted; is_active set by hand is kept).
+-- Checked by notebooks/stage/stage_salesforce/customers.py (tests/schema, tests/validation) -> metadata.dq_results.
+-- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
+-- =============================================================
+MERGE INTO retail_insights.metadata.dq_rules AS t
+USING (
+  SELECT rule_id, 'customers' AS object_name, 'retail_insights.stage_salesforce.customers' AS target_table, rule_group, rule_type,
+         CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
+         CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
+         CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
+  FROM VALUES
+    -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
+    -- HEADER
+    ('customers.file_name_pattern', 'HEADER', 'file_name_pattern', NULL, NULL, NULL, NULL, '^customers(_[0-9]{8})?[.]csv$', NULL, 'ERROR', 'file name is customers_<YYYYMMDD>.csv with a real date'),
+    ('customers.not_empty', 'HEADER', 'not_empty', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file has bytes and a header (header only = no changes, passes)'),
+    ('customers.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
+    ('customers.header_order', 'HEADER', 'header_order', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'csv columns are in the column order of the table'),
+    -- COLUMN
+    ('customers.not_null.CUSTOMER_ID', 'COLUMN', 'not_null', 'CUSTOMER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'CUSTOMER_ID is not null or blank (business key)'),
+    ('customers.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('customers.unique.CUSTOMER_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'CUSTOMER_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per CUSTOMER_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
+    ('customers.not_null.EMAIL', 'COLUMN', 'not_null', 'EMAIL', NULL, NULL, NULL, NULL, NULL, 'WARN', 'EMAIL is not null or blank (dirty rows are cleaned in Silver)'),
+    ('customers.accepted_values.GENDER', 'COLUMN', 'accepted_values', 'GENDER', array('F', 'M', 'X'), NULL, NULL, NULL, NULL, 'WARN', 'GENDER is one of the accepted values'),
+    ('customers.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
+    -- ROW
+    ('customers.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('customers.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
+    ('customers.expression.email_format', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'EMAIL RLIKE \'^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$\'', NULL, 'WARN', 'EMAIL is a lower-case address without spaces (dirty rows are cleaned in Silver)'),
+    -- TABLE
+    ('customers.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
+    ('customers.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('customers.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
+    -- RECONCILIATION
+    ('customers.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
+    ('customers.stage_to_source', 'RECONCILIATION', 'stage_to_source', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: the archived file exists, has the rows read, and every stage row points to a file row'),
+    ('customers.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = execution_log.rows_inserted, totals match')
+  AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
+) AS s
+ON t.rule_id = s.rule_id
+WHEN MATCHED THEN UPDATE SET
+  object_name = s.object_name, target_table = s.target_table, rule_group = s.rule_group, rule_type = s.rule_type,
+  column_name = s.column_name, accepted_values = s.accepted_values, ref_table = s.ref_table, ref_column = s.ref_column,
+  expression = s.expression, threshold = s.threshold, severity = s.severity, description = s.description,
+  updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, rule_type, column_name, accepted_values,
+  ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
+VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
+  s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'customers' THEN DELETE;

@@ -1,7 +1,11 @@
 -- =============================================================
 -- Stage table DDL: retail_insights.stage_oracle_xstore.returns
 -- Loaded by: notebooks/stage/stage_oracle_xstore/returns.py -> get_increment_stage(df, 'returns')
--- Run      : once, in the Databricks SQL Editor (never from a notebook)
+-- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'returns' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 13 business columns (STRING, as delivered, UPPER CASE)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (e.g. a new source
@@ -36,3 +40,60 @@ CREATE TABLE IF NOT EXISTS retail_insights.stage_oracle_xstore.returns (
 )
 COMMENT 'Stage: returns from ORACLE_XSTORE, INCREMENTAL (LH columns + business columns as delivered)'
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'returns', 'retail_insights.source_system' = 'ORACLE_XSTORE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
+
+-- =============================================================
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (23 rules: HEADER 3, COLUMN 10, ROW 3, TABLE 3, RECONCILIATION 4;
+-- 16 ERROR, 7 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- changing a rule: this block is the full rule set of 'returns' (a rule removed here is deleted; is_active set by hand is kept).
+-- Checked by notebooks/stage/stage_oracle_xstore/returns.py (tests/schema, tests/validation) -> metadata.dq_results.
+-- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
+-- =============================================================
+MERGE INTO retail_insights.metadata.dq_rules AS t
+USING (
+  SELECT rule_id, 'returns' AS object_name, 'retail_insights.stage_oracle_xstore.returns' AS target_table, rule_group, rule_type,
+         CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
+         CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
+         CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
+  FROM VALUES
+    -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
+    -- HEADER
+    ('returns.file_name_pattern', 'HEADER', 'file_name_pattern', NULL, NULL, NULL, NULL, '^returns(_[0-9]{8})?[.]json$', NULL, 'ERROR', 'file name is returns_<YYYYMMDD>.json with a real date'),
+    ('returns.not_empty', 'HEADER', 'not_empty', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file has bytes and a header (header only = no changes, passes)'),
+    ('returns.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
+    -- COLUMN
+    ('returns.not_null.RETURN_ID', 'COLUMN', 'not_null', 'RETURN_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'RETURN_ID is not null or blank (business key)'),
+    ('returns.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('returns.unique.RETURN_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'RETURN_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per RETURN_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
+    ('returns.not_null.ORDER_ITEM_ID', 'COLUMN', 'not_null', 'ORDER_ITEM_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'ORDER_ITEM_ID is not null or blank'),
+    ('returns.relationships.ORDER_ID', 'COLUMN', 'relationships', 'ORDER_ID', NULL, 'retail_insights.stage_oracle_xstore.orders', 'ORDER_ID', NULL, NULL, 'ERROR', 'every ORDER_ID exists in orders.ORDER_ID'),
+    ('returns.relationships.ORDER_ITEM_ID', 'COLUMN', 'relationships', 'ORDER_ITEM_ID', NULL, 'retail_insights.stage_oracle_xstore.order_items', 'ORDER_ITEM_ID', NULL, NULL, 'ERROR', 'every ORDER_ITEM_ID exists in order_items.ORDER_ITEM_ID'),
+    ('returns.relationships.PRODUCT_ID', 'COLUMN', 'relationships', 'PRODUCT_ID', NULL, 'retail_insights.stage_sap_s4hana.products', 'PRODUCT_ID', NULL, NULL, 'ERROR', 'every PRODUCT_ID exists in products.PRODUCT_ID'),
+    ('returns.relationships.CUSTOMER_ID', 'COLUMN', 'relationships', 'CUSTOMER_ID', NULL, 'retail_insights.stage_salesforce.customers', 'CUSTOMER_ID', NULL, NULL, 'ERROR', 'every CUSTOMER_ID exists in customers.CUSTOMER_ID'),
+    ('returns.accepted_values.RETURN_STATUS', 'COLUMN', 'accepted_values', 'RETURN_STATUS', array('REQUESTED', 'APPROVED', 'REFUNDED', 'REJECTED'), NULL, NULL, NULL, NULL, 'WARN', 'RETURN_STATUS is one of the accepted values'),
+    ('returns.accepted_values.RETURN_REASON', 'COLUMN', 'accepted_values', 'RETURN_REASON', array('Damaged on arrival', 'Wrong size', 'Not as described', 'Changed mind', 'Better price elsewhere', 'Defective', 'Arrived late', 'Wrong item shipped'), NULL, NULL, NULL, NULL, 'WARN', 'RETURN_REASON is one of the accepted values'),
+    -- ROW
+    ('returns.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('returns.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
+    ('returns.expression.return_quantity_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(RETURN_QUANTITY AS INT) > 0', NULL, 'WARN', 'RETURN_QUANTITY > 0'),
+    -- TABLE
+    ('returns.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
+    ('returns.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('returns.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
+    -- RECONCILIATION
+    ('returns.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
+    ('returns.stage_to_source', 'RECONCILIATION', 'stage_to_source', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: the archived file exists, has the rows read, and every stage row points to a file row'),
+    ('returns.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = execution_log.rows_inserted, totals match'),
+    ('returns.sum_match.REFUND_AMOUNT', 'RECONCILIATION', 'sum_match', 'REFUND_AMOUNT', NULL, NULL, NULL, NULL, 0.01, 'ERROR', 'SUM(REFUND_AMOUNT) of the new source rows = SUM(REFUND_AMOUNT) in stage for the file')
+  AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
+) AS s
+ON t.rule_id = s.rule_id
+WHEN MATCHED THEN UPDATE SET
+  object_name = s.object_name, target_table = s.target_table, rule_group = s.rule_group, rule_type = s.rule_type,
+  column_name = s.column_name, accepted_values = s.accepted_values, ref_table = s.ref_table, ref_column = s.ref_column,
+  expression = s.expression, threshold = s.threshold, severity = s.severity, description = s.description,
+  updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, rule_type, column_name, accepted_values,
+  ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
+VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
+  s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'returns' THEN DELETE;
