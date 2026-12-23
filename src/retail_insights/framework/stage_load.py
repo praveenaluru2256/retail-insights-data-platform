@@ -45,7 +45,8 @@ def add_lh_columns(df: "DataFrame", obj: ObjectConfig, *, batch_id: int, deliver
     from pyspark.sql import functions as F
 
     present = {c.lower(): c for c in df.columns if c != "_src_row_num"}
-    ts_cols = [present[c.lower()] for c in obj.change_ts_columns if c.lower() in present]
+    candidates = [*obj.change_ts_columns, "systemmodifieddate", "lastmodifieddate"]   # older + current layout
+    ts_cols = list(dict.fromkeys(present[c.lower()] for c in candidates if c.lower() in present))
     change_ts = (F.coalesce(*[F.expr(f"try_cast(`{c}` AS TIMESTAMP)") for c in ts_cols])
                  if ts_cols else F.lit(None).cast("timestamp"))
     op_col = present.get((obj.cdc_op_column or "").lower())

@@ -97,6 +97,9 @@ def stage_business_columns(source_columns: list[str], excluded: Iterable[str] = 
     out: list[str] = []
     skip = {c.lower() for c in excluded} | set(STAGE_DROPPED_COLUMNS)
     lowered = [c.lower() for c in source_columns]
+    if SYSTEM_MODIFIED_COLUMN.lower() in lowered:
+        # Source already delivered in the stage layout (data_generator/source_layout.py): names map 1:1.
+        return [c.upper() for c in source_columns if c.lower() not in skip]
     has_system_source = any(c in lowered for c in SYSTEM_MODIFIED_SOURCES)
     for col in source_columns:
         if col.lower() in skip or col.upper() == SYSTEM_MODIFIED_COLUMN:
@@ -116,10 +119,12 @@ def stage_column_sources(stage_column: str) -> tuple[str, ...]:
 
     Match them case-insensitively against the file's columns.
     """
+    own = stage_column.lower()                      # files delivered in the stage layout use the stage name
     if stage_column.upper() == SYSTEM_MODIFIED_COLUMN:
-        return SYSTEM_MODIFIED_SOURCES
+        return (own, *SYSTEM_MODIFIED_SOURCES)
     reverse = {v: k for k, v in STAGE_COLUMN_RENAMES.items()}
-    return (reverse.get(stage_column.upper(), stage_column.lower()),)
+    legacy = reverse.get(stage_column.upper())       # older files: updated_at -> LASTMODIFIEDDATE
+    return (own, legacy) if legacy else (own,)
 
 
 def business_column_comment(column: str) -> str:

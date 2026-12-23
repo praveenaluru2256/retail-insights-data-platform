@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-026 – Source files = stage business columns; dated file names
+**Date:** 2026-12-23 · **Phase:** 4.4e · **Status:** Accepted
+
+**Decision.** A delivered file has exactly the business columns of its stage table – same names (UPPER CASE), same
+order – and no LH columns: `SYSTEMMODIFIEDDATE` and `LASTMODIFIEDDATE` are delivered by the source; `cdc_op`,
+`cdc_ts` and `loyalty_tier` are not. Deleted records are not delivered (deletes are handled in a later layer, so
+`LH_DELETE_FLAG` stays false). Files are named `<object>_<YYYYMMDD>.<ext>`; a stage notebook loads every waiting file
+of its table, oldest first. The simulator keeps its internal columns; `data_generator/source_layout.py` converts a
+day when it is packaged, copying values unchanged.
+
+**Why.** Stage processes what the source sends: when file and table columns are identical there is no hidden
+mapping, and a new or missing column is visible immediately. Dated names keep every delivery distinct in `raw/`
+and `archive/`.
+
+**Trade-offs.** Files delivered before this change (`<object>.<ext>`, old columns) are still read correctly
+(`stage_column_sources` keeps the old names as a fallback).
+
+---
+
 ## ADR-025 – Stage: one notebook per table; get_increment_stage loads by delta column and watermark
 **Date:** 2026-12-23 · **Phase:** 4.4d · **Status:** Accepted (replaces the single get_increment_stage notebook)
 
