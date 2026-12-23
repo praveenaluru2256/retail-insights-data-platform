@@ -58,9 +58,22 @@ OBJECT_CONFIG_V2_COLUMNS = [
                "Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])"),
     ColumnSpec("excluded_columns", "ARRAY<STRING>",
                "Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]"),
+    ColumnSpec("watermark_column", "STRING",
+               "Delta column (stage column name, e.g. LASTMODIFIEDDATE): only rows with epoch(delta column) > "
+               "object_state.last_watermark_epoch are loaded"),
 ]
 
 # Phase 4.3 additions to metadata.execution_log (added in place on existing deployments)
 EXECUTION_LOG_V2_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("batch_id", "INT", "5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded"),
+    ColumnSpec("watermark_epoch_before", "BIGINT", "Stage: watermark (epoch seconds) the file was filtered with"),
+    ColumnSpec("watermark_epoch_after", "BIGINT", "Stage: watermark (epoch seconds) after the file = max delta column loaded"),
+    ColumnSpec("rows_filtered", "BIGINT", "Stage: rows of the file not loaded because their delta column <= watermark"),
+]
+
+# Delta-column watermark in metadata.object_state (added in place on existing deployments)
+OBJECT_STATE_V2_COLUMNS: list[ColumnSpec] = [
+    ColumnSpec("last_watermark_epoch", "BIGINT",
+               "Max delta column (object_config.watermark_column) loaded into stage, as epoch seconds (UTC); "
+               "the next load reads only rows above it"),
 ]

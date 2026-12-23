@@ -15,6 +15,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
+| 4.4c | Delta column watermark: `LASTMODIFIEDDATE` > `last_watermark_epoch` | Done |
 | 4.6+ | Stage → Bronze | Planned |
 
 ## LH columns in Stage
@@ -209,11 +210,14 @@ Expected result on the generated data (5 bad files):
 | `LH_LOAD_DATE` | `load_date` folder of the file |
 | `LH_LOADED_DTS` | `current_timestamp()` |
 
-5. New files are **appended** under the run's batch id; earlier batches stay. An empty stage
+5. **Delta column filter** (see the next section): only rows with
+   `epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch` are kept.
+6. New rows are **appended** under the run's batch id; earlier batches stay. An empty stage
    table (new or rebuilt) is loaded from every valid file. `reload_all` rebuilds explicitly.
-6. One `execution_log` row per file: `rows_inserted`, `rows_deleted` (= rows the source flagged
-   deleted), `watermark_after` (INCREMENTAL only). `object_state` advances; watermarks never go back.
-7. A file that fails after retries stops that object's later files (no out-of-order deliveries);
+7. One `execution_log` row per file: `rows_read` (file), `rows_inserted` (loaded), `rows_filtered`
+   (at or below the watermark), `rows_deleted` (= rows the source flagged deleted),
+   `watermark_epoch_before` / `watermark_epoch_after`. `object_state.last_watermark_epoch` is set to the new value.
+8. A file that fails after retries stops that object's later files (no out-of-order deliveries);
    other objects carry on and the notebook fails at the end.
 
 Result on the generated data (65 files, 66,241 rows, 43 deletes):
@@ -230,6 +234,50 @@ Result on the generated data (65 files, 66,241 rows, 43 deletes):
 | stage_adyen.payments | 8 | 12,373 | 9 |
 | stage_oracle_xstore.returns | 8 | 1,345 | 0 |
 | stage_manhattan_wms.inventory | 8 | 9,191 | 0 |
+
+## Delta column watermark (incremental rows)
+
+Every stage table is incremental on two levels:
+
+1. **Files** – only files the table has not loaded yet are read (`LH_SOURCE_FILE_PATH`, `execution_log`).
+2. **Rows** – from those files only rows newer than the table's watermark are loaded:
+
+```sql
+SELECT * FROM <file as stage layout>
+WHERE unix_timestamp(try_cast(LASTMODIFIEDDATE AS TIMESTAMP)) > <object_state.last_watermark_epoch>
+```
+
+| Setting | Where | Value |
+|---|---|---|
+| Delta column | `object_config.watermark_column` | `LASTMODIFIEDDATE` (source `updated_at`) for all 10 tables |
+| Watermark | `object_state.last_watermark_epoch` | epoch **seconds** (UTC) of the max delta column loaded |
+| Readable copy | `object_state.last_watermark_value` | `timestamp_seconds(last_watermark_epoch)` |
+| Per file | `execution_log.watermark_epoch_before / _after`, `rows_filtered` | filter used, new value, rows skipped |
+
+Rules:
+
+* The watermark moves after **each file** (files are loaded in delivery order), so several days in one run work.
+* `>` not `>=`: a row whose delta column equals the watermark was already loaded.
+* Empty delta column → the row is kept (it cannot be compared).
+* Empty or rebuilt table (`reload_all`, layout change) → watermark starts at **0**, so the archive replays fully.
+* First run after this change (`last_watermark_epoch` still NULL) → the stage table's own max `LASTMODIFIEDDATE`.
+* A file whose rows are all at or below the watermark (e.g. the same day delivered twice) loads **0 rows**:
+  it is archived and logged (`rows_inserted = 0`) but does not create a batch.
+
+Check:
+
+```sql
+SELECT c.object_name, c.watermark_column, s.last_watermark_epoch,
+       timestamp_seconds(s.last_watermark_epoch) AS last_watermark_ts
+FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
+ORDER BY c.object_id;
+
+SELECT object_name, source_file, batch_id, rows_read, rows_inserted, rows_filtered,
+       watermark_epoch_before, watermark_epoch_after, message
+FROM retail_insights.metadata.execution_log
+WHERE layer = 'STAGE' AND status = 'SUCCEEDED' AND watermark_epoch_after IS NOT NULL
+ORDER BY start_ts DESC;
+```
 
 ## Daily deliveries, archive and recovery (Phase 4.4)
 
@@ -269,5 +317,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for the S3 ↔ volume copy and the ex
 |---|---|---|
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
+| `watermark_column 'X' is not a column of ...` | `object_config.watermark_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
+| A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected. To load it again, rebuild with `reload_all = true` |
 | `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Run `get_increment_stage` with `s3_sync = true` (needs the key from `setup_aws_secret`) |
 

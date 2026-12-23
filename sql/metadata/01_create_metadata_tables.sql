@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   landing_subpath           STRING         NOT NULL COMMENT 'Folder of the system of record under landing_root, e.g. raw/salesforce (files: <object>.<ext>)',
   file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
   primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
-  watermark_column          STRING                  COMMENT 'Source column used for the record watermark (cdc_ts)',
+  watermark_column          STRING                  COMMENT 'Delta column (stage column name, e.g. LASTMODIFIEDDATE): only rows with epoch(delta column) > object_state.last_watermark_epoch are loaded',
   cdc_op_column             STRING                  COMMENT 'CDC operation column in incremental files (I/U/D)',
   cdc_delete_value          STRING                  COMMENT 'Value of cdc_op_column that means delete',
   bronze_table              STRING         NOT NULL COMMENT 'Target Bronze table (schema.table)',
@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   last_success_at           TIMESTAMP,
   consecutive_failures      INT            NOT NULL COMMENT 'Reset to 0 on success',
   updated_at                TIMESTAMP      NOT NULL,
+  last_watermark_epoch      BIGINT                  COMMENT 'Max delta column (object_config.watermark_column) loaded into stage, as epoch seconds (UTC); the next load reads only rows above it',
   CONSTRAINT pk_object_state PRIMARY KEY (object_id),
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
@@ -108,6 +109,9 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   task_key                  STRING,
   executed_by               STRING,
   batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded',
+  watermark_epoch_before    BIGINT                  COMMENT 'Stage: watermark (epoch seconds) the file was filtered with',
+  watermark_epoch_after     BIGINT                  COMMENT 'Stage: watermark (epoch seconds) after the file = max delta column loaded',
+  rows_filtered             BIGINT                  COMMENT 'Stage: rows of the file not loaded because their delta column <= watermark',
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
   CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)

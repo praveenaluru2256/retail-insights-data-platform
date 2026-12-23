@@ -66,6 +66,10 @@ class ExecutionLogger:
     attempt: int = 1
     watermark_before: datetime | None = None
     watermark_after: datetime | None = None
+    watermark_epoch_before: int | None = None   # stage delta-column watermark (epoch seconds) used as filter
+    watermark_epoch_after: int | None = None    # max delta column loaded (epoch seconds)
+    rows_filtered: int | None = None            # stage rows skipped because delta column <= watermark
+    batch_used: bool = True                     # False: nothing written, so the row does not hold the batch id
     execution_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     counts: RowCounts = field(default_factory=RowCounts)
     status: str = Status.RUNNING
@@ -119,6 +123,19 @@ class ExecutionLogger:
     # ------------------------------------------------------------------ internals
     def _finish(self) -> None:
         c = self.counts
+        # Stage-only columns (added by get_increment_stage); written only when set, so other layers are unaffected.
+        sets, extra_args = [], {}
+        if self.watermark_epoch_before is not None or self.watermark_epoch_after is not None:
+            sets += ["watermark_before = coalesce(CAST(:watermark_before AS TIMESTAMP), watermark_before)",
+                     "watermark_epoch_before = :wm_epoch_before", "watermark_epoch_after = :wm_epoch_after"]
+            extra_args.update(watermark_before=_ts(self.watermark_before),
+                              wm_epoch_before=self.watermark_epoch_before, wm_epoch_after=self.watermark_epoch_after)
+        if self.rows_filtered is not None:
+            sets.append("rows_filtered = :rows_filtered")
+            extra_args["rows_filtered"] = self.rows_filtered
+        if not self.batch_used:
+            sets.append("batch_id = NULL")
+        extra = "".join(f",\n              {x}" for x in sets)
         self.spark.sql(
             f"""
             UPDATE {self.cfg.table('execution_log')} SET
@@ -128,7 +145,7 @@ class ExecutionLogger:
               rows_read = :rows_read, rows_inserted = :rows_inserted, rows_updated = :rows_updated,
               rows_deleted = :rows_deleted, rows_rejected = :rows_rejected,
               watermark_after = CAST(:watermark_after AS TIMESTAMP),
-              message = :message
+              message = :message{extra}
             WHERE execution_id = :execution_id
             """,
             args={
@@ -139,6 +156,7 @@ class ExecutionLogger:
                 "watermark_after": _ts(self.watermark_after),
                 "message": self.message,
                 "execution_id": self.execution_id,
+                **extra_args,
             },
         )
 
