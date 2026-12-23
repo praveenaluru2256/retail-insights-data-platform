@@ -67,6 +67,7 @@ GROUP BY ALL ORDER BY area;
 WITH loaded AS (
   SELECT DISTINCT source_file FROM retail_insights.metadata.execution_log
   WHERE layer = 'STAGE' AND status = 'SUCCEEDED' AND source_file IS NOT NULL
+    AND batch_id IS NOT NULL   -- current batches only (a reset clears batch_id on older history)
 ),
 landing AS (
   SELECT replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/', '') AS rel
