@@ -5,13 +5,15 @@
 -- Where   : Databricks SQL Editor (run once; no DDL is run from notebooks or Python code)
 -- Safe to re-run: yes (IF NOT EXISTS)
 --
--- Tables: object_config, object_state, execution_log, error_log, notification_log, batch_log, delivery_log
+-- Tables: object_config, object_state, execution_log, error_log, notification_log, batch_log, delivery_log,
+--         dq_rules, dq_results
 --
 -- Relationships (informational constraints, enforced by the framework):
 --   object_config 1──1 object_state
 --   object_config 1──* execution_log 1──* error_log
 --                                    1──* notification_log
 --   batch_log     1──* execution_log (batch_id)   - one 5-digit batch per run that loaded new records
+--   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage DDL script (sql/stage/...)
 --
 -- Columns added after the first release are at the END of their table. To add one to an existing table,
 -- add it here and run the matching ALTER TABLE ... ADD COLUMNS yourself:
@@ -193,3 +195,58 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.delivery_log (
   delivered_at              TIMESTAMP      NOT NULL
 )
 COMMENT 'Simulated source deliveries written to S3 and the landing volume by put_delivery_s3 (one row per day)';
+
+-- -------------------------------------------------------------
+-- 8. dq_rules: data-quality rules, one row per check of one stage table
+--    Written by the MERGE block at the end of each stage DDL script (sql/stage/<schema>/<table>.sql),
+--    which is the full rule set of that table. Checked by tests/schema and tests/validation.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_rules (
+  rule_id                   STRING         NOT NULL COMMENT 'Unique rule name: <object>.<rule_type>[.<column>], e.g. stores.not_null.STORE_ID',
+  object_name               STRING         NOT NULL COMMENT 'Source object (= object_config.object_name), e.g. stores',
+  target_table              STRING         NOT NULL COMMENT 'Stage table the rule checks, e.g. retail_insights.stage_workday.stores',
+  rule_group                STRING         NOT NULL COMMENT 'HEADER (file, before load) | COLUMN | ROW | TABLE | RECONCILIATION',
+  rule_type                 STRING         NOT NULL COMMENT 'file_name_pattern | not_empty | header_match | header_order | not_null | unique | accepted_values | relationships | expression | row_count | row_count_change | freshness | source_to_stage | stage_to_source | sum_match | total_records',
+  column_name               STRING                  COMMENT 'Column(s) checked; comma-separated for a composite key (unique)',
+  accepted_values           ARRAY<STRING>           COMMENT 'accepted_values: the allowed values (case-sensitive)',
+  ref_table                 STRING                  COMMENT 'relationships: parent table, e.g. retail_insights.stage_workday.stores',
+  ref_column                STRING                  COMMENT 'relationships: parent column, e.g. STORE_ID',
+  expression                STRING                  COMMENT 'expression: SQL condition every row must meet; file_name_pattern: regex of the file name',
+  threshold                 DOUBLE                  COMMENT 'row_count: minimum rows | row_count_change: max change vs 7-run average (0.8 = 80%) | freshness: max hours | sum_match: tolerance',
+  severity                  STRING         NOT NULL COMMENT 'ERROR = fails the stage task (rows stay loaded) | WARN = logged only',
+  is_active                 BOOLEAN        NOT NULL COMMENT 'false = rule is skipped (set by hand; the MERGE does not change it)',
+  description               STRING                  COMMENT 'What the rule checks, in plain words',
+  created_at                TIMESTAMP      NOT NULL,
+  updated_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_dq_rules PRIMARY KEY (rule_id)
+)
+COMMENT 'Data-quality rules per stage table (written by the stage DDL scripts)';
+
+-- -------------------------------------------------------------
+-- 9. dq_results: one row per rule, per checked file or run (written by the stage notebooks)
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_results (
+  result_id                 STRING         NOT NULL COMMENT 'UUID of this result',
+  run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id (= execution_log.run_id)',
+  batch_id                  INT                     COMMENT '5-digit batch the checked rows belong to (null: nothing was loaded)',
+  rule_id                   STRING         NOT NULL COMMENT 'FK to dq_rules',
+  object_name               STRING         NOT NULL,
+  target_table              STRING         NOT NULL,
+  rule_group                STRING         NOT NULL COMMENT 'HEADER | COLUMN | ROW | TABLE | RECONCILIATION',
+  rule_type                 STRING         NOT NULL,
+  column_name               STRING,
+  severity                  STRING         NOT NULL COMMENT 'ERROR | WARN',
+  status                    STRING         NOT NULL COMMENT 'PASSED | FAILED | SKIPPED',
+  checked_count             BIGINT                  COMMENT 'Rows (or files) checked',
+  failed_count              BIGINT                  COMMENT 'Rows (or keys / files) that broke the rule',
+  expected_value            STRING                  COMMENT 'What the rule expects, e.g. source rows = 81',
+  actual_value              STRING                  COMMENT 'What was found, e.g. stage rows = 81',
+  failed_sample             STRING                  COMMENT 'Up to 5 failing values, for a quick look',
+  source_file               STRING                  COMMENT 'File checked (raw/... before load, archive/... after load); null for run-level checks',
+  message                   STRING                  COMMENT 'Result in plain words',
+  task_key                  STRING                  COMMENT 'Job task that ran the check',
+  checked_at                TIMESTAMP      NOT NULL,
+  CONSTRAINT pk_dq_results PRIMARY KEY (result_id),
+  CONSTRAINT fk_dq_results_rule FOREIGN KEY (rule_id) REFERENCES retail_insights.metadata.dq_rules (rule_id)
+)
+COMMENT 'Data-quality and reconciliation results of the stage loads';
