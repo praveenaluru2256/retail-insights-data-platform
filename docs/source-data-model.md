@@ -20,7 +20,7 @@ customers 1──* orders 1──* order_items *──1 products              �
 | suppliers | CSV | `supplier_id` | one supplier | 40 | rating updates (day 2), new supplier (day 6) |
 | products | JSON Lines | `product_id` | one product | 300 | new products, **price changes** (SCD2), discontinued = **delete** |
 | stores | CSV | `store_id` | one store (S025 = Online) | 25 | **manager change** (SCD1, day 3), new store (day 5) |
-| customers | CSV | `customer_id` | one customer | 2,000 (+5 dup) | new customers, **address / tier / email changes** (SCD2), account closed = **delete** |
+| customers | CSV | `customer_id` | one customer | 2,000 (+5 dup) | new customers, **address / email changes** (SCD2), account closed = **delete** |
 | promotions | JSON Lines | `promotion_id` | one campaign | 24 | New Year sale (day 1), extended (day 4) |
 | orders | Parquet | `order_id` | one order header | 12,000 (+10 dup) | new orders, **status progression**, test orders = **delete** |
 | order_items | Parquet | `order_item_id` | one order line | 27,271 | new lines, deletes with parent order |

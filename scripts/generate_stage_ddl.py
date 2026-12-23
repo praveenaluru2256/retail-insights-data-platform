@@ -29,7 +29,8 @@ from retail_insights.framework.stage import stage_table_spec  # noqa: E402
 
 SEED = ROOT / "sql" / "metadata" / "02_seed_object_config.sql"
 OUT = ROOT / "sql" / "stage" / "01_create_stage_tables.sql"
-ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL)'\),?\s*$")
+ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL)',\s*"
+                 r"(NULL|array\([^)]*\))\),?\s*$")
 
 
 def seed_objects() -> list[ObjectConfig]:
@@ -38,13 +39,14 @@ def seed_objects() -> list[ObjectConfig]:
         m = ROW.match(line)
         if not m:
             continue
-        oid, name, system, fmt, mode = m.groups()
+        oid, name, system, fmt, mode, excluded = m.groups()
         objs.append(ObjectConfig(
             object_id=int(oid), object_name=name, source_system=system, source_format=fmt,
             landing_subpath=f"raw/{system.lower()}", file_name_regex=rf"^{name}\.{fmt}$",
             primary_keys=[], bronze_table=f"bronze.{name}", silver_table=f"silver.{name}", load_order=int(oid),
             is_active=True, max_retries=0, retry_delay_seconds=0, notify_on_failure=False, dq_enabled=True,
             delivery_mode=mode, stage_table=f"{stage_schema_name(system)}.{name}",
+            excluded_columns=re.findall(r"'([a-z_]+)'", excluded),
         ))
     if len(objs) != 10:
         raise RuntimeError(f"Expected 10 objects in {SEED}, found {len(objs)}")
@@ -69,7 +71,8 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
         "--   LH_LOADED_DTS   (LH columns, always first; all column names UPPER CASE)",
         "--   <business columns as delivered, STRING, source order>",
         "--   column standard: updated_at -> LASTMODIFIEDDATE; SYSTEMMODIFIEDDATE (cdc_ts, else updated_at)",
-        "--   right before it; cdc_op / cdc_ts removed (-> LH_DELETE_FLAG / LH_SRC_CHANGE_DTS)",
+        "--   right before it; cdc_op / cdc_ts removed (-> LH_DELETE_FLAG / LH_SRC_CHANGE_DTS);",
+        "--   object_config.excluded_columns never loaded (customers: loyalty_tier)",
         "-- =============================================================",
     ]
     by_schema: dict[str, list[str]] = {}

@@ -40,7 +40,7 @@ ROWS = pd.DataFrame({
     "cdc_op": ["I", "U", "D", "d"],
     "cdc_ts": ["2026-01-02T08:05:00", None, "2026-01-02T10:00:00", "2026-01-02T11:05:00"],
 })
-SOURCE = ["customer_id", "email", "zip", "updated_at", "cdc_op", "cdc_ts", "loyalty_tier"]
+SOURCE = ["customer_id", "email", "zip", "updated_at", "cdc_op", "cdc_ts", "segment"]
 BUSINESS = stage_business_columns(SOURCE)   # standard applied: rename, SYSTEMMODIFIEDDATE, CDC columns dropped
 
 
@@ -86,12 +86,12 @@ def test_lh_columns_first_and_values(spark, tmp_path: Path):
     # delete flag: D (any case) -> true, else false
     assert [r[k]["LH_DELETE_FLAG"] for k in ("C001", "C002", "C003", "C004")] == [False, False, True, True]
     assert all(x["LH_LOADED_DTS"] is not None for x in r.values())
-    assert r["C001"]["LOYALTY_TIER"] is None            # column not in this file -> NULL
+    assert r["C001"]["SEGMENT"] is None            # column not in this file -> NULL
     # file lineage
     assert {x["LH_SOURCE_FILE_PATH"] for x in r.values()} == {rel}
     assert {str(x["LH_LOAD_DATE"]) for x in r.values()} == {"2026-01-02"}
     # business column standard
-    assert BUSINESS == ["CUSTOMER_ID", "EMAIL", "ZIP", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE", "LOYALTY_TIER"]
+    assert BUSINESS == ["CUSTOMER_ID", "EMAIL", "ZIP", "SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE", "SEGMENT"]
     assert r["C002"]["EMAIL"] == "b, quoted@x.com" and r["C001"]["ZIP"] == "00501"   # values unchanged
     assert not {"UPDATED_AT", "CDC_OP", "CDC_TS"} & {c.upper() for c in out.columns}
     assert r["C001"]["LASTMODIFIEDDATE"] == "2026-01-02T08:00:00"       # = source updated_at

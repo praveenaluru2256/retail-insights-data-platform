@@ -224,7 +224,7 @@ def load_object_to_stage(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunCo
         def work(ex: ExecutionLogger, f: LandingFile = f, mode: str = mode, replace: bool = replace,
                  identity: str = identity, load_dt: date | None = load_dt) -> None:
             raw = read_as_delivered(spark, f.path, obj.source_format)
-            wanted = stage_business_columns([c for c in raw.columns if c != "_src_row_num"])
+            wanted = stage_business_columns([c for c in raw.columns if c != "_src_row_num"], obj.excluded_columns)
             new_cols = [c for c in wanted if c not in business_columns]
             if new_cols:  # schema drift: add at the end, LH block stays first
                 ensure_columns(spark, stage_table,

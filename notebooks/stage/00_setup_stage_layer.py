@@ -7,7 +7,7 @@
 # MAGIC # Phase 4.1 – Set up the Stage layer
 # MAGIC
 # MAGIC 1. Create one stage schema per **system of record**: `stage_salesforce`, `stage_workday`, `stage_oracle_xstore`, …
-# MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns` and re-seed.
+# MAGIC 2. Upgrade `metadata.object_config` with `delivery_mode`, `stage_table`, `change_ts_columns`, `excluded_columns` and re-seed.
 # MAGIC 3. Create one stage table per active object: the 11 **LH columns first** (all column names UPPER CASE), then the
 # MAGIC    **business columns (STRING)** in source order, with the stage column standard applied:
 # MAGIC    `updated_at` → `LASTMODIFIEDDATE`, new `SYSTEMMODIFIEDDATE` just before it, `cdc_op` / `cdc_ts` removed
@@ -53,7 +53,7 @@ from retail_insights.framework import ensure_batch_log  # noqa: E402
 from retail_insights.framework.schema_evolution import (  # noqa: E402
     EXECUTION_LOG_V2_COLUMNS, OBJECT_CONFIG_V2_COLUMNS, sync_column_comments,
 )
-from retail_insights.framework.stage import layout_needs_rebuild  # noqa: E402
+from retail_insights.framework.stage import excluded_columns_present, layout_needs_rebuild  # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 print("repo root:", REPO_ROOT)
@@ -117,6 +117,13 @@ for obj in objects:
         print(f"{spec.table}: {'; '.join(changed)} -> recreating (reloaded by 02_load_stage)")
         spark.sql(f"DROP TABLE {spec.table}")
     spark.sql(spec.create_ddl(obj))
+    # Columns now in object_config.excluded_columns (e.g. customers.LOYALTY_TIER): drop them in place.
+    # DROP COLUMN needs Delta column mapping; it is metadata-only, so loaded rows and batches stay.
+    if dropped := excluded_columns_present(spark, spec.table, obj):
+        spark.sql(f"ALTER TABLE {spec.table} SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', "
+                  f"'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')")
+        spark.sql(f"ALTER TABLE {spec.table} DROP COLUMNS ({', '.join(f'`{c}`' for c in dropped)})")
+        print(f"{spec.table}: dropped excluded column(s) {dropped}")
     # Existing table + new source column (schema drift) -> add it, never drop anything
     drift = ensure_columns(spark, spec.table, spec.business_column_specs())
     # Keep LH column descriptions in sync with the code (metadata only)
