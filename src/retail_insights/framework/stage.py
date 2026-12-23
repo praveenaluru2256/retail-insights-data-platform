@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Iterable
 import re
 from dataclasses import dataclass
 
@@ -60,9 +61,9 @@ LH_STAGE_COLUMNS: list[ColumnSpec] = [
     ColumnSpec("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (cdc_ts, else updated_at)"),
     ColumnSpec("LH_DELETE_FLAG", "BOOLEAN", "false by default; true when the source deleted the record"),
     ColumnSpec("LH_DELIVERY_MODE", "STRING", "Delivery mode of the table: INCREMENTAL (every delivery is incremental; the first is the baseline)"),
-    ColumnSpec("LH_SOURCE_FILE_PATH", "STRING", "Exact landing file the row came from, as raw/<source>/<object>/load_type=../load_date=../<file> "
-               "(same as execution_log.source_file; kept after the file is archived)"),
-    ColumnSpec("LH_LOAD_DATE", "DATE", "Delivery date of the source file (load_date folder)"),
+    ColumnSpec("LH_SOURCE_FILE_PATH", "STRING", "Archive path of the delivery the row came from: archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext> "
+               "(same as execution_log.source_file)"),
+    ColumnSpec("LH_LOAD_DATE", "DATE", "Processing date of the delivery (the YYYY/MM/DD of its archive folder)"),
     ColumnSpec("LH_LOADED_DTS", "TIMESTAMP", "Current timestamp when the row was loaded into Stage"),
 ]
 LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
@@ -75,6 +76,8 @@ LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 #   SYSTEMMODIFIEDDATE    =  cdc_ts, else updated_at (new, placed right before LASTMODIFIEDDATE)
 #   cdc_op, cdc_ts        -> dropped from business columns; their information lives in
 #                            LH_DELETE_FLAG (cdc_op = D) and LH_SRC_CHANGE_DTS (cdc_ts)
+#   object_config.excluded_columns -> dropped per object (e.g. customers.loyalty_tier): never loaded
+#                            into stage, so they never reach bronze / silver / gold
 # Source column names are matched case-insensitively.
 STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "LASTMODIFIEDDATE"}
 STAGE_DROPPED_COLUMNS: tuple[str, ...] = ("cdc_op", "cdc_ts")
@@ -88,17 +91,19 @@ def stage_column_name(source_column: str) -> str:
     return STAGE_COLUMN_RENAMES.get(source_column.lower(), source_column).upper()
 
 
-def stage_business_columns(source_columns: list[str]) -> list[str]:
+def stage_business_columns(source_columns: list[str], excluded: Iterable[str] = ()) -> list[str]:
     """Stage business columns (UPPER CASE) for the given source columns, in order.
 
-    Drops the CDC columns, renames updated_at, and inserts SYSTEMMODIFIEDDATE right before
-    LASTMODIFIEDDATE (at the end when the source has no updated_at but has a CDC timestamp).
+    Drops the CDC columns and the object's excluded columns (object_config.excluded_columns),
+    renames updated_at, and inserts SYSTEMMODIFIEDDATE right before LASTMODIFIEDDATE (at the end
+    when the source has no updated_at but has a CDC timestamp).
     """
     out: list[str] = []
+    skip = {c.lower() for c in excluded} | set(STAGE_DROPPED_COLUMNS)
     lowered = [c.lower() for c in source_columns]
     has_system_source = any(c in lowered for c in SYSTEM_MODIFIED_SOURCES)
     for col in source_columns:
-        if col.lower() in STAGE_DROPPED_COLUMNS or col.upper() == SYSTEM_MODIFIED_COLUMN:
+        if col.lower() in skip or col.upper() == SYSTEM_MODIFIED_COLUMN:
             continue
         name = stage_column_name(col)
         if name == LAST_MODIFIED_COLUMN and has_system_source and SYSTEM_MODIFIED_COLUMN not in out:
@@ -233,4 +238,10 @@ def lh_type_mismatches(spark, table: str) -> list[str]:
 
 def stage_table_spec(cfg: FrameworkConfig, obj: ObjectConfig) -> StageTableSpec:
     return StageTableSpec(cfg.qualify(obj.stage_table or f"{stage_schema_name(obj.source_system)}.{obj.object_name}"),
-                          stage_business_columns(discover_business_columns(cfg, obj)))
+                          stage_business_columns(discover_business_columns(cfg, obj), obj.excluded_columns))
+
+
+def excluded_columns_present(spark: "SparkSession", table: str, obj: ObjectConfig) -> list[str]:
+    """Stage columns of the table that object_config.excluded_columns now excludes (to be dropped)."""
+    excluded = {stage_column_name(c) for c in obj.excluded_columns}
+    return [f.name for f in spark.table(table).schema.fields if f.name.upper() in excluded]

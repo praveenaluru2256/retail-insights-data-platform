@@ -121,6 +121,7 @@ All stage names are UPPER CASE (`customer_id` → `CUSTOMER_ID`); source names a
 | `cdc_ts`, else `updated_at` | `SYSTEMMODIFIEDDATE` | new column, placed right before `LASTMODIFIEDDATE` |
 | `cdc_op` | – | removed; `cdc_op = 'D'` → `LH_DELETE_FLAG = true` |
 | `cdc_ts` | – | removed; feeds `SYSTEMMODIFIEDDATE` and `LH_SRC_CHANGE_DTS` |
+| `object_config.excluded_columns` | – | removed, never loaded (customers: `loyalty_tier`, ADR-021) |
 
 So `SYSTEMMODIFIEDDATE` is when the source system last touched the record (like Salesforce
 `SystemModstamp`) and `LASTMODIFIEDDATE` is the record's own last-modified time (`LastModifiedDate`).

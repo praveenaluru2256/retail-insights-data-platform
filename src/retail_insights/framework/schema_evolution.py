@@ -56,6 +56,8 @@ OBJECT_CONFIG_V2_COLUMNS = [
     ColumnSpec("stage_table", "STRING", "Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers"),
     ColumnSpec("change_ts_columns", "ARRAY<STRING>",
                "Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])"),
+    ColumnSpec("excluded_columns", "ARRAY<STRING>",
+               "Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]"),
 ]
 
 # Phase 4.3 additions to metadata.execution_log (added in place on existing deployments)

@@ -57,6 +57,22 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-021 – Remove customers.loyalty_tier; per-object excluded_columns
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** `loyalty_tier` is removed from the data model. `metadata.object_config.excluded_columns`
+(ARRAY<STRING>) lists source columns that are never loaded; customers has `[loyalty_tier]`. Stage drops them
+on load (they never reach bronze / silver / gold), and `00_setup_stage_layer` drops an excluded column from an
+existing stage table in place (Delta column mapping, metadata-only), so loaded rows and batches are kept.
+The data generator no longer produces the column; its random draw is kept so seeded deliveries stay identical
+to those already landed, minus that column.
+
+**Why.** Archived files are the source's record and are never rewritten, yet they still contain the column.
+Excluding it in metadata removes it from the platform without touching history, works for any future column
+the business retires, and keeps the code generic (no hard-coded column names).
+
+---
+
 ## ADR-020 – S3 as source: system-of-record folders, dated archive/error, CloudShell sync
 **Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
 

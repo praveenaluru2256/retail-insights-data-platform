@@ -16,6 +16,7 @@
 -- Columns added after the first release are kept at the END of their table so a fresh deployment
 -- has the same column order as an upgraded one (upgrades: framework.schema_evolution.ensure_columns):
 --   object_config.delivery_mode, stage_table, change_ts_columns   (Phase 4.1)
+--   object_config.excluded_columns                               (Phase 4.4)
 --   execution_log.batch_id                                        (Phase 4.3)
 -- =============================================================
 
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (the first delivery is the baseline, later ones CDC changes)',
   stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
   change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])',
+  excluded_columns          ARRAY<STRING>           COMMENT 'Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
 )
 COMMENT 'Framework configuration: one row per source object';

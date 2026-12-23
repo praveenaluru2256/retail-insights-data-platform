@@ -67,3 +67,12 @@ UNION ALL SELECT 'orders', count(*) FROM retail_insights.stage_oracle_xstore.ord
 SELECT table_schema, table_name, column_name
 FROM retail_insights.information_schema.columns
 WHERE table_schema LIKE 'stage\\_%' AND column_name <> upper(column_name);
+
+-- 10. Excluded columns (object_config.excluded_columns, e.g. customers.loyalty_tier) exist in no table of
+--     the catalog - stage, bronze, silver or gold (expect 0 rows)
+SELECT c.table_schema, c.table_name, c.column_name
+FROM retail_insights.information_schema.columns c
+JOIN (SELECT upper(col) AS col FROM retail_insights.metadata.object_config
+      LATERAL VIEW explode(excluded_columns) e AS col) x
+  ON upper(c.column_name) = x.col
+WHERE c.table_schema <> 'information_schema';

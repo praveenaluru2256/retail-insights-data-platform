@@ -29,7 +29,10 @@ def test_seed_assigns_a_system_of_record_per_object():
         assert any(f"'{name}'" in line and f"'{system}'" in line for line in seed.splitlines()), name
     # one delivery mode per table, stage table in the system-of-record schema
     rows = [l for l in seed.splitlines() if l.strip().startswith("(") and "'cdc_ts'" in l]
-    assert len(rows) == 10 and all(l.rstrip(",").endswith("'INCREMENTAL')") for l in rows)
+    assert len(rows) == 10 and all("'INCREMENTAL'," in l for l in rows)
+    # excluded_columns: only customers drops a source column (loyalty_tier, ADR-021)
+    excluded = {l.split("'")[1]: l.rstrip(",").rsplit("'INCREMENTAL',", 1)[1].strip(" )") for l in rows}
+    assert excluded.pop("customers") == "array('loyalty_tier'" and set(excluded.values()) == {"NULL"}
     assert "concat('stage_', lower(s.source_system), '.', s.object_name)" in seed
 
 
@@ -166,9 +169,10 @@ class _FakeSpark:
 
 def test_ensure_columns_adds_only_missing_columns_once():
     spark = _FakeSpark(["object_id", "object_name"])
-    assert ensure_columns(spark, "t", OBJECT_CONFIG_V2_COLUMNS) == ["delivery_mode", "stage_table", "change_ts_columns"]
+    assert ensure_columns(spark, "t", OBJECT_CONFIG_V2_COLUMNS) == ["delivery_mode", "stage_table", "change_ts_columns",
+                                                                    "excluded_columns"]
     assert spark.sqls[0].startswith("ALTER TABLE t ADD COLUMNS (`delivery_mode` STRING COMMENT")
-    spark2 = _FakeSpark(["delivery_mode", "stage_table", "change_ts_columns"])
+    spark2 = _FakeSpark(["delivery_mode", "stage_table", "change_ts_columns", "excluded_columns"])
     assert ensure_columns(spark2, "t", OBJECT_CONFIG_V2_COLUMNS) == [] and spark2.sqls == []
 
 
@@ -224,3 +228,19 @@ def test_every_stage_table_follows_the_column_standard(landing, name):
     biz = spec.business_columns
     assert not {"UPDATED_AT", "CDC_OP", "CDC_TS"} & set(biz)
     assert biz.index("SYSTEMMODIFIEDDATE") + 1 == biz.index("LASTMODIFIEDDATE")
+
+
+def test_excluded_columns_are_dropped_from_the_stage_columns():
+    from retail_insights.framework.stage import stage_business_columns
+
+    src = ["customer_id", "Loyalty_Tier", "zip_code", "updated_at", "cdc_op", "cdc_ts"]
+    assert stage_business_columns(src) == ["CUSTOMER_ID", "LOYALTY_TIER", "ZIP_CODE", "SYSTEMMODIFIEDDATE",
+                                           "LASTMODIFIEDDATE"]
+    assert stage_business_columns(src, ["loyalty_tier"]) == ["CUSTOMER_ID", "ZIP_CODE", "SYSTEMMODIFIEDDATE",
+                                                             "LASTMODIFIEDDATE"]
+
+
+def test_object_config_reads_excluded_columns_lower_case_and_null_as_empty():
+    base = dict(obj("customers").__dict__)
+    assert ObjectConfig.from_row(dict(base, excluded_columns=["LOYALTY_TIER"])).excluded_columns == ["loyalty_tier"]
+    assert ObjectConfig.from_row(dict(base, excluded_columns=None)).excluded_columns == []

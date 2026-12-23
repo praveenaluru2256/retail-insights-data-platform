@@ -79,6 +79,7 @@ class ObjectConfig:
     delivery_mode: str = "INCREMENTAL"
     stage_table: str | None = None
     change_ts_columns: list[str] = field(default_factory=lambda: ["cdc_ts", "updated_at"])
+    excluded_columns: list[str] = field(default_factory=list)   # source columns never loaded (e.g. loyalty_tier)
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ObjectConfig":
@@ -93,6 +94,7 @@ class ObjectConfig:
             data.pop("change_ts_columns", None)
         else:
             data["change_ts_columns"] = list(data["change_ts_columns"])
+        data["excluded_columns"] = [c.lower() for c in (data.get("excluded_columns") or [])]
         if not data.get("stage_table"):
             data["stage_table"] = f"{stage_schema_name(data.get('source_system'))}.{data['object_name']}"
         return cls(**data)
