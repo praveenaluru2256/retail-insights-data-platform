@@ -5,7 +5,21 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
-SOURCE_SYSTEM = "retail_pos"
+SOURCE_SYSTEM = "retail_pos"   # dataset name (zip/manifest names only)
+
+# System of record per entity = the landing folder raw/<system>/ (lower case of object_config.source_system).
+ENTITY_SYSTEMS: dict[str, str] = {
+    "customers": "salesforce",
+    "promotions": "salesforce_mc",
+    "products": "sap_s4hana",
+    "suppliers": "sap_ariba",
+    "stores": "workday",
+    "orders": "oracle_xstore",
+    "order_items": "oracle_xstore",
+    "returns": "oracle_xstore",
+    "payments": "adyen",
+    "inventory": "manhattan_wms",
+}
 
 # File format per entity. Mixed on purpose so the ingestion framework handles all three.
 ENTITY_FORMATS: dict[str, str] = {

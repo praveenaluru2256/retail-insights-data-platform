@@ -16,6 +16,7 @@
 -- Columns added after the first release are kept at the END of their table so a fresh deployment
 -- has the same column order as an upgraded one (upgrades: framework.schema_evolution.ensure_columns):
 --   object_config.delivery_mode, stage_table, change_ts_columns   (Phase 4.1)
+--   object_config.excluded_columns                               (Phase 4.4)
 --   execution_log.batch_id                                        (Phase 4.3)
 -- =============================================================
 
@@ -28,10 +29,10 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
   object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (matches landing folder and file prefix)',
-  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> lh_source_system)',
+  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM)',
   source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
   source_options            MAP<STRING, STRING>     COMMENT 'Reader options, e.g. {header: true}',
-  landing_subpath           STRING         NOT NULL COMMENT 'Path under landing_root, e.g. raw/retail_pos/customers',
+  landing_subpath           STRING         NOT NULL COMMENT 'Folder of the system of record under landing_root, e.g. raw/salesforce (files: <object>.<ext>)',
   file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
   primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
   watermark_column          STRING                  COMMENT 'Source column used for the record watermark (cdc_ts)',
@@ -51,9 +52,10 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   description               STRING                  COMMENT 'Business description',
   created_at                TIMESTAMP      NOT NULL,
   updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table (one per table): FULL_SNAPSHOT | INCREMENTAL',
+  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (the first delivery is the baseline, later ones CDC changes)',
   stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
-  change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for lh_src_change_dts, first non-null wins (e.g. [cdc_ts, updated_at])',
+  change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])',
+  excluded_columns          ARRAY<STRING>           COMMENT 'Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
 )
 COMMENT 'Framework configuration: one row per source object';
@@ -63,10 +65,9 @@ COMMENT 'Framework configuration: one row per source object';
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
-  last_full_load_date       DATE                    COMMENT 'load_date of the last successful full load',
   last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
   last_watermark_value      TIMESTAMP               COMMENT 'Max watermark_column value loaded (record watermark)',
-  last_load_type            STRING                  COMMENT 'full | incremental',
+  last_load_type            STRING                  COMMENT 'incremental (the only delivery type)',
   last_run_id               STRING                  COMMENT 'Run that last changed this row',
   last_status               STRING         NOT NULL COMMENT 'NEVER_RUN | SUCCEEDED | FAILED',
   last_success_at           TIMESTAMP,
@@ -87,7 +88,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL,
   layer                     STRING         NOT NULL COMMENT 'STAGE | BRONZE | SILVER | GOLD',
-  load_type                 STRING                  COMMENT 'full | incremental',
+  load_type                 STRING                  COMMENT 'incremental (the only delivery type)',
   load_date                 DATE                    COMMENT 'load_date folder of the file being processed',
   source_file               STRING                  COMMENT 'File processed (Stage, path under the landing volume) or source table (Bronze/Silver/Gold)',
   attempt                   INT            NOT NULL COMMENT '1 = first try; >1 = retry',
@@ -98,7 +99,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   rows_read                 BIGINT,
   rows_inserted             BIGINT,
   rows_updated              BIGINT,
-  rows_deleted              BIGINT                  COMMENT 'Stage: rows the source flagged as deleted (lh_delete_flag)',
+  rows_deleted              BIGINT                  COMMENT 'Stage: rows the source flagged as deleted (LH_DELETE_FLAG)',
   rows_rejected             BIGINT,
   watermark_before          TIMESTAMP,
   watermark_after           TIMESTAMP,
@@ -106,7 +107,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   job_id                    STRING,
   task_key                  STRING,
   executed_by               STRING,
-  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = lh_batch_id); NULL when nothing was loaded',
+  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded',
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
   CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
@@ -161,10 +162,10 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.notification_log (
 COMMENT 'Framework notifications raised for failures, rejections and run summaries';
 
 -- -------------------------------------------------------------
--- 6. batch_log: one 5-digit batch id per run that loaded new records (10001, 10002, ...) = lh_batch_id
+-- 6. batch_log: one 5-digit batch id per run that loaded new records (10001, 10002, ...) = LH_BATCH_ID
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
-  batch_id                  INT            NOT NULL COMMENT '5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id',
+  batch_id                  INT            NOT NULL COMMENT '5-digit batch number (10001, 10002, ...), one per run that loaded new records; = LH_BATCH_ID',
   run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id the batch belongs to (= execution_log.run_id)',
   job_id                    STRING                  COMMENT 'Databricks job id, NULL for interactive runs',
   task_key                  STRING                  COMMENT 'Databricks task key, NULL for interactive runs',
@@ -172,4 +173,4 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.batch_log (
   created_at                TIMESTAMP      NOT NULL COMMENT 'When the batch id was allocated',
   CONSTRAINT pk_batch_log PRIMARY KEY (batch_id)
 )
-COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)';
+COMMENT 'One row per run that loaded new records: maps the run id to its 5-digit batch id (LH_BATCH_ID)';

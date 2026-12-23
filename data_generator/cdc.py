@@ -212,14 +212,15 @@ class IncrementalSimulator:
 
         upd = cur.sample(int(self.rng.integers(*self.s.daily_customer_updates)),
                          random_state=int(self.rng.integers(1e9))).to_dict("records")
-        tiers = ["Bronze", "Silver", "Gold", "Platinum"]
         for r in upd:
-            kind = self.rng.choice(["move", "tier", "email"], p=[.4, .35, .25])
+            # "profile": a CRM change outside the extract (only updated_at moves). It replaced the old
+            # loyalty-tier upgrade (ADR-021) with the same odds, so the random stream is unchanged.
+            kind = self.rng.choice(["move", "profile", "email"], p=[.4, .35, .25])
             if kind == "move":  # address change -> SCD Type 2 history in Gold
                 street, city, state, zip_code, _ = ent.address(self.rng)
                 r.update(address_line=street, city=city, state=state, zip_code=zip_code)
-            elif kind == "tier":
-                r["loyalty_tier"] = tiers[min(tiers.index(r["loyalty_tier"]) + 1, 3)]
+            elif kind == "profile":
+                pass
             else:
                 r["email"] = f"{r['first_name'].lower()}.{r['last_name'].lower()}{self.rng.integers(1000, 9999)}@{self.rng.choice(ref.EMAIL_DOMAINS)}"
             r["updated_at"] = self._ts(day)

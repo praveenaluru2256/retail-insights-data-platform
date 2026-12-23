@@ -1,7 +1,7 @@
 """Batch ids: one 5-digit number per pipeline run that loads new records (10001, 10002, ...),
 stored in metadata.batch_log. A run with no new records gets no batch id (see LazyBatch).
 
-    run_id (job run id / manual-<uuid>)  ──►  batch_id 10001  ──►  lh_batch_id in every stage row
+    run_id (job run id / manual-<uuid>)  ──►  batch_id 10001  ──►  LH_BATCH_ID in every stage row
                                                               └─►  execution_log.batch_id
 
 * Allocation is idempotent per run: asking again for the same run_id returns the same batch_id,
@@ -25,10 +25,10 @@ if TYPE_CHECKING:  # pragma: no cover
 FIRST_BATCH_ID = 10001
 LAST_BATCH_ID = 99999
 
-BATCH_LOG_COMMENT = "One row per run that loaded new records: maps the run id to its 5-digit batch id (lh_batch_id)"
+BATCH_LOG_COMMENT = "One row per run that loaded new records: maps the run id to its 5-digit batch id (LH_BATCH_ID)"
 BATCH_LOG_COLUMNS = [
     ColumnSpec("batch_id", "INT NOT NULL",
-               "5-digit batch number (10001, 10002, ...), one per run that loaded new records; = lh_batch_id"),
+               "5-digit batch number (10001, 10002, ...), one per run that loaded new records; = LH_BATCH_ID"),
     ColumnSpec("run_id", "STRING NOT NULL",
                "Workflow / notebook run id the batch belongs to (= execution_log.run_id)"),
     ColumnSpec("job_id", "STRING", "Databricks job id, NULL for interactive runs"),
@@ -93,6 +93,21 @@ def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext)
     return Batch(batch_id, ctx.run_id, True)
 
 
+def release_batch_if_unused(spark: "SparkSession", cfg: FrameworkConfig, batch_id: int) -> bool:
+    """Delete a batch that has no SUCCEEDED execution; its failed executions keep run_id but lose batch_id."""
+    used = spark.sql(
+        f"SELECT count(*) FROM {cfg.table('execution_log')} WHERE batch_id = :b AND status = 'SUCCEEDED'",
+        args={"b": batch_id}).first()[0]
+    if used:
+        return False
+    is_latest = spark.sql(f"SELECT max(batch_id) = :b FROM {cfg.table('batch_log')}", args={"b": batch_id}).first()[0]
+    if not is_latest:                       # never punch a hole in the middle of the sequence
+        return False
+    spark.sql(f"UPDATE {cfg.table('execution_log')} SET batch_id = NULL WHERE batch_id = :b", args={"b": batch_id})
+    spark.sql(f"DELETE FROM {cfg.table('batch_log')} WHERE batch_id = :b", args={"b": batch_id})
+    return True
+
+
 class LazyBatch:
     """Allocates the run's batch id on first use only.
 
@@ -113,3 +128,16 @@ class LazyBatch:
     @property
     def batch_id(self) -> int | None:
         return self.batch.batch_id if self.batch else None
+
+    def release_if_unused(self) -> bool:
+        """Give the number back if the run loaded nothing under it (e.g. its only file failed).
+
+        Keeps the rule "a batch id only when new records are loaded": the next run gets the same number.
+        Returns True when the batch was released.
+        """
+        if self.batch is None or not self.batch.is_new:
+            return False
+        if release_batch_if_unused(self._spark, self._cfg, self.batch.batch_id):
+            self.batch = None
+            return True
+        return False

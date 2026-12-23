@@ -138,7 +138,7 @@ def new_customer(rng: np.random.Generator, n: int, signup: date, created: dateti
     first = str(rng.choice(ref.FIRST_NAMES))
     last = str(rng.choice(ref.LAST_NAMES))
     street, city, state, zip_code, _ = address(rng)
-    return {
+    row = {
         "customer_id": make_id("C", n, 6),
         "first_name": first,
         "last_name": last,
@@ -150,12 +150,16 @@ def new_customer(rng: np.random.Generator, n: int, signup: date, created: dateti
         "city": city,
         "state": state,
         "zip_code": zip_code,
-        "loyalty_tier": str(weighted_choice(rng, [("Bronze", .5), ("Silver", .3), ("Gold", .15), ("Platinum", .05)])),
         "signup_date": signup,
         "is_active": True,
         "created_at": created,
         "updated_at": created,
     }
+    # loyalty_tier was removed from the model (ADR-021). Its random draw is kept, in its original place
+    # in the sequence (the keys after it use no randomness), so a seeded run still produces exactly the
+    # deliveries already landed in S3, minus that column.
+    weighted_choice(rng, [("Bronze", .5), ("Silver", .3), ("Gold", .15), ("Platinum", .05)])
+    return row
 
 
 def gen_customers(rng: np.random.Generator, s: GeneratorSettings) -> pd.DataFrame:
