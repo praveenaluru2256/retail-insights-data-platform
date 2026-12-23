@@ -21,7 +21,7 @@ s3://praveen-retail-insights-raw-400399/            /Volumes/retail_insights/lan
 | `adyen` | payments.csv |
 | `manhattan_wms` | inventory.csv |
 
-Dates in `archive/` and `error/` are the **processing date** (`run_date` of `02_load_stage`). File names
+Dates in `archive/` and `error/` are the **processing date** (`run_date` of `get_increment_stage`). File names
 carry no date; a second file with the same name on the same day gets a time suffix (`customers_143005.csv`).
 
 ## Why a sync and not an external location
@@ -37,7 +37,7 @@ file-for-file copy of the bucket. Nothing is uploaded as a zip; the pipeline cod
 1. A source system drops its files into `s3://…/raw/<system>/` (simulation: unzip a delivery built with
    `python -m data_generator.delivery --day N` in CloudShell and `aws s3 cp raw s3://<bucket>/raw --recursive`).
 2. CloudShell: `python3 s3_volume_sync.py sync` – copies the new raw files into the volume.
-3. Databricks: run `notebooks/stage/02_load_stage.py` – loads them, moves them to `archive/` (or `error/`).
+3. Databricks: run `notebooks/stage/get_increment_stage.py` – loads them, moves them to `archive/` (or `error/`).
 4. CloudShell: `python3 s3_volume_sync.py mirror` (or the next `sync`) – applies the same moves in S3.
 
 `status` shows the counts per area and what `push` / `mirror` would do; every command accepts `--dry-run`.
@@ -67,5 +67,5 @@ CREATE EXTERNAL VOLUME IF NOT EXISTS retail_insights.landing.raw_files_s3
 ```
 
 Then set `storage.landing_root` in `config/environments/<env>.yaml` to
-`/Volumes/retail_insights/landing/raw_files_s3`; the file moves of `02_load_stage` happen in S3 directly and
+`/Volumes/retail_insights/landing/raw_files_s3`; the file moves of `get_increment_stage` happen in S3 directly and
 the sync script is no longer needed.
