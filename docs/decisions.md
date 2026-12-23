@@ -57,6 +57,30 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-027 – One Lakeflow job `daily_load`: delivery, then stage in two waves of 5
+**Date:** 2026-12-23 · **Phase:** 7 · **Status:** Accepted
+
+**Context.** The daily flow (deliver a day, load 10 stage tables) was run notebook by notebook. Free
+Edition allows serverless compute only and at most 5 concurrently running job tasks per account.
+
+**Decision.** One job, `daily_load`, defined as YAML in `jobs/daily_load.yml` and pasted through the
+Jobs UI (*Edit as YAML*), no CLI or bundle deploy needed:
+- `put_delivery_s3` first; then master data (5 tables) as wave 1; transactions (5 tables) as wave 2,
+  each depending on all of wave 1.
+- Job parameters `run_id = {{job.run_id}}` and `run_date = {{job.start_time.iso_date}}` are pushed to every
+  notebook, so one run = one batch id across all tables.
+- `put_delivery_s3`: `max_retries: 0` (serverless would otherwise auto-retry a refused delivery).
+  Stage tasks: 1 retry after 60 s, 30 min timeout. Job: 2 h timeout, max 1 concurrent run, queueing on.
+- `performance_target: STANDARD` (cheaper on the Free Edition quota; slower start-up).
+- Daily schedule 06:30 America/Chicago, created paused. Failure e-mail to the owner.
+
+**Consequences.**
+- Adding a table = one DDL script, one notebook, one task block in the YAML.
+- The job runs the notebooks from the Databricks Git folder, so the folder must be on the intended branch.
+- The job definition is not deployed automatically; after a change to the YAML it is pasted again.
+
+---
+
 ## ADR-026 – Source files = stage business columns; dated file names
 **Date:** 2026-12-23 · **Phase:** 4.4e · **Status:** Accepted
 

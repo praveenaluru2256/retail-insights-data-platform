@@ -182,6 +182,23 @@ All in Databricks:
 3. Check `metadata.object_state` (watermarks) and `metadata.batch_log`.
 4. The next `put_delivery_s3` first applies those archive/error moves to S3, then delivers the new day.
 
+### Step 8 – Daily job `daily_load` (Lakeflow Jobs)
+Steps 1–2 above run as one job, defined in [`jobs/daily_load.yml`](jobs/daily_load.yml):
+
+```
+put_delivery_s3 ──► wave 1: suppliers, stores, promotions, products, customers
+                └─► wave 2: orders, order_items, payments, returns, inventory  (after wave 1)
+```
+
+- **Create / update:** Jobs & Pipelines → `daily_load` → ⋮ → *Edit as YAML* → paste the file → Save.
+- **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch) and
+  `run_date = {{job.start_time.iso_date}}` (archive folder date).
+- **Two waves of 5:** Free Edition runs at most 5 job tasks at once.
+- **Retries:** stage tasks retry once after 60 s; `put_delivery_s3` never retries (a refused delivery fails the same way).
+- **Schedule:** 06:30 America/Chicago, created **paused** – turn it on under *Schedules & Triggers*.
+- **Failure email** to the job owner. Compute: serverless, *Performance optimized* off (standard).
+- **Run order before the job runs:** pull the branch into the Databricks Git folder (the tasks run the notebooks from it).
+
 ### Local development
 ```bash
 pip install -r requirements-dev.txt
@@ -212,6 +229,6 @@ pip install -r requirements-dev.txt
 | 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
 | 5 | Silver: cleansing, data quality, business rules | Planned |
 | 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |
-| 7 | Orchestration: Databricks Workflows, retries, notifications | Planned |
+| 7 | Orchestration: Databricks Workflows, retries, notifications | Landing + Stage done (`daily_load`) |
 | 8 | Power BI semantic model and dashboards | Planned |
 | 9 | Design document and portfolio write-up | Planned |
