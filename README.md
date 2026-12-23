@@ -164,11 +164,11 @@ loads new files incrementally under a new 5-digit batch and archives them. Then 
 [`phase4_3`](sql/validation/phase4_3_stage_load_checks.sql). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
-1. `python -m data_generator.delivery --day 9 --output-dir ./deliveries` → `retail_pos_delivery_20260109.zip`
-   (`raw/<system>/<object>.<ext>`).
-2. CloudShell: unzip and `aws s3 cp raw s3://<bucket>/raw --recursive`, then `python3 s3_volume_sync.py sync`.
+1. CloudShell: `cd ~/retail && python3 -m data_generator.delivery --day 9 --to-s3` → files straight into
+   `s3://<bucket>/raw/<system>/<object>.<ext>` (setup: [`data_generator/README.md`](data_generator/README.md)).
+2. CloudShell: `python3 scripts/s3_volume_sync.py sync` → the new files into the Databricks volume.
 3. Run `notebooks/stage/get_increment_stage.py` → new batch, loaded files moved to `archive/<system>/YYYY/MM/DD/`.
-4. CloudShell: `python3 s3_volume_sync.py mirror` → the same moves in S3.
+4. CloudShell: `python3 scripts/s3_volume_sync.py mirror` → the same moves in S3.
 5. Validate with [`sql/validation/phase4_4_archive_recovery_checks.sql`](sql/validation/phase4_4_archive_recovery_checks.sql).
 
 ### Local development
