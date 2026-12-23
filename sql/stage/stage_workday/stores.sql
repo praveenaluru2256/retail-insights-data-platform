@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_workday.stores
 -- Loaded by: notebooks/stage/stage_workday/stores.py -> get_increment_stage(df, 'stores')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'stores' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 14 business columns (STRING, as delivered, UPPER CASE)
@@ -76,7 +73,7 @@ USING (
     ('stores.expression.square_feet_not_negative', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(SQUARE_FEET AS INT) >= 0', NULL, 'WARN', 'SQUARE_FEET >= 0'),
     -- TABLE
     ('stores.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('stores.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('stores.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('stores.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('stores.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),

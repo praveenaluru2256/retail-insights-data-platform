@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_oracle_xstore.orders
 -- Loaded by: notebooks/stage/stage_oracle_xstore/orders.py -> get_increment_stage(df, 'orders')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'orders' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 15 business columns (STRING, as delivered, UPPER CASE)
@@ -80,7 +77,7 @@ USING (
     ('orders.expression.total_amount_adds_up', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'abs(try_cast(TOTAL_AMOUNT AS DOUBLE) - (try_cast(SUBTOTAL_AMOUNT AS DOUBLE) - try_cast(DISCOUNT_AMOUNT AS DOUBLE) + try_cast(TAX_AMOUNT AS DOUBLE))) <= 0.01', NULL, 'WARN', 'TOTAL_AMOUNT = SUBTOTAL_AMOUNT - DISCOUNT_AMOUNT + TAX_AMOUNT'),
     -- TABLE
     ('orders.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('orders.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('orders.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('orders.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('orders.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),

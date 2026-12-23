@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_manhattan_wms.inventory
 -- Loaded by: notebooks/stage/stage_manhattan_wms/inventory.py -> get_increment_stage(df, 'inventory')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'inventory' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 10 business columns (STRING, as delivered, UPPER CASE)
@@ -71,7 +68,7 @@ USING (
     ('inventory.expression.quantity_on_hand_not_negative', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(QUANTITY_ON_HAND AS INT) >= 0', NULL, 'WARN', 'QUANTITY_ON_HAND >= 0 (dirty rows are cleaned in Silver)'),
     -- TABLE
     ('inventory.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('inventory.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('inventory.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('inventory.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('inventory.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
