@@ -9,7 +9,8 @@ FROM read_files('/Volumes/retail_insights/landing/raw_files/raw/',
 GROUP BY 1
 ORDER BY 1;
 
--- 2. Files in error/<system>/YYYY/MM/DD/. Expected: the 5 bad files of the history.
+-- 2. Files in error/<system>/YYYY/MM/DD/. Expected: the 5 bad files of the history, of which read_files lists 4:
+--    it skips 0-byte files, so the empty error/workday/2026/01/06/stores_20260106.csv (check 3) is not shown.
 SELECT replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/', '') AS error_file, length AS bytes
 FROM read_files('/Volumes/retail_insights/landing/raw_files/error/',
                 format => 'binaryFile', recursiveFileLookup => true)
