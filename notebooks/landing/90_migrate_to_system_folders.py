@@ -43,7 +43,7 @@ for _m in [m for m in sys.modules if m == "retail_insights" or m.startswith("ret
 
 import yaml  # noqa: E402
 
-from retail_insights.framework import FrameworkConfig, load_object_configs, system_folder  # noqa: E402
+from retail_insights.framework import FrameworkConfig, load_object_configs  # noqa: E402
 from retail_insights.framework.migration import system_layout_path  # noqa: E402
 
 CONFIG_PATH = os.path.join(REPO_ROOT, "config", "environments", "dev.yaml")
@@ -51,7 +51,9 @@ cfg = FrameworkConfig.from_yaml(CONFIG_PATH)
 with open(CONFIG_PATH) as fh:
     BUCKET = yaml.safe_load(fh)["aws"]["bucket"]
 ROOT = cfg.landing_root.rstrip("/")
-systems = {o.object_name: system_folder(o) for o in load_object_configs(spark, cfg)}
+# The system folder is lower(source_system); it is used directly (not landing_subpath) so this
+# works whether or not 00_setup_stage_layer has already re-seeded object_config.
+systems = {o.object_name: o.source_system.lower() for o in load_object_configs(spark, cfg)}
 print("system folders:", systems)
 
 # COMMAND ----------
