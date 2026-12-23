@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_sap_ariba.suppliers
 -- Loaded by: notebooks/stage/stage_sap_ariba/suppliers.py -> get_increment_stage(df, 'suppliers')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'suppliers' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 12 business columns (STRING, as delivered, UPPER CASE)
@@ -74,7 +71,7 @@ USING (
     ('suppliers.expression.lead_time_days_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(LEAD_TIME_DAYS AS INT) > 0', NULL, 'WARN', 'LEAD_TIME_DAYS > 0'),
     -- TABLE
     ('suppliers.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('suppliers.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('suppliers.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('suppliers.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('suppliers.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),

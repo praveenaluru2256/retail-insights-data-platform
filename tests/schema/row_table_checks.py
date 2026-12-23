@@ -7,8 +7,9 @@ ROW
                       A row fails when the condition is false; NULL (a value missing) is left to not_null.
 TABLE
     row_count         rows loaded by this run >= threshold
-    row_count_change  rows loaded vs the average of the last 7 runs that loaded this table; fails when the
-                      change is larger than threshold (0.8 = 80%). Skipped until 3 earlier runs exist.
+    row_count_change  rows loaded vs the average of the table's last 7 batches (from the stage table, baseline
+                      batch left out); fails when the change is larger than threshold (0.8 = 80%).
+                      Skipped until 3 earlier batches exist.
     freshness         newest LASTMODIFIEDDATE loaded is at most `threshold` hours older than the end of the
                       delivery date in the file name (<object>_<YYYYMMDD>.<ext>)
 """
@@ -48,24 +49,26 @@ def row_count(rule: Rule, n: int) -> Outcome:
 
 def row_count_change(rule: Rule, n: int, history: list[int]) -> Outcome:
     if len(history) < 3:
-        return Outcome.skipped(f"only {len(history)} earlier run(s); needs 3")
+        return Outcome.skipped(f"only {len(history)} earlier batch(es) after the baseline; needs 3")
     avg = sum(history) / len(history)
     change = abs(n - avg) / avg if avg else 0.0
     limit = rule.threshold if rule.threshold is not None else 0.8
     return Outcome.check(change <= limit, checked=n, failed=0 if change <= limit else 1,
                          expected=f"within {limit:.0%} of {avg:.0f}", actual=f"{n} ({change:.0%})",
-                         message=f"{n} rows vs average {avg:.0f} of the last {len(history)} runs ({change:.0%} change)")
+                         message=f"{n} rows vs average {avg:.0f} of the last {len(history)} batches ({change:.0%} change)")
 
 
 def history_counts(dq: "DQRun") -> list[int]:
-    """Rows inserted per earlier run (last 7 runs that loaded rows into this table)."""
+    """Rows per earlier batch of this stage table (last 7), leaving out the table's first batch (the baseline).
+
+    Taken from the stage table itself, so only loads that are still in the table count (execution_log also keeps
+    the history of tables that were rebuilt).
+    """
     from pyspark.sql import functions as F
-    log = dq.read_table(dq.cfg.table("execution_log"))
-    runs = (log.where((F.col("object_name") == dq.object_name) & (F.col("status") == "SUCCEEDED")
-                      & (F.col("rows_inserted") > 0) & (F.col("run_id") != str(dq.ctx.run_id)))
-               .groupBy("run_id").agg(F.sum("rows_inserted").alias("n"), F.max("start_ts").alias("ts"))
-               .orderBy(F.desc("ts")).limit(7).collect())
-    return [int(r["n"]) for r in runs]
+    per_batch = (dq.read_table(dq.target_table).where(F.col("LH_BATCH_ID").isNotNull())
+                 .groupBy("LH_BATCH_ID").agg(F.count(F.lit(1)).alias("n")).orderBy("LH_BATCH_ID").collect())
+    earlier = [r for r in per_batch[1:] if r["LH_BATCH_ID"] != dq.batch_id]
+    return [int(r["n"]) for r in earlier[-7:]]
 
 
 def freshness(rule: Rule, rows: "DataFrame", file_names: list[str], delta_column: str) -> Outcome:

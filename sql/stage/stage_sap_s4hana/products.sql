@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_sap_s4hana.products
 -- Loaded by: notebooks/stage/stage_sap_s4hana/products.py -> get_increment_stage(df, 'products')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'products' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 14 business columns (STRING, as delivered, UPPER CASE)
@@ -76,7 +73,7 @@ USING (
     ('products.expression.list_price_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(LIST_PRICE AS DOUBLE) > 0', NULL, 'WARN', 'LIST_PRICE > 0 (dirty rows are cleaned in Silver)'),
     -- TABLE
     ('products.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('products.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('products.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('products.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('products.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),

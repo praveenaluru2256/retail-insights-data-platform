@@ -2,9 +2,6 @@
 -- Stage table DDL: retail_insights.stage_salesforce_mc.promotions
 -- Loaded by: notebooks/stage/stage_salesforce_mc/promotions.py -> get_increment_stage(df, 'promotions')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
---            data-quality MERGE at the end (rules -> metadata.dq_rules): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'promotions' (keys, format, delta column, exclusions)
 -- Layout   : 11 LH columns first, then 11 business columns (STRING, as delivered, UPPER CASE)
@@ -71,7 +68,7 @@ USING (
     ('promotions.expression.discount_pct_range', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(DISCOUNT_PCT AS DOUBLE) BETWEEN 0 AND 100', NULL, 'WARN', 'DISCOUNT_PCT between 0 and 100'),
     -- TABLE
     ('promotions.row_count', 'TABLE', 'row_count', NULL, NULL, NULL, NULL, NULL, 1, 'WARN', 'the run loaded at least 1 row'),
-    ('promotions.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 runs'),
+    ('promotions.row_count_change', 'TABLE', 'row_count_change', NULL, NULL, NULL, NULL, NULL, 0.8, 'WARN', 'rows loaded are within 80% of the average of the last 7 batches (baseline left out)'),
     ('promotions.freshness', 'TABLE', 'freshness', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, 48, 'WARN', 'newest LASTMODIFIEDDATE is at most 48 h older than the end of the delivery date in the file name'),
     -- RECONCILIATION
     ('promotions.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
