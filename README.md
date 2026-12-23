@@ -144,27 +144,24 @@ See [`docs/branching-strategy.md`](docs/branching-strategy.md).
 3. Open the Git folder → branch selector → switch to the current `feature/*` branch.
 4. Notebooks run straight from the repo; use **Pull** in the Git dialog after pushing from VS Code.
 
-### Step 4 – Generate source data and land it in S3
-Follow [`data_generator/README.md`](data_generator/README.md): generate the deliveries and copy them to the
-bucket's `raw/<system>/` folders from AWS CloudShell. The volume gets the same files with
-`python3 scripts/s3_volume_sync.py sync` (CloudShell) – never by uploading zips; see
-[`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
+### Step 4 – Source data in S3
+Each day's source files are generated straight into the bucket's `raw/<system>/` folders by
+`notebooks/landing/put_delivery_s3` (Step 7); `get_increment_stage` copies them into the volume.
+See [`data_generator/README.md`](data_generator/README.md) and [`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).
 
 ### Step 5 – Create the metadata framework
-In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`, then
-`notebooks/metadata/01_framework_smoke_test.py`. Optional SQL checks:
+In the Databricks Git folder run `notebooks/metadata/00_setup_metadata_framework.py`. Optional SQL checks:
 [`sql/validation/phase3_metadata_checks.sql`](sql/validation/phase3_metadata_checks.sql).
 
 ### Step 6 – Stage layer: `get_increment_stage` (Phase 4)
 One notebook, `notebooks/stage/get_increment_stage.py` (job task `get_increment_stage`), does the whole stage step:
 prepares the stage schemas and tables, checks the landing files (bad files → `error/<system>/YYYY/MM/DD/`),
-loads new files incrementally under a new 5-digit batch and archives them. Then run
-`python3 s3_volume_sync.py mirror` in CloudShell so S3 matches. Checks in the SQL Editor:
+loads new files incrementally under a new 5-digit batch and archives them (in the volume and in S3). Checks in the SQL Editor:
 [`phase4_1`](sql/validation/phase4_1_stage_design_checks.sql), [`phase4_2`](sql/validation/phase4_2_file_validation_checks.sql),
 [`phase4_3`](sql/validation/phase4_3_stage_load_checks.sql). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
-All in Databricks – no CloudShell:
+All in Databricks:
 
 0. One-time: an IAM user limited to the bucket + access key (AWS console, IAM is free), stored with
    `notebooks/landing/setup_aws_secret` (hidden prompts → secret scope `aws`). See [`docs/s3-volume-sync.md`](docs/s3-volume-sync.md).

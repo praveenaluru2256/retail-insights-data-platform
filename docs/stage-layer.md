@@ -166,7 +166,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
    in `raw/` for the Stage load.
 4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
    `source_file` = original path; `object_name = unrecognised` for files that match no object).
-5. **S3** – `scripts/s3_volume_sync.py mirror` applies the same moves in S3 (commands also printed).
+5. **S3** – the end of `get_increment_stage` applies the same moves in S3.
 
 | Setting | Effect |
 |---|---|
@@ -239,16 +239,15 @@ Result on the generated data (65 files, 66,241 rows, 43 deletes):
 S3 raw/<system>/<object>.<ext> ──sync push──► volume raw/ ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
                                                                  └─────► good ─► stage load ─► SUCCEEDED ─► archive/<system>/YYYY/MM/DD/
                                                                                             └► FAILED    ─► stays in raw/, retried next run
-volume archive/ + error/ ──sync mirror──► same moves in S3
+volume archive/ + error/ ──get_increment_stage (step 5)──► same moves in S3
 ```
 
-1. **New delivery** – the source drops files into `s3://…/raw/<system>/` (simulation:
-   `python -m data_generator.delivery --day N`, unzip in CloudShell, `aws s3 cp raw s3://<bucket>/raw --recursive`).
-2. **Sync** – CloudShell `python3 s3_volume_sync.py sync` copies them into the volume (no zip upload).
+1. **New delivery** – the source drops files into `s3://…/raw/<system>/` (simulation: `notebooks/landing/put_delivery_s3`).
+2. **Copy** – `get_increment_stage` step 0 copies the new S3 files into the volume `raw/`.
 3. **Load** – `get_increment_stage` loads every file in `raw/` under the next batch id; tables without new files are
    skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
-   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). `s3_volume_sync.py mirror` repeats the move in S3.
+   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). The same move is then made in S3.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
 6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
    (`error_log` WARNING per attempt + CRITICAL, `notification_log`); the file **stays in `raw/`**, the object's
@@ -257,13 +256,13 @@ volume archive/ + error/ ──sync mirror──► same moves in S3
 8. **Rebuild** – an empty table (or `reload_all = true`) is rebuilt from `archive/`; `through_load_date`
    replays history in its original batches.
 
-See [s3-volume-sync.md](s3-volume-sync.md) for the sync script and the external-location design.
+See [s3-volume-sync.md](s3-volume-sync.md) for the S3 ↔ volume copy and the external-location design.
 
 ## Setup
 
 1. `notebooks/stage/get_increment_stage.py` (one notebook: prepare → file checks → incremental load → archive).
 2. Check with `sql/validation/phase4_1…phase4_3_*.sql` in the SQL Editor.
-3. New delivery: S3 `raw/<system>/` → `s3_volume_sync.py sync` → `get_increment_stage` → `s3_volume_sync.py mirror`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
+3. New delivery: `put_delivery_s3` → `get_increment_stage`, then `sql/validation/phase4_4_archive_recovery_checks.sql`.
 
 ## Troubleshooting
 
@@ -271,5 +270,5 @@ See [s3-volume-sync.md](s3-volume-sync.md) for the sync script and the external-
 |---|---|---|
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
-| `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Run `python3 s3_volume_sync.py sync` in CloudShell |
+| `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Run `get_increment_stage` with `s3_sync = true` (needs the key from `setup_aws_secret`) |
 
