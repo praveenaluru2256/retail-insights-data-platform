@@ -55,7 +55,7 @@ LEFT JOIN (SELECT source_file, max_by(rows_inserted, start_ts) AS rows_inserted
 ORDER BY t.LH_LOAD_DATE, t.LH_SOURCE_FILE_PATH;
 
 -- 4. Files per landing area. Expected after a clean run: raw/ 0, archive/ = all loaded files (72 after day 8),
---    error/ 5. During the drill the broken file is the only one left in raw/ (_drill_backup/ holds its copy).
+--    error/ 4 (5 files; read_files skips the 0-byte stores test file; _uploads/ and other _ folders are hidden). During the drill the broken file is the only one left in raw/ (_drill_backup/ holds its copy).
 SELECT split(replace(path, 'dbfs:/Volumes/retail_insights/landing/raw_files/', ''), '/')[0] AS area,
        count(*) AS files
 FROM read_files('/Volumes/retail_insights/landing/raw_files/',
