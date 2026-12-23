@@ -1,0 +1,158 @@
+# =============================================================
+# Lakeflow Job: daily_load   (deliver one day -> load the 10 stage tables)
+#
+# How to create / update it (no CLI needed):
+#   Jobs & Pipelines -> Create -> Job -> ⋮ (top right) -> Edit as YAML
+#   -> replace everything with this file -> Save.
+#   Later changes: edit this file in Git, then paste it again the same way.
+#
+#   put_delivery_s3
+#        │
+#        ├── wave 1 (master data)   stage_suppliers  stage_stores  stage_promotions  stage_products  stage_customers
+#        │
+#        └── wave 2 (transactions)  stage_orders  stage_order_items  stage_payments  stage_returns  stage_inventory
+#
+# * Free Edition runs at most 5 job tasks at the same time per account, so the 10 stage tables run in
+#   two waves of 5 (wave 2 waits for wave 1).
+# * Job parameter run_id = {{job.run_id}} is passed to every notebook, so all 10 tables of one run share
+#   one 5-digit batch (metadata.batch_log). run_date = the job's start date (archive/ folder + LH_LOAD_DATE).
+# * Notebooks run from the Databricks Git folder (pull the branch you want first).
+# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Adding a table later: copy one stage_... task block, change task_key and notebook_path, add it to a wave.
+# =============================================================
+resources:
+  jobs:
+    daily_load:
+      name: daily_load
+      description: >-
+        Deliver the next simulated source day to S3 + the landing volume (put_delivery_s3), then load the
+        10 stage tables incrementally (delta column LASTMODIFIEDDATE > watermark) in two waves of 5.
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      parameters:
+        - name: run_id
+          default: "{{job.run_id}}"
+        - name: run_date
+          default: "{{job.start_time.iso_date}}"
+      schedule:
+        quartz_cron_expression: "0 30 6 * * ?"       # 06:30 every day
+        timezone_id: America/Chicago
+        pause_status: PAUSED
+      email_notifications:
+        on_failure:
+          - alurupraveen2000@gmail.com
+      tags:
+        project: retail-insights
+        layer: landing-stage
+      tasks:
+        # ---------------------------------------------------------------- landing
+        - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/landing/put_delivery_s3
+          timeout_seconds: 1800
+
+        # ---------------------------------------------------------------- stage wave 1: master data
+        - task_key: stage_suppliers
+          depends_on:
+            - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_ariba/suppliers
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_stores
+          depends_on:
+            - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_workday/stores
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_promotions
+          depends_on:
+            - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce_mc/promotions
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_products
+          depends_on:
+            - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_s4hana/products
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_customers
+          depends_on:
+            - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce/customers
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+
+        # ---------------------------------------------------------------- stage wave 2: transactions
+        - task_key: stage_orders
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_products
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/orders
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_order_items
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_products
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/order_items
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_payments
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_products
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_adyen/payments
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_returns
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_products
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/returns
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
+        - task_key: stage_inventory
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_products
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_manhattan_wms/inventory
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 1800
