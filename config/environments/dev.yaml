@@ -15,14 +15,15 @@ databricks:
   host: https://dbc-7492f17b-ffbf.cloud.databricks.com   # used by scripts/s3_volume_sync.py (not a secret)
 
 storage:
-  # Where ingestion reads source files from. The S3 bucket is the source; its raw/, archive/ and error/
-  # folders are mirrored file-for-file into this UC volume by scripts/s3_volume_sync.py (CloudShell),
+  # Where ingestion reads source files from. The S3 bucket is the source; get_increment_stage copies its
+  # raw/ files into this UC volume and applies the archive/error moves back to S3 (boto3 + secret scope),
   # because Free Edition cannot use S3 external locations. On a paid workspace this becomes an
   # EXTERNAL volume on the bucket (docs/s3-volume-sync.md) and nothing else changes.
   landing_root: /Volumes/retail_insights/landing/raw_files
 
 aws:
   region: us-east-2
+  secret_scope: aws        # Databricks secret scope with the bucket's IAM key (notebooks/landing/setup_aws_secret)
   bucket: praveen-retail-insights-raw-400399
   raw_prefix: raw           # raw/<system>/<object>.<ext>             incoming files
   archive_prefix: archive   # archive/<system>/YYYY/MM/DD/<file>      loaded (processing date)

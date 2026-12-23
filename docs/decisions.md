@@ -57,6 +57,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-022 – S3 sync from Databricks (boto3 + secret scope), no CloudShell
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** `notebooks/landing/put_delivery_s3` generates each day straight into `s3://…/raw/<system>/`, and
+`get_increment_stage` copies new S3 `raw/` files into the volume before the load and applies the
+`archive/` / `error/` moves to S3 after it (`framework/s3_bridge.py`). Both use `boto3` with an IAM access
+key limited to the one bucket, stored once in the Databricks secret scope `aws` through hidden prompts
+(`setup_aws_secret`). CloudShell and the Databricks personal access token are no longer needed.
+
+**Why.** One place to run the pipeline. Free Edition serverless can reach S3 (tested) but cannot use an
+external location, so a bucket-scoped key in a secret scope is the simplest secure option; on a paid
+workspace this becomes an external location / UC service credential and the key goes away.
+
+---
+
 ## ADR-021 – Remove customers.loyalty_tier; per-object excluded_columns
 **Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
 
