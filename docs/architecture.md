@@ -31,7 +31,7 @@ s3://<bucket>/
 ├── raw/
 │   └── retail_pos/                       # source system
 │       ├── customers/
-│       │   ├── load_type=full/load_date=2025-12-31/customers_20251231.csv
+│       │   ├── load_type=incremental/load_date=2025-12-31/customers_20251231.csv   (baseline)
 │       │   └── load_type=incremental/load_date=2026-01-01/customers_20260101.csv
 │       ├── products/        (json)
 │       ├── stores/
@@ -79,10 +79,9 @@ raw/<sub-path> ──┤                                          └─ failure
 | 3 | Date in file name is a real calendar date | `orders_20260231.parquet`, `orders_2026011.parquet` |
 | 4 | Date in file name equals the `load_date=` folder | `orders_20260102` under `load_date=2026-01-01` |
 | 5 | `load_date=` folder is a valid `YYYY-MM-DD` date and not in the future | `load_date=2026-13-01`, a date after today |
-| 6 | `load_type=` is `full` or `incremental` | `load_type=delta` |
+| 6 | `load_type=` is `incremental` (the only delivery type) | `load_type=full`, `load_type=delta` |
 | 7 | Extension matches the format configured for the entity | `.csv` where config expects `.parquet` |
 | 8 | File is not empty (size > 0) | 0-byte file |
-| 9 | `load_type` fits the table's delivery mode (a `FULL_SNAPSHOT` table accepts only `load_type=full`) | `load_type=incremental` file for a FULL_SNAPSHOT table |
 
 Rules:
 - **`error/`** is only for **file-level** problems: name, date, path, format or an empty file.

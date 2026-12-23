@@ -17,7 +17,7 @@ from retail_insights.framework.stage import (
 
 EXPECTED_LH = ["LH_ROW_ID", "LH_BATCH_ID", "LH_SOURCE_ROW_NUM", "LH_SOURCE_SYSTEM", "LH_SOURCE_FILE_NAME",
                "LH_SRC_CHANGE_DTS", "LH_DELETE_FLAG", "LH_DELIVERY_MODE", "LH_SOURCE_FILE_PATH", "LH_LOAD_DATE",
-               "LH_LOAD_TYPE", "LH_LOADED_DTS"]
+               "LH_LOADED_DTS"]
 
 
 def test_seed_assigns_a_system_of_record_per_object():
@@ -57,23 +57,20 @@ def test_lh_columns_are_exactly_the_agreed_set_in_order():
     assert LH_STAGE_COLUMN_NAMES == EXPECTED_LH
 
 
-@pytest.mark.parametrize("load_type,mode,expected", [
-    # one mode per table: an INCREMENTAL table keeps INCREMENTAL even for its full baseline file
-    ("full", "INCREMENTAL", "INCREMENTAL"), ("incremental", "INCREMENTAL", "INCREMENTAL"),
-    ("incremental", "CDC", "INCREMENTAL"), ("full", "delta", "INCREMENTAL"), ("full", None, "INCREMENTAL"),
-    ("full", "FULL_SNAPSHOT", "FULL_SNAPSHOT"), ("full", "full", "FULL_SNAPSHOT"),
-    ("full", "snapshot", "FULL_SNAPSHOT"),
-])
-def test_delivery_mode_resolution(load_type, mode, expected):
-    assert resolve_delivery_mode(obj("customers", delivery_mode=mode), load_type) == expected
+@pytest.mark.parametrize("mode", ["INCREMENTAL", "incremental", "CDC", "delta", None])
+def test_delivery_mode_is_always_incremental(mode):
+    assert resolve_delivery_mode(obj("customers", delivery_mode=mode), "incremental") == "INCREMENTAL"
 
 
-def test_full_snapshot_table_refuses_incremental_files():
-    from retail_insights.framework.stage import accepts_load_type
-    snap = obj("stores", delivery_mode="FULL_SNAPSHOT")
-    assert accepts_load_type(snap, "full") and not accepts_load_type(snap, "incremental")
-    with pytest.raises(ValueError, match="FULL_SNAPSHOT"):
-        resolve_delivery_mode(snap, "incremental")
+@pytest.mark.parametrize("mode", ["FULL_SNAPSHOT", "FULL", "snapshot"])
+def test_full_delivery_modes_are_no_longer_supported(mode):
+    with pytest.raises(ValueError, match="unsupported delivery_mode"):
+        resolve_delivery_mode(obj("stores", delivery_mode=mode), "incremental")
+
+
+def test_only_incremental_load_type_is_loaded():
+    with pytest.raises(ValueError, match="only load_type=incremental"):
+        resolve_delivery_mode(obj("stores"), "full")
 
 
 @pytest.mark.parametrize("system,schema", [
@@ -126,8 +123,8 @@ def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
     cust = obj("customers", source_system="SALESFORCE", stage_table="stage_salesforce.customers")
     spec = stage_table_spec(landing, cust)
     assert spec.table == "retail_insights.stage_salesforce.customers"
-    assert spec.all_columns[:12] == EXPECTED_LH
-    assert spec.all_columns[12] == "CUSTOMER_ID"
+    assert spec.all_columns[:11] == EXPECTED_LH
+    assert spec.all_columns[11] == "CUSTOMER_ID"
     assert all(c == c.upper() for c in spec.all_columns)          # every header UPPER CASE
     ddl = spec.create_ddl(cust)
     assert ddl.startswith("CREATE TABLE IF NOT EXISTS retail_insights.stage_salesforce.customers (")
@@ -138,10 +135,10 @@ def test_stage_ddl_has_lh_columns_first_then_business_columns(landing):
     assert biz.index("SYSTEMMODIFIEDDATE") + 1 == biz.index("LASTMODIFIEDDATE")
     assert "`SYSTEMMODIFIEDDATE` STRING" in ddl and "`LASTMODIFIEDDATE` STRING" in ddl
     assert "`CUSTOMER_ID` STRING" in ddl and "`ZIP_CODE` STRING" in ddl
-    assert "`LH_LOAD_DATE` DATE" in ddl and "`LH_SOURCE_FILE_PATH` STRING" in ddl and "`LH_LOAD_TYPE` STRING" in ddl
+    assert "`LH_LOAD_DATE` DATE" in ddl and "`LH_SOURCE_FILE_PATH` STRING" in ddl and "LH_LOAD_TYPE" not in ddl
     assert "`LH_SRC_CHANGE_DTS` TIMESTAMP" in ddl and "`LH_DELETE_FLAG` BOOLEAN" in ddl
     assert "`LH_ROW_ID` BIGINT" in ddl
-    assert ddl.index("`LH_LOAD_TYPE`") < ddl.index("`LH_LOADED_DTS`") < ddl.index("`CUSTOMER_ID`")
+    assert ddl.index("`LH_LOAD_DATE`") < ddl.index("`LH_LOADED_DTS`") < ddl.index("`CUSTOMER_ID`")
     assert "'retail_insights.layer' = 'stage'" in ddl
 
 

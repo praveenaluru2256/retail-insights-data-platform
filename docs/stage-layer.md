@@ -11,7 +11,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | Sub-phase | Scope | Status |
 |---|---|---|
 | 4.1 | Stage design: schema, `object_config` upgrade, LH columns, stage tables | Done |
-| 4.2 | File discovery + 9 file checks, bad files → `error/` | Done |
+| 4.2 | File discovery + 8 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
@@ -19,7 +19,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 
 ## LH columns in Stage
 
-The twelve LH columns are always the **first** columns of every stage table, followed by the
+The eleven LH columns are always the **first** columns of every stage table, followed by the
 business columns as delivered. **Every stage column name is UPPER CASE** (LH and business columns).
 
 | # | Column | Type | Value | Example |
@@ -31,11 +31,10 @@ business columns as delivered. **Every stage column name is UPPER CASE** (LH and
 | 5 | `LH_SOURCE_FILE_NAME` | STRING | Source feed (object) the row came from | `customers`, `products`, `orders` |
 | 6 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
 | 7 | `LH_DELETE_FLAG` | BOOLEAN | `false` by default; `true` when the source deleted the record (source `cdc_op = D`) | `false` |
-| 8 | `LH_DELIVERY_MODE` | STRING | The table's single delivery mode: `FULL_SNAPSHOT` or `INCREMENTAL` | `INCREMENTAL` |
+| 8 | `LH_DELIVERY_MODE` | STRING | Delivery mode of the table: always `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `LH_SOURCE_FILE_PATH` | STRING | Exact landing file the row came from, as its `raw/...` path (= `execution_log.source_file`; unchanged after the file is archived). Also how the load knows which files a table already holds | `raw/retail_pos/customers/load_type=incremental/load_date=2026-01-08/customers_20260108.csv` |
 | 10 | `LH_LOAD_DATE` | DATE | Delivery date of the file (`load_date` folder) | `2026-01-08` |
-| 11 | `LH_LOAD_TYPE` | STRING | Load type of the file: `FULL` or `INCREMENTAL` (an INCREMENTAL table starts with one FULL file; bronze uses it for delete detection) | `INCREMENTAL` |
-| 12 | `LH_LOADED_DTS` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
+| 11 | `LH_LOADED_DTS` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
 Other LH columns belong to later layers: bronze `LH_RECORD_HASH` and data-quality status; silver
 SCD2 `LH_EFFECTIVE_FROM_DTS`, `LH_EFFECTIVE_TO_DTS`, `LH_IS_CURRENT`.
@@ -96,18 +95,19 @@ same system share a schema. The name comes from `object_config.stage_table`
 | `stage_adyen` | payments | INCREMENTAL |
 | `stage_manhattan_wms` | inventory | INCREMENTAL |
 
-## Delivery modes – one per table
+## Delivery mode – INCREMENTAL only
 
-| Mode | Source sends | Files accepted | Stage load | Bronze (later) |
-|---|---|---|---|---|
-| `INCREMENTAL` | an initial full baseline, then only new / changed / deleted rows (CDC) | `load_type=full` (baseline) and `load_type=incremental` | append under the run's batch | upsert by `primary_keys`, apply deletes |
-| `FULL_SNAPSHOT` | the complete data set on every delivery | `load_type=full` only (file check 9 rejects anything else) | append under the run's batch; the latest snapshot = the highest `LH_BATCH_ID` | replace; keys missing from the snapshot = deletes |
+Every source delivers **incremental** files into `raw/<source>/<object>/load_type=incremental/load_date=…/`;
+there is no `load_type=full` folder (file check 6 sends one to `error/`). The first delivery – the
+baseline, `load_date=2025-12-31` – holds every row; later deliveries hold only new / changed /
+deleted rows (`cdc_op`, `cdc_ts`).
 
-- `object_config.delivery_mode` holds the mode; every row of the table carries the same
-  `LH_DELIVERY_MODE` (the baseline file of an INCREMENTAL table is INCREMENTAL too).
-- Aliases: `CDC` / `DELTA` → `INCREMENTAL`; `FULL` / `SNAPSHOT` → `FULL_SNAPSHOT`.
-- All 10 sources send CDC feeds today, so all tables are `INCREMENTAL`. Switching a table to
-  `FULL_SNAPSHOT` is a config change (plus the source sending complete extracts).
+| Mode | Files accepted | Stage load | Bronze (later) |
+|---|---|---|---|
+| `INCREMENTAL` | `load_type=incremental` only | append under the run's batch | upsert by `primary_keys`, apply deletes (`LH_DELETE_FLAG`) |
+
+- `object_config.delivery_mode` = `INCREMENTAL` for every table (aliases `CDC` / `DELTA`); every row
+  carries `LH_DELIVERY_MODE = INCREMENTAL`. The FULL_SNAPSHOT mode was removed (ADR-019).
 
 ## Business columns (stage column standard)
 
@@ -148,7 +148,7 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
 - One table per object: `retail_insights.stage_<system>.<object>` (`object_config.stage_table`).
 - Keeps **every batch**: each run that has new files appends them under a new `LH_BATCH_ID`;
   earlier batches are never replaced. Bronze (Phase 4.6) reads the batches it has not yet processed.
-- Column order: the 12 LH columns first, then business columns generated from the landing files
+- Column order: the 11 LH columns first, then business columns generated from the landing files
   (CSV header, first JSON line, Parquet schema) in source order, with the column standard above.
 - Schema drift: a new source column is added with `ALTER TABLE ADD COLUMNS` at the end of the
   table, so the LH block always stays first; columns are never dropped.
@@ -196,7 +196,7 @@ Expected result on the generated data (5 bad files):
    to a delivery date, so a rebuild can recreate one batch per original run. `reload_all = true` reloads everything.
 3. Reads each file **as delivered** – CSV/JSON/Parquet, every business value cast to STRING
    (leading zeros, bad dates and odd values are kept exactly as sent).
-4. Adds the 12 LH columns in front (all names UPPER CASE):
+4. Adds the 11 LH columns in front (all names UPPER CASE):
 
 | Column | Value |
 |---|---|
@@ -210,7 +210,6 @@ Expected result on the generated data (5 bad files):
 | `LH_DELIVERY_MODE` | the table's single mode (`object_config.delivery_mode`) |
 | `LH_SOURCE_FILE_PATH` | the file's `raw/...` path (= `execution_log.source_file`) |
 | `LH_LOAD_DATE` | `load_date` folder of the file |
-| `LH_LOAD_TYPE` | `load_type` folder of the file, upper case (`FULL` / `INCREMENTAL`) |
 | `LH_LOADED_DTS` | `current_timestamp()` |
 
 5. New files are **appended** under the run's batch id; earlier batches stay. An empty stage

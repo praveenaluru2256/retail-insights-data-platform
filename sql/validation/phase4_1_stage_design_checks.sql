@@ -26,7 +26,7 @@ FROM retail_insights.information_schema.schemata s
 WHERE s.schema_name LIKE 'stage\\_%'
 ORDER BY s.schema_name;
 
--- 3. Ten stage tables, each with business columns + exactly 12 LH columns (all names UPPER CASE)
+-- 3. Ten stage tables, each with business columns + exactly 11 LH columns (all names UPPER CASE)
 --    Expected business columns (standard applied: no updated_at / cdc_op / cdc_ts; with
 --    SYSTEMMODIFIEDDATE + LASTMODIFIEDDATE): suppliers 12, stores 14, promotions 11, products 14,
 --    customers 17, orders 15, order_items 11, payments 10, returns 13, inventory 10
@@ -39,12 +39,12 @@ WHERE table_schema LIKE 'stage\\_%'
 GROUP BY table_name
 ORDER BY table_name;
 
--- 4. LH columns are positions 0-11 in every stage table (expect 0 rows)
+-- 4. LH columns are positions 0-10 in every stage table (expect 0 rows)
 SELECT table_name, column_name, ordinal_position
 FROM retail_insights.information_schema.columns
-WHERE table_schema LIKE 'stage\\_%' AND startswith(lower(column_name), 'lh_') AND ordinal_position > 11;
+WHERE table_schema LIKE 'stage\\_%' AND startswith(lower(column_name), 'lh_') AND ordinal_position > 10;
 
--- 5. Column layout of stage_salesforce.customers: 12 LH columns, then CUSTOMER_ID ... and the column
+-- 5. Column layout of stage_salesforce.customers: 11 LH columns, then CUSTOMER_ID ... and the column
 --    standard at the end: CREATED_AT, SYSTEMMODIFIEDDATE, LASTMODIFIEDDATE (LH_BATCH_ID INT)
 SELECT ordinal_position, column_name, data_type
 FROM retail_insights.information_schema.columns

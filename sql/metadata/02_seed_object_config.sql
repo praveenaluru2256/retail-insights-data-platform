@@ -15,11 +15,8 @@
 -- All feeds land in the same folder family raw/retail_pos/<object>/ (landing_subpath).
 --
 -- stage_table   = stage_<system_of_record>.<object>  (e.g. stage_salesforce.customers)
--- delivery_mode = ONE mode per table:
---   INCREMENTAL    initial full baseline, then only new / changed / deleted rows (CDC). Rows accumulate.
---   FULL_SNAPSHOT  every delivery is the complete data set; each delivery replaces the table.
---                  Only load_type=full files are accepted (an incremental file fails file check 9).
--- All 10 sources currently send CDC feeds, so all are INCREMENTAL.
+-- delivery_mode = INCREMENTAL for every table: all deliveries land in raw/.../load_type=incremental/;
+--   the first delivery (baseline) holds every row, later ones only new / changed / deleted rows (CDC).
 -- =============================================================
 
 MERGE INTO retail_insights.metadata.object_config AS t
@@ -69,8 +66,8 @@ WHEN NOT MATCHED THEN INSERT (
 
 -- Initialise state for any object that has none yet (never overwrites progress)
 INSERT INTO retail_insights.metadata.object_state
-  (object_id, last_full_load_date, last_processed_load_date, last_watermark_value, last_load_type,
+  (object_id, last_processed_load_date, last_watermark_value, last_load_type,
    last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
-SELECT c.object_id, NULL, NULL, NULL, NULL, NULL, 'NEVER_RUN', NULL, 0, current_timestamp()
+SELECT c.object_id, NULL, NULL, NULL, NULL, 'NEVER_RUN', NULL, 0, current_timestamp()
 FROM retail_insights.metadata.object_config c
 LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id;

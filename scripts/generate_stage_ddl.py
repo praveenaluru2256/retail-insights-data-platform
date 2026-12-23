@@ -3,7 +3,7 @@
 The DDL is rendered with the same code the setup notebook uses (stage_table_spec + create_ddl), so the
 SQL file always matches what notebooks/stage/00_setup_stage_layer.py deploys:
   * schema stage_<system_of_record>, table = object name
-  * 12 LH columns first, then the business columns (column standard applied)
+  * 11 LH columns first, then the business columns (column standard applied)
   * delivery mode / source system / layer in TBLPROPERTIES
 
 Objects come from sql/metadata/02_seed_object_config.sql; business columns are read from a landing folder
@@ -28,7 +28,7 @@ from retail_insights.framework.stage import stage_table_spec  # noqa: E402
 
 SEED = ROOT / "sql" / "metadata" / "02_seed_object_config.sql"
 OUT = ROOT / "sql" / "stage" / "01_create_stage_tables.sql"
-ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL|FULL_SNAPSHOT)'\),?\s*$")
+ROW = re.compile(r"^\s*\((\d+),\s*'([a-z_]+)',\s*'([A-Z0-9_]+)',\s*'([a-z]+)',.*'(INCREMENTAL)'\),?\s*$")
 
 
 def seed_objects() -> list[ObjectConfig]:
@@ -65,7 +65,7 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
         "-- Layout of every table:",
         "--   LH_ROW_ID, LH_BATCH_ID, LH_SOURCE_ROW_NUM, LH_SOURCE_SYSTEM, LH_SOURCE_FILE_NAME,",
         "--   LH_SRC_CHANGE_DTS, LH_DELETE_FLAG, LH_DELIVERY_MODE, LH_SOURCE_FILE_PATH, LH_LOAD_DATE,",
-        "--   LH_LOAD_TYPE, LH_LOADED_DTS   (LH columns, always first; all column names UPPER CASE)",
+        "--   LH_LOADED_DTS   (LH columns, always first; all column names UPPER CASE)",
         "--   <business columns as delivered, STRING, source order>",
         "--   column standard: updated_at -> LASTMODIFIEDDATE; SYSTEMMODIFIEDDATE (cdc_ts, else updated_at)",
         "--   right before it; cdc_op / cdc_ts removed (-> LH_DELETE_FLAG / LH_SRC_CHANGE_DTS)",
@@ -82,7 +82,7 @@ def render(landing_root: str, catalog: str = "retail_insights") -> str:
     parts += [""]
     parts += [
         "-- ---------- Validation ----------",
-        "-- Expected: 10 tables in 8 stage_* schemas; each has 12 LH_ columns at positions 0-11",
+        "-- Expected: 10 tables in 8 stage_* schemas; each has 11 LH_ columns at positions 0-10",
         "SELECT table_schema, table_name,",
         "       count_if(startswith(lower(column_name), 'lh_'))     AS lh_columns,",
         "       count_if(NOT startswith(lower(column_name), 'lh_')) AS business_columns",

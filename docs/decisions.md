@@ -57,6 +57,20 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-019 – Incremental deliveries only (no load_type=full, no FULL_SNAPSHOT)
+**Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
+
+**Decision.** Landing has one folder type: `raw/<source>/<object>/load_type=incremental/load_date=…/`.
+The baseline (2025-12-31) is the first incremental delivery and holds every row. The FULL_SNAPSHOT
+delivery mode, file check 9, `LH_LOAD_TYPE` and `object_state.last_full_load_date` are removed;
+file check 6 rejects any other `load_type` folder. Supersedes the FULL_SNAPSHOT part of ADR-014 and
+the `LH_LOAD_TYPE` part of ADR-018.
+
+**Why.** All ten sources deliver CDC feeds, so a second folder type and mode only added code paths,
+checks and columns that never vary. One layout is simpler to operate and explain.
+
+---
+
 ## ADR-018 – UPPER CASE stage headers; file lineage LH columns
 **Date:** 2026-12-22 · **Phase:** 4.4 · **Status:** Accepted
 
