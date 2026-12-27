@@ -4,8 +4,8 @@
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Grain    : one row per business key (CUSTOMER_ID) - the latest version; deletes are soft (LH_IS_DELETED)
--- Load     : MERGE per stage batch (LH_BATCH_ID), of the stage rows with epoch ms(LH_LOADED_DTS) > object_state.watermark
---            (layer BRONZE), oldest first; config in metadata.object_config (layer BRONZE)
+-- Load     : MERGE per stage batch: stage LH_BATCH_ID > object_state.watermark (layer BRONZE), oldest first;
+--            watermark = the last stage LH_BATCH_ID merged; config in metadata.object_config (layer BRONZE)
 -- Hashes   : LH_KEY_HASH = md5 of the business key, LH_ROW_HASH = md5 of the business columns; LH_ROW_ID = record sequence
 -- Layout   : 18 LH columns first, then 17 business columns (STRING, as in stage)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (a new stage column:
@@ -77,7 +77,7 @@ USING (
     ('bronze.customers.accepted_values.LH_OPERATION_CHANGE', 'COLUMN', 'accepted_values', 'LH_OPERATION_CHANGE', array('INSERT', 'UPDATE', 'DELETE'), NULL, NULL, NULL, NULL, 'ERROR', 'LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE'),
     ('bronze.customers.expression.flags_consistent', 'ROW', 'expression', NULL, NULL, NULL, NULL, '(NOT LH_IS_DELETED OR (NOT LH_IS_ACTIVE AND LH_DELETED_DTS IS NOT NULL)) AND (LH_IS_DELETED OR LH_DELETED_DTS IS NULL) AND LH_IS_CURRENT', NULL, 'ERROR', 'flags agree: a deleted row is not active and has LH_DELETED_DTS; LH_IS_CURRENT is true'),
     ('bronze.customers.expression.key_hash', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_KEY_HASH = md5(concat_ws(''|'', CUSTOMER_ID))', NULL, 'ERROR', 'LH_KEY_HASH is the md5 of CUSTOMER_ID'),
-    ('bronze.customers.stage_to_bronze', 'RECONCILIATION', 'stage_to_bronze', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'bronze rows = distinct business keys in the stage rows merged (epoch ms of LH_LOADED_DTS <= the bronze watermark)'),
+    ('bronze.customers.stage_to_bronze', 'RECONCILIATION', 'stage_to_bronze', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'bronze rows = distinct business keys in the stage batches merged (LH_BATCH_ID <= the bronze watermark)'),
     ('bronze.customers.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every key holds the newest stage version (same LH_ROW_HASH as the latest stage row)'),
     ('bronze.customers.soft_deletes', 'RECONCILIATION', 'soft_deletes', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LH_IS_DELETED = the latest stage version''s LH_DELETE_FLAG for every key')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)

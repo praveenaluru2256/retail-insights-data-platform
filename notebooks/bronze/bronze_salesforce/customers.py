@@ -8,10 +8,10 @@
 # MAGIC | Step | What happens |
 # MAGIC |---|---|
 # MAGIC | 0. Reload | BRONZE row `last_execution_status` = RELOAD → empty the bronze table, watermark 0 |
-# MAGIC | 1. Batches | stage rows with epoch ms(`LH_LOADED_DTS`) > `object_state.watermark` (layer BRONZE), grouped by stage `LH_BATCH_ID`, oldest first |
+# MAGIC | 1. Batches | stage batches not merged yet: stage `LH_BATCH_ID` > `object_state.watermark` (layer BRONZE), oldest first |
 # MAGIC | 2. Latest | per batch, the newest version of each key (stage delta column in epoch ms, then `LH_ROW_ID`) |
 # MAGIC | 3. MERGE | on the business key: new key → INSERT (new `LH_ROW_ID`) · newer version → UPDATE · source delete (`IS_DELETED` / `LH_DELETE_FLAG`) → soft DELETE · same or older version → nothing. `LH_KEY_HASH` = md5(key), `LH_ROW_HASH` = md5(business columns) |
-# MAGIC | 4. Watermark | after each batch: `object_state` (BRONZE) watermark = epoch ms of that batch's stage `LH_LOADED_DTS` — a failure resumes from the failed batch |
+# MAGIC | 4. Watermark | after each batch: `object_state` (BRONZE) watermark = that stage `LH_BATCH_ID` — a failure resumes from the failed batch |
 # MAGIC | 5. Checks | `tests/validation/bronze_checks.py`: key filled and unique, `LH_ROW_ID` unique, key hash, flags agree, bronze = latest stage version of every key, soft deletes = stage → `metadata.dq_results` / `dq_logs` |
 # MAGIC | 6. Status | `object_config` (BRONZE row): `last_run_id`, `last_execution_status` = SUCCESS / FAILED / ERROR |
 # MAGIC

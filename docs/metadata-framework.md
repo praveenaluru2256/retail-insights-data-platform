@@ -43,7 +43,7 @@ informational (not enforced by Delta); the framework guarantees them.
 | `source_location` | `raw/salesforce` / `retail_insights.stage_salesforce.customers` | where the layer reads from: landing folder (STAGE), stage table (BRONZE) |
 | `target_table` | `retail_insights.stage_salesforce.customers` / `retail_insights.bronze_salesforce.customers` | table the layer writes |
 | `business_key` | `CUSTOMER_ID` | key column(s), comma-separated (inventory: `STORE_ID,PRODUCT_ID`) – bronze MERGE key |
-| `delta_column` | `SYSTEMMODIFIEDDATE` / `LH_LOADED_DTS` | column compared with `object_state.watermark` (epoch ms): STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, BRONZE = stage `LH_LOADED_DTS` |
+| `delta_column` | `SYSTEMMODIFIEDDATE` / `LH_BATCH_ID` | column compared with `object_state.watermark`: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = stage `LH_BATCH_ID` (batch id) |
 | `is_active` | `true` | only active rows are processed |
 | `updated_at` | | last change of the row (config or last execution) |
 | `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
@@ -61,8 +61,8 @@ Derived in code, not stored: file name `<object_name>_<YYYYMMDD>.<source_format>
 | `object_id` | `5` | FK to object_config (`object_id`, `layer`); PK with `layer` |
 | `object_name` | `customers` | same as object_config, for readability |
 | `layer` | `STAGE` | layer the watermark belongs to: STAGE, BRONZE (SILVER / GOLD later) |
-| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column, BRONZE: `LH_LOADED_DTS`) – a load stops if `object_config.delta_column` no longer matches |
-| `watermark` | `1769035764000` | highest delta column value loaded, epoch **milliseconds** (UTC) in every layer – read it with `timestamp_millis(watermark)`. The next load reads only rows above it (0 = everything) |
+| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column, BRONZE: `LH_BATCH_ID`) – a load stops if `object_config.delta_column` no longer matches |
+| `watermark` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC) – read it with `timestamp_millis(watermark)`; BRONZE: the last stage `LH_BATCH_ID` merged (e.g. `10022`). The next load reads only rows above it (0 = everything) |
 | `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
 | `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
 | `last_success_at` | | when the last successful load finished |
