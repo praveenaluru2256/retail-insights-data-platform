@@ -29,7 +29,11 @@
 # * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
 #   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
 # * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
-# * Notebooks run from the Databricks Git folder (pull the branch you want first).
+# * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
+#   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
+#   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
+#   Another branch or a fork: change git_url / git_branch below before pasting.
+# * Failure emails are not in this file (they are personal): add them in the job's Job notifications panel.
 # =============================================================
 resources:
   jobs:
@@ -51,34 +55,39 @@ resources:
         quartz_cron_expression: "0 30 6 * * ?"       # 06:30 every day
         timezone_id: America/Chicago
         pause_status: PAUSED
-      email_notifications:
-        on_failure:
-          - alurupraveen2000@gmail.com
+      git_source:
+        git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
+        git_provider: gitHub
+        git_branch: dev
       tags:
         project: retail-insights
         layer: stage
       tasks:
         - task_key: stage_suppliers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_ariba/suppliers
+            notebook_path: notebooks/stage/stage_sap_ariba/suppliers
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_stores
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_workday/stores
+            notebook_path: notebooks/stage/stage_workday/stores
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_promotions
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce_mc/promotions
+            notebook_path: notebooks/stage/stage_salesforce_mc/promotions
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_customers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce/customers
+            notebook_path: notebooks/stage/stage_salesforce/customers
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -86,7 +95,8 @@ resources:
           depends_on:
             - task_key: stage_suppliers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_s4hana/products
+            notebook_path: notebooks/stage/stage_sap_s4hana/products
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -96,7 +106,8 @@ resources:
             - task_key: stage_stores
             - task_key: stage_promotions
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/orders
+            notebook_path: notebooks/stage/stage_oracle_xstore/orders
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -105,7 +116,8 @@ resources:
             - task_key: stage_stores
             - task_key: stage_products
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_manhattan_wms/inventory
+            notebook_path: notebooks/stage/stage_manhattan_wms/inventory
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -114,7 +126,8 @@ resources:
             - task_key: stage_orders
             - task_key: stage_products
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/order_items
+            notebook_path: notebooks/stage/stage_oracle_xstore/order_items
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -122,7 +135,8 @@ resources:
           depends_on:
             - task_key: stage_orders
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_adyen/payments
+            notebook_path: notebooks/stage/stage_adyen/payments
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -131,7 +145,8 @@ resources:
             - task_key: stage_order_items
             - task_key: stage_customers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_oracle_xstore/returns
+            notebook_path: notebooks/stage/stage_oracle_xstore/returns
+            source: GIT
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800

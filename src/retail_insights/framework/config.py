@@ -58,7 +58,7 @@ class ObjectConfig:
     """One row of metadata.object_config (one row per source object and layer).
 
     Columns of the table: object_id, object_name, layer, source_system, source_format, source_location, target_table,
-    business_key, delta_column, is_active, updated_at, delivery_mode, last_run_id, last_execution_status.
+    business_key, scd_type, delta_column, is_active, updated_at, delivery_mode, last_run_id, last_execution_status.
     The other attributes below are code defaults, not columns.
     """
 
@@ -71,6 +71,7 @@ class ObjectConfig:
     source_location: str | None = None           # STAGE: landing folder raw/<system>; BRONZE: the stage table
     target_table: str | None = None              # the table the layer writes
     business_key: str | None = None              # comma-separated key column(s), e.g. STORE_ID,PRODUCT_ID
+    scd_type: int | None = None                  # SILVER / GOLD dimensions: 1 = latest value, 2 = history
     delta_column: str | None = None              # STAGE: SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE; BRONZE: LH_BATCH_ID
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"

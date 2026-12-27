@@ -57,6 +57,50 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-037 – Silver reads bronze with Change Data Feed; portable jobs and end-to-end DDL
+**Date:** 2026-12-27 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** Silver no longer selects bronze rows by `LH_BATCH_ID > watermark`. It reads the bronze **Delta Change
+Data Feed** (CDF is on in every bronze DDL): commits after `object_state.watermark`, which is now the last bronze
+commit version loaded (`object_config.delta_column = _commit_version`). Only `insert` / `update_postimage` rows are
+read, one row per key and commit, and the commits load one at a time. A new column `LH_BRONZE_COMMIT_VERSION` keeps
+the lineage. If the feed is not readable for the range (VACUUM, table re-created) the run loads a bronze snapshot.
+The jobs run their notebooks from GitHub (`git_source`, branch `dev`) and carry no user path or email.
+
+**Why.** The feed is the change log Delta already keeps: silver touches only rows that changed, does not depend on
+how bronze numbers its batches, and is the standard Databricks pattern for layer-to-layer CDC. Reading per commit
+with one row per key, plus hash-based MERGE, makes a re-read harmless (no duplicates). `git_source` removes the only
+workspace-specific values from the repository, so the same files work in any Databricks account.
+
+**Trade-off.** Old commits disappear after VACUUM / log retention; silver must run within that window (default
+7 days) or it falls back to a snapshot and skips intermediate SCD2 versions. Jobs need a GitHub credential linked
+in the workspace (the repository is private).
+
+## ADR-036 – Silver (typed, SCD1 / SCD2, quarantine self-healing) and gold (star schema tables + KPI views)
+**Date:** 2026-12-27 · **Phase:** 6–7 · **Status:** Accepted
+
+**Decision.**
+- Silver tables `silver_<system>.<table>`, loaded from bronze by `LH_BATCH_ID` > watermark, batch by batch.
+  Each notebook holds the table's business logic as a `SilverSpec` (types, cleaning, business columns, reject rules,
+  parents, lookups); `get_increment_silver` does the rest. SCD2 for customers, products and stores, SCD1 for the
+  other 7 (`object_config.scd_type`). Change detection: md5 of the business columns without the modified dates.
+- Self-healing at two levels: the watermark moves after each bronze batch (resume from the failed batch), and bad
+  rows go to `metadata.silver_quarantine` with their reasons and are retried by every run until they load
+  (EXHAUSTED after 3 tries, still retried). Children of a missing parent wait there too (late-arriving parent).
+- Silver stores only deterministic columns; anything relative to today (age, days since restock) is in gold views.
+- Gold in one schema `gold`: 6 dimensions (SCD2 versions keep the silver `LH_SK`, unknown member -1) and 4 facts as
+  Delta tables, loaded by incremental MERGE (`BUILD_SQL` per notebook, watermark = highest silver batch read), with
+  point-in-time dimension keys; facts with an unknown member are rebuilt every run. 8 KPI views on top.
+- `object_config` gets SILVER rows and GOLD rows (object_id 101+); jobs `silver_load` (08:30) and `gold_load` (09:30),
+  paused, performance optimized.
+
+**Why.** The business rules sit next to the table they belong to and drive both the load and its DDL; the framework
+code stays generic. Quarantine instead of failing keeps one bad record from blocking a table, and heals the common
+cases (parent arrives later, source fixes the record) without anyone re-running anything. Facts as tables keep Power
+BI fast; KPIs as views never go stale and need no load.
+
+---
+
 ## ADR-035 – Bronze v2: bronze_<system> schemas, layer-wise object_config, md5 hashes, epoch watermark, three jobs
 **Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted (refines ADR-034)
 
