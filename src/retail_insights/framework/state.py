@@ -1,6 +1,6 @@
 """Watermark and progress management in metadata.object_state (one row per object).
 
-Columns: object_id, object_name, watermark_column, watermark, last_load_date, last_loaded_run_id,
+Columns: object_id, object_name, delta_column, watermark, last_load_date, last_loaded_run_id,
 last_success_at, consecutive_failures, updated_at.
 watermark = highest delta column value loaded into stage, in epoch milliseconds (UTC), e.g. 1798388994000.
 The outcome of the last execution (SUCCESS / FAILED / ERROR / RELOAD) lives in object_config.last_execution_status.
@@ -26,7 +26,7 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> di
     if rows:
         return rows[0].asDict()
     return {
-        "object_id": object_id, "object_name": None, "watermark_column": None, "watermark": None,
+        "object_id": object_id, "object_name": None, "delta_column": None, "watermark": None,
         "last_load_date": None, "last_loaded_run_id": None, "last_success_at": None, "consecutive_failures": 0,
     }
 
@@ -44,11 +44,11 @@ def mark_success(
     run_id: str,
     load_date: date | None,
     watermark: int | None = None,
-    watermark_column: str | None = None,
+    delta_column: str | None = None,
 ) -> None:
     """Record a successful load and set the watermark.
 
-    watermark (epoch milliseconds) is SET as given, and watermark_column to the delta column it came from. The stage
+    watermark (epoch milliseconds) is SET as given, and delta_column to the delta column it came from. The stage
     load computes it from the table it is filling (0 for an empty or reloaded table, then the max delta column
     loaded), so the state always matches what the stage table holds. watermark None leaves it unchanged.
     """
@@ -60,17 +60,17 @@ def mark_success(
         WHEN MATCHED THEN UPDATE SET
           t.object_name = s.object_name,
           t.watermark = coalesce(CAST(:watermark AS BIGINT), t.watermark),
-          t.watermark_column = coalesce(:wm_column, t.watermark_column),
+          t.delta_column = coalesce(:delta_column, t.delta_column),
           t.last_load_date = greatest(t.last_load_date, CAST(:load_date AS DATE)),
           t.last_loaded_run_id = :run_id,
           t.last_success_at = current_timestamp(),
           t.consecutive_failures = 0,
           t.updated_at = current_timestamp()
         WHEN NOT MATCHED THEN INSERT (
-          object_id, object_name, watermark_column, watermark, last_load_date,
+          object_id, object_name, delta_column, watermark, last_load_date,
           last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
         VALUES (
-          s.object_id, s.object_name, :wm_column, CAST(:watermark AS BIGINT), CAST(:load_date AS DATE),
+          s.object_id, s.object_name, :delta_column, CAST(:watermark AS BIGINT), CAST(:load_date AS DATE),
           :run_id, current_timestamp(), 0, current_timestamp())
         """,
         args={
@@ -78,7 +78,7 @@ def mark_success(
             "run_id": str(run_id),
             "load_date": load_date.isoformat() if load_date else None,
             "watermark": int(watermark) if watermark is not None else None,
-            "wm_column": watermark_column,
+            "delta_column": delta_column,
         },
     )
 
