@@ -132,7 +132,7 @@ The next bronze run empties the table and merges every stage row again. The STAG
 | `unique` (LH_ROW_ID) | one row per `LH_ROW_ID` |
 | `accepted_values` | `LH_OPERATION_CHANGE` in INSERT / UPDATE / DELETE |
 | `expression` (flags_consistent) | deleted ⇒ not active and `LH_DELETED_DTS` set; not deleted ⇒ no `LH_DELETED_DTS`; `LH_IS_CURRENT` |
-| `expression` (key_hash) | `LH_KEY_HASH = md5(concat_ws('\|', key))` |
+| `expression` (key_hash) | `LH_KEY_HASH = md5(concat_ws(chr(124), key))` (chr(124) = `\|`) |
 | `stage_to_bronze` | bronze rows = distinct business keys in the stage rows merged (`LH_BATCH_ID` ≤ watermark) |
 | `latest_version` | every key holds the newest stage version (same `LH_ROW_HASH`) |
 | `soft_deletes` | `LH_IS_DELETED` = the latest stage version's `LH_DELETE_FLAG` |
