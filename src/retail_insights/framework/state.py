@@ -42,9 +42,9 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, layer
 
 
 def _source(cfg: FrameworkConfig) -> str:
-    """MERGE source: the object's id and name from object_config, plus the layer."""
-    return (f"(SELECT object_id, object_name, :layer AS layer FROM {cfg.table('object_config')} "
-            f"WHERE object_id = :object_id) AS s")
+    """MERGE source: the object's row for the layer in object_config (one row per object and layer)."""
+    return (f"(SELECT object_id, object_name, layer FROM {cfg.table('object_config')} "
+            f"WHERE object_id = :object_id AND layer = :layer) AS s")
 
 
 def mark_success(

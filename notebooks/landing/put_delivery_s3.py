@@ -133,7 +133,7 @@ spark.createDataFrame([(DAY, delivery_date, len(keys), rows, keys)],
 
 for k, v in zip(keys, in_volume):
     print(f"s3://{BUCKET}/{k}\n    + {v}")
-cols = [c for c in ("entity", "rows", "inserts", "updates", "deletes_not_sent") if c in files.columns]
+cols = [c for c in ("entity", "rows", "inserts", "updates", "deleted_records") if c in files.columns]
 display(files[cols])
 print(f"Day {DAY} ({delivery_date}): {len(keys)} file(s) in s3://{BUCKET}/raw/ and {cfg.landing_root}/raw/. "
       "Next: run the stage notebooks in notebooks/stage/<schema>/")

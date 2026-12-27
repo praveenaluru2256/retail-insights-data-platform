@@ -9,34 +9,37 @@
 --         dq_rules, dq_results, dq_logs
 --
 -- Relationships (informational constraints, enforced by the framework):
---   object_config 1──* object_state  (one row per object and layer: STAGE now, BRONZE / SILVER / GOLD later)
+--   object_config 1──1 object_state   (both one row per object and layer: STAGE, BRONZE; SILVER / GOLD later)
 --   object_config 1──* execution_log 1──* execution_error
 --                                    1──* error_notification
 --   batch_log                                     - one 5-digit batch per run that loaded new records (= LH_BATCH_ID)
---   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage DDL script (sql/stage/...)
---   dq_logs                                       - one summary row per stage table per run
+--   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage / bronze DDL script
+--   dq_logs                                       - one summary row per stage / bronze table per run
 -- =============================================================
 
 -- The metadata schema is created by sql/setup/01_create_catalog_schemas.sql (run that first).
 
 -- -------------------------------------------------------------
--- 1. object_config: one row per source object (what to load + its last execution)
+-- 1. object_config: one row per source object and layer (what the layer loads, from where, into which table)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
-  object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
-  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (file prefix and stage table name)',
-  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM, stage_<system> schema, raw/<system>/ folder)',
-  source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
-  delta_column              STRING         NOT NULL COMMENT 'Delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE. Stage loads only rows with epoch ms(delta column) > object_state.watermark',
-  is_active                 BOOLEAN        NOT NULL COMMENT 'Only active objects are processed',
+  object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object (the same in every layer)',
+  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (file prefix and table name)',
+  layer                     STRING         NOT NULL COMMENT 'Layer this row configures: STAGE | BRONZE | SILVER | GOLD',
+  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM, <layer>_<system> schema, raw/<system>/ folder)',
+  source_format             STRING         NOT NULL COMMENT 'What the layer reads: csv | json | parquet (STAGE: the delivered files) | delta (BRONZE: the stage table)',
+  source_location           STRING         NOT NULL COMMENT 'Where the layer reads from: STAGE = landing folder raw/<system> (FrameworkConfig.landing_root), BRONZE = the stage table',
+  target_table              STRING         NOT NULL COMMENT 'Table the layer writes, e.g. retail_insights.stage_salesforce.customers / retail_insights.bronze_salesforce.customers',
+  business_key              STRING         NOT NULL COMMENT 'Business key column(s), comma-separated (bronze MERGE key, uniqueness checks), e.g. CUSTOMER_ID or STORE_ID,PRODUCT_ID',
+  delta_column              STRING         NOT NULL COMMENT 'Column the incremental load compares with object_state.watermark: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = LH_BATCH_ID of the stage table (stage batch id)',
+  is_active                 BOOLEAN        NOT NULL COMMENT 'Only active rows are processed',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row (config or last execution)',
   delivery_mode             STRING         NOT NULL COMMENT 'INCREMENTAL (the first delivery is the baseline, later ones the changes)',
-  last_run_id               STRING                  COMMENT 'Job run id of the last execution of the object (any layer)',
-  last_layer                STRING                  COMMENT 'Layer of the last execution: STAGE | BRONZE | SILVER | GOLD',
-  last_execution_status     STRING                  COMMENT 'Outcome of the last execution: SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run empties the stage table and reloads every archived file)',
-  CONSTRAINT pk_object_config PRIMARY KEY (object_id)
+  last_run_id               STRING                  COMMENT 'Job run id of the last execution of this object in this layer',
+  last_execution_status     STRING                  COMMENT 'Outcome of the last execution in this layer: SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run of this layer empties its table and loads it again from scratch)',
+  CONSTRAINT pk_object_config PRIMARY KEY (object_id, layer)
 )
-COMMENT 'Framework configuration: one row per source object, with its last execution';
+COMMENT 'Framework configuration: one row per source object and layer, with the last execution of that layer';
 
 -- -------------------------------------------------------------
 -- 2. object_state: where each object's load has got to, per layer (its watermark)
@@ -45,16 +48,16 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
   layer                     STRING         NOT NULL COMMENT 'Layer the watermark belongs to: STAGE | BRONZE | SILVER | GOLD',
-  delta_column              STRING                  COMMENT 'Column the watermark was taken from (STAGE: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE; a load stops if object_config.delta_column no longer matches)',
-  watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into the layer, in epoch milliseconds (UTC), e.g. 1798388994000; the next load reads only rows above it (0 = load everything)',
+  delta_column              STRING                  COMMENT 'Column the watermark was taken from (STAGE: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, BRONZE: stage LH_BATCH_ID); a load stops if object_config.delta_column no longer matches',
+  watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into the layer (STAGE: epoch milliseconds UTC, e.g. 1798388994000; BRONZE: the last stage LH_BATCH_ID merged, e.g. 10022); the next load reads only rows above it (0 = load everything)',
   last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
   last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
   last_success_at           TIMESTAMP               COMMENT 'When the last successful load finished',
   consecutive_failures      INT            NOT NULL COMMENT 'Failed loads in a row since the last success (reset to 0 on success)',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row',
   CONSTRAINT pk_object_state PRIMARY KEY (object_id, layer),
-  CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
-    REFERENCES retail_insights.metadata.object_config (object_id)
+  CONSTRAINT fk_object_state_config FOREIGN KEY (object_id, layer)
+    REFERENCES retail_insights.metadata.object_config (object_id, layer)
 )
 COMMENT 'Framework state: watermark and load progress per object and layer';
 
@@ -74,8 +77,8 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
   rows_updated              BIGINT,
   rows_deleted              BIGINT                  COMMENT 'Stage: rows the source flagged as deleted (LH_DELETE_FLAG)',
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
-  CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
-    REFERENCES retail_insights.metadata.object_config (object_id)
+  CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id, layer)
+    REFERENCES retail_insights.metadata.object_config (object_id, layer)
 )
 CLUSTER BY (run_id, object_id)
 COMMENT 'Framework audit: one row per object, layer and execution';
@@ -154,16 +157,17 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.delivery_log (
 COMMENT 'Simulated source deliveries written to S3 and the landing volume by put_delivery_s3 (one row per day)';
 
 -- -------------------------------------------------------------
--- 8. dq_rules: data-quality rules, one row per check of one stage table
---    Written by the MERGE block at the end of each stage DDL script (sql/stage/<schema>/<table>.sql),
+-- 8. dq_rules: data-quality rules, one row per check of one stage or bronze table
+--    Written by the MERGE block at the end of each stage / bronze DDL script (sql/stage/<schema>/<table>.sql,
+--    sql/bronze/<table>.sql),
 --    which is the full rule set of that table. Checked by tests/schema and tests/validation.
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_rules (
-  rule_id                   STRING         NOT NULL COMMENT 'Unique rule name: <object>.<rule_type>[.<column>], e.g. stores.not_null.STORE_ID',
+  rule_id                   STRING         NOT NULL COMMENT 'Unique rule name: [bronze.]<object>.<rule_type>[.<column>], e.g. stores.not_null.STORE_ID, bronze.stores.unique.STORE_ID',
   object_name               STRING         NOT NULL COMMENT 'Source object (= object_config.object_name), e.g. stores',
-  target_table              STRING         NOT NULL COMMENT 'Stage table the rule checks, e.g. retail_insights.stage_workday.stores',
+  target_table              STRING         NOT NULL COMMENT 'Table the rule checks, e.g. retail_insights.stage_workday.stores or retail_insights.bronze.stores',
   rule_group                STRING         NOT NULL COMMENT 'HEADER (file, before load) | COLUMN | ROW | TABLE | RECONCILIATION',
-  rule_type                 STRING         NOT NULL COMMENT 'file_name_pattern | not_empty | header_match | header_order | not_null | unique | accepted_values | relationships | expression | row_count | row_count_change | freshness | source_to_stage | stage_to_source | sum_match | total_records',
+  rule_type                 STRING         NOT NULL COMMENT 'file_name_pattern | not_empty | header_match | header_order | not_null | unique | accepted_values | relationships | expression | row_count | row_count_change | freshness | source_to_stage | stage_to_source | sum_match | total_records | stage_to_bronze | latest_version | soft_deletes',
   column_name               STRING                  COMMENT 'Column(s) checked; comma-separated for a composite key (unique)',
   accepted_values           ARRAY<STRING>           COMMENT 'accepted_values: the allowed values (case-sensitive)',
   ref_table                 STRING                  COMMENT 'relationships: parent table, e.g. retail_insights.stage_workday.stores',
@@ -180,7 +184,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_rules (
 COMMENT 'Data-quality rules per stage table (written by the stage DDL scripts)';
 
 -- -------------------------------------------------------------
--- 9. dq_results: one row per rule, per checked file or run (written by the stage notebooks)
+-- 9. dq_results: one row per rule, per checked file or run (written by the stage and bronze notebooks)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_results (
   result_id                 STRING         NOT NULL COMMENT 'UUID of this result',
@@ -217,8 +221,8 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_logs (
   batch_id                  INT                     COMMENT '5-digit batch loaded in this run (null: nothing loaded)',
   object_name               STRING         NOT NULL,
   target_table              STRING         NOT NULL,
-  delta_column              STRING                  COMMENT 'Delta column used for the load (object_config.delta_column)',
-  files_checked             INT                     COMMENT 'Source files checked in this run',
+  delta_column              STRING                  COMMENT 'Delta column used for the load (object_config.delta_column of the layer)',
+  files_checked             INT                     COMMENT 'Stage: source files checked in this run; bronze: stage batches merged',
   rows_loaded               BIGINT                  COMMENT 'Rows inserted into stage in this run',
   rules_checked             INT                     COMMENT 'Results written to dq_results in this run',
   passed                    INT,

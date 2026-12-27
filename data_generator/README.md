@@ -49,10 +49,11 @@ A delivered file has **exactly the stage table's business columns** – same nam
 |---|---|
 | File name `<object>_<YYYYMMDD>.<ext>` | `raw/salesforce/customers_20260113.csv` |
 | Column names UPPER CASE | `customer_id` → `CUSTOMER_ID` |
+| `IS_DELETED` right before `SYSTEMMODIFIEDDATE` | `true` for a record deleted in the source, else `false` |
 | `SYSTEMMODIFIEDDATE` right before `LASTMODIFIEDDATE` | source change time / record last-modified time |
 | No LH columns | Stage adds `LH_*` |
 | No CDC columns, no `loyalty_tier` | `cdc_op`, `cdc_ts` stay inside the simulator |
-| Deleted records not delivered | deletes are handled in a later layer |
+| Deleted records delivered once | last known image, `IS_DELETED = true`, `LASTMODIFIEDDATE` = deletion time (bronze soft-deletes them) |
 
 The simulator keeps its internal columns (`updated_at`, `cdc_op`, …) so the generated history and the random seed
 are unchanged; the conversion happens only when a day is packaged (`build_delivery`).

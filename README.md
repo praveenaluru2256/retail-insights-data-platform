@@ -8,7 +8,7 @@ It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gol
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
 rows in metadata tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 4 – Landing → Stage** (4.1 stage design)
+> Status: **Phase 5 – Stage → Bronze** (MERGE with CDC; see [docs/bronze-layer.md](docs/bronze-layer.md))
 
 ---
 
@@ -40,7 +40,7 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
 |---|---|---|
 | Landing | `retail_insights.landing` | Raw source files (Volume `raw_files`), same files and folders as S3 |
 | Stage | `retail_insights.stage_<system>` (e.g. `stage_salesforce`) | One schema per system of record; one table per object with one delivery mode; LH columns + business columns as delivered |
-| Bronze | `retail_insights.bronze` | Raw data as Delta tables + ingestion metadata, CDC captured |
+| Bronze | `retail_insights.bronze_<system>` | One row per business key (latest version), MERGE with CDC from stage, soft deletes, md5 key / row hashes |
 | Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
 | Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
 | Metadata | `retail_insights.metadata` | Metadata framework tables |
@@ -123,8 +123,9 @@ Run order for a fresh environment (all files are safe to re-run):
 |---|---|---|
 | 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, layer schemas, 8 stage schemas, landing volume |
 | 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs |
-| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their STAGE state rows |
+| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects, one STAGE and one BRONZE row each + their state rows |
 | 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file + its data-quality rules – run each file on its own (10 files) |
+| 5 | `sql/bronze/bronze_<system>/<table>.sql` | one bronze table per file + its data-quality rules (10 files) |
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
@@ -197,26 +198,40 @@ All in Databricks:
 3. Check `metadata.object_state` (watermarks) and `metadata.batch_log`.
 4. The next `put_delivery_s3` first applies those archive/error moves to S3, then delivers the new day.
 
-### Step 8 – Daily job `daily_load` (Lakeflow Jobs)
-Steps 1–2 above run as one job, defined in [`jobs/daily_load.yml`](jobs/daily_load.yml):
+### Step 8 – Three separate jobs (Lakeflow Jobs)
+
+| Job | File | Tasks | Schedule (paused) |
+|---|---|---|---|
+| `landing_load` | [`jobs/landing_load.yml`](jobs/landing_load.yml) | `put_delivery_s3`: next day's files → S3 `raw/` + landing volume | 06:00 |
+| `stage_load` | [`jobs/stage_load.yml`](jobs/stage_load.yml) | 10 stage tables (landing volume → `stage_<system>.<table>`) | 06:30 |
+| `bronze_load` | [`jobs/bronze_load.yml`](jobs/bronze_load.yml) | 10 bronze tables (stage → `bronze_<system>.<table>`) | 07:30 |
+
+Stage and bronze tasks run parents before children:
 
 ```
-put_delivery_s3 ──► suppliers, stores, promotions, customers
+suppliers, stores, promotions, customers   first
 suppliers ──► products            customers + stores + promotions ──► orders
 stores + products ──► inventory   orders + products ──► order_items ──► returns (+ customers)
 orders ──► payments
 ```
 
-- **Create / update:** Jobs & Pipelines → `daily_load` → ⋮ → *Edit as YAML* → paste the file → Save.
-- **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch) and
+- **Create / update:** Jobs & Pipelines → the job (or *Create → Job*) → ⋮ → *Edit as YAML* → paste the file → Save.
+- **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch); stage also gets
   `run_date = {{job.start_time.iso_date}}` (archive folder date).
-- **Parents before children:** each table waits for the tables its `relationships` rules check; never more than
-  4 tasks at once (Free Edition limit: 5).
-- **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden
-  (the file is already archived); look at `metadata.dq_results`, fix, then *Repair run*.
-- **Schedule:** 06:30 America/Chicago, created **paused** – turn it on under *Schedules & Triggers*.
-- **Failure email** to the job owner. Compute: serverless, *Performance optimized* off (standard).
-- **Run order before the job runs:** pull the branch into the Databricks Git folder (the tasks run the notebooks from it).
+- **Compute:** serverless **performance optimized** (`performance_target: PERFORMANCE_OPTIMIZED`) for faster runs.
+  A SQL warehouse size does not change job speed (notebook tasks use serverless job compute), and Free Edition only
+  offers a 2X-Small warehouse.
+- **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden;
+  look at `metadata.dq_results`, fix, then *Repair run*.
+- **Schedules:** created **paused** – turn them on under *Schedules & Triggers*. Failure email to the job owner.
+- **Before a run:** pull the branch into the Databricks Git folder (the tasks run the notebooks from it).
+
+### Step 9 – Bronze layer
+`bronze_load` runs the 10 notebooks in `notebooks/bronze/bronze_<system>/`. Each reads its BRONZE row in
+`object_config` (stage table, bronze table, business key) and MERGEs the stage batches after its watermark
+(stage `LH_BATCH_ID` > last batch merged), oldest first, into `bronze_<system>.<table>`: one row per business key,
+`LH_ROW_ID`, `LH_KEY_HASH` (md5 of the key), `LH_ROW_HASH` (md5 of the business columns), `LH_OPERATION_CHANGE` =
+INSERT / UPDATE / DELETE, soft deletes, then 9 data-quality checks. Details: [docs/bronze-layer.md](docs/bronze-layer.md).
 
 ### Local development
 ```bash
@@ -245,9 +260,9 @@ pip install -r requirements-dev.txt
 | 4.3 | Landing → Stage load (FULL / INCREMENTAL / CDC) | Done |
 | 4.4 | Daily deliveries, archive, reruns and recovery | Done |
 | 4.5 | Stage data quality + reconciliation (`dq_rules`, `dq_results`, `tests/`) | Done |
-| 4.6+ | Stage → Bronze: full, incremental, CDC | Planned |
-| 5 | Silver: cleansing, data quality, business rules | Planned |
-| 6 | Gold: dimensional model, SCD1/SCD2, aggregates | Planned |
-| 7 | Orchestration: Databricks Workflows, retries, notifications | Landing + Stage done (`daily_load`) |
+| 5 | Stage → Bronze: MERGE with CDC per stage batch, soft deletes, LH flags and hashes, `bronze_load` job | Done |
+| 6 | Silver: cleansing, SCD Type 1 / Type 2, self-healing (retry failed records) | Planned |
+| 7 | Gold: facts, dimensions, views and aggregates | Planned |
+| 7 | Orchestration: Databricks Workflows, retries, notifications | `landing_load`, `stage_load`, `bronze_load` done |
 | 8 | Power BI semantic model and dashboards | Planned |
 | 9 | Design document and portfolio write-up | Planned |

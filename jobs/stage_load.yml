@@ -1,13 +1,12 @@
 # =============================================================
-# Lakeflow Job: daily_load   (deliver one day -> load the 10 stage tables)
+# Lakeflow Job: stage_load   (landing volume -> the 10 stage tables, incremental, with data-quality checks)
 #
 # How to create / update it (no CLI needed):
-#   Jobs & Pipelines -> Create -> Job -> ⋮ (top right) -> Edit as YAML
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
 #   -> replace everything with this file -> Save.
 #   Later changes: edit this file in Git, then paste it again the same way.
 #
-#   put_delivery_s3   first
-#   stage_suppliers, stage_stores, stage_promotions, stage_customers   after put_delivery_s3
+#   stage_suppliers, stage_stores, stage_promotions, stage_customers   first
 #   stage_products      after suppliers
 #   stage_orders        after customers, stores, promotions
 #   stage_inventory     after stores, products
@@ -15,30 +14,31 @@
 #   stage_payments      after orders
 #   stage_returns       after order_items, customers
 #
+# * Each table loads the files waiting in the landing volume, only rows with epoch ms(delta column) >
+#   object_state.watermark (object_config STAGE row), then archives them. Runs at 06:30, after landing_load (06:00).
 # * Each stage table runs after the tables its data-quality relationships rules check (metadata.dq_rules),
 #   so a child row is never checked before its parent's file of the same day is loaded.
 # * Free Edition runs at most 5 job tasks at the same time per account; this graph never has more than 4.
-# * Job parameter run_id = {{job.run_id}} is passed to every notebook, so all 10 tables of one run share
-#   one 5-digit batch (metadata.batch_log). run_date = the job's start date (archive/ folder + LH_LOAD_DATE).
-# * Notebooks run from the Databricks Git folder (pull the branch you want first).
-# * No automatic retries: a failed stage task (e.g. an ERROR data-quality rule) is looked at, fixed and
-#   re-run with Repair run; a blind retry would find its file already archived and end green.
-#   max_retries: 0 alone is not enough on serverless: auto-optimization retries anyway (and the Jobs editor
-#   drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * Job parameter run_id = {{job.run_id}}: all 10 tables of one run share one 5-digit batch (metadata.batch_log).
+#   run_date = the job's start date (archive/ folder + LH_LOAD_DATE).
+# * A failed stage task (e.g. an ERROR data-quality rule) is looked at, fixed and re-run with Repair run; a blind
+#   retry would find its file already archived and end green.
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
 # * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
-# * Adding a table later: copy one stage_... task block, change task_key and notebook_path, set depends_on
-#   to its parent tables.
+# * Notebooks run from the Databricks Git folder (pull the branch you want first).
 # =============================================================
 resources:
   jobs:
-    daily_load:
-      name: daily_load
+    stage_load:
+      name: stage_load
       description: >-
-        Deliver the next simulated source day to S3 + the landing volume (put_delivery_s3), then load the
-        10 stage tables incrementally (delta column from object_config > epoch watermark) with data-quality checks,
-        parents before children.
+        Load the files waiting in the landing volume into the 10 stage tables incrementally (delta column > epoch watermark, object_config STAGE rows) with data-quality checks, parents before children.
       max_concurrent_runs: 1
-      performance_target: STANDARD       # Free Edition: standard serverless uses less of the daily quota
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
       queue:
         enabled: true
       timeout_seconds: 7200
@@ -56,45 +56,27 @@ resources:
           - alurupraveen2000@gmail.com
       tags:
         project: retail-insights
-        layer: landing-stage
+        layer: stage
       tasks:
-        # ---------------------------------------------------------------- landing
-        - task_key: put_delivery_s3
-          notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/landing/put_delivery_s3
-          timeout_seconds: 1800
-          max_retries: 0                   # a refused delivery (files still waiting) fails the same way again
-          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
-
-        # ---------------------------------------------------------------- stage: a table runs after the tables
-        # its relationships rules point to (parents loaded first), e.g. order_items after orders and products
         - task_key: stage_suppliers
-          depends_on:
-            - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_sap_ariba/suppliers
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_stores
-          depends_on:
-            - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_workday/stores
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_promotions
-          depends_on:
-            - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce_mc/promotions
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: stage_customers
-          depends_on:
-            - task_key: put_delivery_s3
           notebook_task:
             notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/stage/stage_salesforce/customers
           max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
