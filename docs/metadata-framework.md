@@ -37,13 +37,14 @@ informational (not enforced by Delta); the framework guarantees them.
 |---|---|---|
 | `object_id` | `5` | surrogate id of the object, the same in every layer (PK with `layer`) |
 | `object_name` | `customers` | file prefix and table name |
-| `layer` | `STAGE` / `BRONZE` | layer this row configures: STAGE / BRONZE (SILVER / GOLD later) |
+| `layer` | `STAGE` / `BRONZE` | layer this row configures: STAGE / BRONZE / SILVER / GOLD (gold tables have object_id 101+) |
 | `source_system` | `SALESFORCE` | system of record → `LH_SOURCE_SYSTEM`, schemas `stage_salesforce` / `bronze_salesforce`, folder `raw/salesforce/` |
 | `source_format` | `csv` / `delta` | what the layer reads: csv / json / parquet files (STAGE), a delta table (BRONZE) |
 | `source_location` | `raw/salesforce` / `retail_insights.stage_salesforce.customers` | where the layer reads from: landing folder (STAGE), stage table (BRONZE) |
 | `target_table` | `retail_insights.stage_salesforce.customers` / `retail_insights.bronze_salesforce.customers` | table the layer writes |
-| `business_key` | `CUSTOMER_ID` | key column(s), comma-separated (inventory: `STORE_ID,PRODUCT_ID`) – bronze MERGE key |
-| `delta_column` | `SYSTEMMODIFIEDDATE` / `LH_BATCH_ID` | column compared with `object_state.watermark`: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = stage `LH_BATCH_ID` (batch id) |
+| `business_key` | `CUSTOMER_ID` | key column(s), comma-separated (inventory: `STORE_ID,PRODUCT_ID`) – MERGE key |
+| `scd_type` | `2` | SILVER and GOLD dimensions: 2 = history (new version per change), 1 = latest value; NULL otherwise |
+| `delta_column` | `SYSTEMMODIFIEDDATE` / `LH_BATCH_ID` | column compared with `object_state.watermark`: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = stage `LH_BATCH_ID` (batch id), SILVER = `_commit_version` (bronze Delta commit version, Change Data Feed), GOLD = silver `LH_BATCH_ID` |
 | `is_active` | `true` | only active rows are processed |
 | `updated_at` | | last change of the row (config or last execution) |
 | `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
@@ -60,9 +61,9 @@ Derived in code, not stored: file name `<object_name>_<YYYYMMDD>.<source_format>
 |---|---|---|
 | `object_id` | `5` | FK to object_config (`object_id`, `layer`); PK with `layer` |
 | `object_name` | `customers` | same as object_config, for readability |
-| `layer` | `STAGE` | layer the watermark belongs to: STAGE, BRONZE (SILVER / GOLD later) |
+| `layer` | `STAGE` | layer the watermark belongs to: STAGE, BRONZE, SILVER, GOLD |
 | `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column, BRONZE: `LH_BATCH_ID`) – a load stops if `object_config.delta_column` no longer matches |
-| `watermark` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC) – read it with `timestamp_millis(watermark)`; BRONZE: the last stage `LH_BATCH_ID` merged (e.g. `10022`). The next load reads only rows above it (0 = everything) |
+| `watermark` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC) – read it with `timestamp_millis(watermark)`; BRONZE: the last stage `LH_BATCH_ID` merged (e.g. `10022`); SILVER: the last bronze commit version read from its Change Data Feed (e.g. `14`). The next load reads only rows above it (0 = everything) |
 | `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
 | `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
 | `last_success_at` | | when the last successful load finished |
@@ -128,3 +129,11 @@ Databricks Workflows email notifications on task failure (Phase 7).
 One row per pipeline run: `batch_id` (5 digits, 10001 upward, = `LH_BATCH_ID`), `run_id`, `job_id`,
 `task_key`, `executed_by`, `created_at`. `dq_results.batch_id` and `dq_logs.batch_id` link checks to their batch.
 Allocated by `framework.batch.allocate_batch()`; idempotent per run, never reused.
+
+### silver_quarantine – silver rows waiting to load (self-healing)
+
+One open entry per object and key: `quarantine_id`, `object_name`, `target_table`, `business_key`, `LH_KEY_HASH`,
+`bronze_batch_id`, `bronze_row_id`, `reasons` (e.g. `missing parent: orders.ORDER_ID = O0123`), `record` (the bronze
+row as JSON), `status` (OPEN → RESOLVED, or EXHAUSTED after 3 tries – still retried), `attempts`, `first_seen_dts`,
+`last_attempt_dts`, `resolved_dts`, `last_run_id`, `resolved_run_id`, `resolved_batch_id`. Every silver run retries
+the entries that are not RESOLVED before it loads the new bronze commits (Change Data Feed). See [silver-layer.md](silver-layer.md).
