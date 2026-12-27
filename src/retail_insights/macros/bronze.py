@@ -53,7 +53,7 @@ INACTIVE_VALUES = ("FALSE", "0", "N", "NO")  # business IS_ACTIVE values that me
 LH_BRONZE_COLUMNS: list[tuple[str, str, str]] = [
     ("LH_ROW_ID", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; given when the key is first "
                             "inserted and kept on every update"),
-    ("LH_KEY_HASH", "STRING", "MD5 of the business key value(s) joined with | (e.g. md5('C000123'))"),
+    ("LH_KEY_HASH", "STRING", "MD5 of the business key value(s) joined with | (customers: md5 of the CUSTOMER_ID value)"),
     ("LH_ROW_HASH", "STRING", "MD5 of all business columns joined with || : changes when any business value changes"),
     ("LH_BATCH_ID", "INT", "5-digit batch of the bronze run that last changed the row (metadata.batch_log)"),
     ("LH_STAGE_BATCH_ID", "INT", "Stage LH_BATCH_ID of the version held"),

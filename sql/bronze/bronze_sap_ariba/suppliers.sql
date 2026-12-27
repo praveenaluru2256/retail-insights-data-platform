@@ -15,7 +15,7 @@
 
 CREATE TABLE IF NOT EXISTS retail_insights.bronze_sap_ariba.suppliers (
   `LH_ROW_ID` BIGINT NOT NULL COMMENT 'Record sequence number 1, 2, 3 ... unique within the table; given when the key is first inserted and kept on every update',
-  `LH_KEY_HASH` STRING NOT NULL COMMENT 'MD5 of the business key value(s) joined with | (e.g. md5(''C000123''))',
+  `LH_KEY_HASH` STRING NOT NULL COMMENT 'MD5 of the business key value(s) joined with | (customers: md5 of the CUSTOMER_ID value)',
   `LH_ROW_HASH` STRING NOT NULL COMMENT 'MD5 of all business columns joined with || : changes when any business value changes',
   `LH_BATCH_ID` INT COMMENT '5-digit batch of the bronze run that last changed the row (metadata.batch_log)',
   `LH_STAGE_BATCH_ID` INT COMMENT 'Stage LH_BATCH_ID of the version held',
@@ -72,10 +72,10 @@ USING (
     ('bronze.suppliers.unique.LH_ROW_ID', 'COLUMN', 'unique', 'LH_ROW_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per LH_ROW_ID (record sequence)'),
     ('bronze.suppliers.accepted_values.LH_OPERATION_CHANGE', 'COLUMN', 'accepted_values', 'LH_OPERATION_CHANGE', array('INSERT', 'UPDATE', 'DELETE'), NULL, NULL, NULL, NULL, 'ERROR', 'LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE'),
     ('bronze.suppliers.expression.flags_consistent', 'ROW', 'expression', NULL, NULL, NULL, NULL, '(NOT LH_IS_DELETED OR (NOT LH_IS_ACTIVE AND LH_DELETED_DTS IS NOT NULL)) AND (LH_IS_DELETED OR LH_DELETED_DTS IS NULL) AND LH_IS_CURRENT', NULL, 'ERROR', 'flags agree: a deleted row is not active and has LH_DELETED_DTS; LH_IS_CURRENT is true'),
-    ('bronze.suppliers.expression.key_hash', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_KEY_HASH = md5(concat_ws(''|'', SUPPLIER_ID))', NULL, 'ERROR', 'LH_KEY_HASH is the md5 of SUPPLIER_ID'),
+    ('bronze.suppliers.expression.key_hash', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_KEY_HASH = md5(concat_ws(chr(124), SUPPLIER_ID))', NULL, 'ERROR', 'LH_KEY_HASH is the md5 of SUPPLIER_ID'),
     ('bronze.suppliers.stage_to_bronze', 'RECONCILIATION', 'stage_to_bronze', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'bronze rows = distinct business keys in the stage batches merged (LH_BATCH_ID <= the bronze watermark)'),
     ('bronze.suppliers.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every key holds the newest stage version (same LH_ROW_HASH as the latest stage row)'),
-    ('bronze.suppliers.soft_deletes', 'RECONCILIATION', 'soft_deletes', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LH_IS_DELETED = the latest stage version''s LH_DELETE_FLAG for every key')
+    ('bronze.suppliers.soft_deletes', 'RECONCILIATION', 'soft_deletes', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LH_IS_DELETED = LH_DELETE_FLAG of the latest stage version for every key')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
 ) AS s
 ON t.rule_id = s.rule_id
