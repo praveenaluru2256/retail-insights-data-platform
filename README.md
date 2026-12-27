@@ -130,7 +130,8 @@ An **existing** workspace (created before Dec 27, 2026) runs `sql/metadata/03_up
 it renames `error_log` → `execution_error` and `notification_log` → `error_notification`, adds
 the watermark column to `object_state` and creates `dq_logs`; then `sql/metadata/04_slim_object_config_execution_log.sql`
 (object_config and execution_log down to their current columns), then
-`sql/metadata/05_rename_object_state_columns.sql` (meaningful object_config / object_state column names).
+`sql/metadata/05_rename_object_state_columns.sql` (meaningful object_config / object_state column names), then
+`sql/metadata/06_delta_column_watermark_ms.sql` (`delta_column`, watermark in milliseconds).
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
@@ -178,9 +179,9 @@ archive_file(cfg, SOURCE_PATH, archive_rel)                             # 3. mov
 ```
 
 `get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it takes the table's
-delta column from `metadata.object_config.watermark_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
-table), reads the watermark from `metadata.object_state.watermark_epoch`, adds the LH columns, keeps only rows
-whose delta column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
+delta column from `metadata.object_config.delta_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
+table), reads the watermark from `metadata.object_state.watermark`, adds the LH columns, keeps only rows
+whose delta column (epoch milliseconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
 new watermark and its column (`watermark_column`). A failure writes `metadata.execution_error`; a failed task
 writes one `metadata.error_notification` row (the job's on-failure email delivers it). See [`docs/stage-layer.md`](docs/stage-layer.md).
 

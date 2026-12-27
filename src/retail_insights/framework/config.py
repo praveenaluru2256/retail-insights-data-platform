@@ -61,7 +61,7 @@ LAST_EXECUTION_STATUSES = ("SUCCESS", "FAILED", "ERROR", "RELOAD")
 class ObjectConfig:
     """One row of metadata.object_config (one row per source object).
 
-    Columns of the table: object_id, object_name, source_system, source_format, watermark_column, is_active,
+    Columns of the table: object_id, object_name, source_system, source_format, delta_column, is_active,
     updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults
     (they used to be columns and are still read by the older discovery / bronze helpers).
     """
@@ -71,7 +71,7 @@ class ObjectConfig:
     object_name: str
     source_system: str
     source_format: str
-    watermark_column: str | None = None          # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
+    delta_column: str | None = None              # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
     last_run_id: str | None = None               # job run id of the last execution of the object

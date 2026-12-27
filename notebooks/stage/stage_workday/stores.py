@@ -10,7 +10,7 @@
 # MAGIC |---|---|
 # MAGIC | 0. Header checks | file name, not empty, columns = the table's columns (`tests/schema`) – a bad file goes to `error/` |
 # MAGIC | 1. Read source | each waiting file `raw/workday/stores_<YYYYMMDD>.csv` (oldest first) – columns = the table's business columns |
-# MAGIC | 2. Load | `get_increment_stage`: rows with delta column (`object_config.watermark_column`: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, as epoch) > watermark → insert into stage; new watermark → `object_state` |
+# MAGIC | 2. Load | `get_increment_stage`: rows with delta column (`object_config.delta_column`: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, as epoch ms) > watermark → insert into stage; new watermark → `object_state` |
 # MAGIC | 3. Archive | the file moves to `archive/workday/YYYY/MM/DD/` |
 # MAGIC | 4. Reconcile | source → stage, stage → source, sums per file (`tests/validation`) |
 # MAGIC | 5. Data quality | not_null, unique, accepted_values, relationships, row and table rules on the rows loaded, total records |
@@ -60,7 +60,7 @@ cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments"
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
 RUN_DATE = dt.date.fromisoformat(dbutils.widgets.get("run_date") or dt.date.today().isoformat())
 OBJ = get_object(spark, cfg, OBJECT_NAME)
-DELTA_COLUMN = delta_column_of(OBJ)      # object_config.watermark_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE
+DELTA_COLUMN = delta_column_of(OBJ)      # object_config.delta_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE
 RELOAD = OBJ.wants_reload               # object_config.last_execution_status = RELOAD (set by hand)
 waiting = sorted({p for pattern in SOURCE_FILES for p in glob.glob(f"{cfg.landing_root}/{pattern}")},
                  key=lambda p: (os.path.basename(p) != f"{OBJECT_NAME}.csv", p))   # undated first, then by date

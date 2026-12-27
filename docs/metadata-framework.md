@@ -18,7 +18,7 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 | Table | Grain | Purpose |
 |---|---|---|
 | `object_config` | one row per source object | what to load (system, format, delta column, active) + its last execution (run, layer, status) |
-| `object_state` | one row per source object | stage watermark as epoch seconds (`watermark_epoch`), the delta column it came from (`watermark_column`), and load progress |
+| `object_state` | one row per source object | stage watermark in epoch milliseconds (`watermark`), the delta column it came from (`watermark_column`), and load progress |
 | `execution_log` | one row per object × layer × file | audit trail: status, start / end, rows inserted / updated / deleted |
 | `execution_error` | one row per error | file validation (rejected file), data quality (failed ERROR rule) and runtime (load exception) errors |
 | `error_notification` | one row per failed task | the alert raised, to whom, and its status (`LOGGED`; the job's on-failure email delivers it) |
@@ -39,7 +39,7 @@ informational (not enforced by Delta); the framework guarantees them.
 | `object_name` | `customers` | file prefix and stage table name |
 | `source_system` | `SALESFORCE` | system of record → `LH_SOURCE_SYSTEM`, schema `stage_salesforce`, folder `raw/salesforce/` |
 | `source_format` | `csv` | csv / json / parquet |
-| `watermark_column` | `SYSTEMMODIFIEDDATE` | stage delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE |
+| `delta_column` | `SYSTEMMODIFIEDDATE` | stage delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE |
 | `is_active` | `true` | only active objects are processed |
 | `updated_at` | | last change of the row (config or last execution) |
 | `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
@@ -56,9 +56,8 @@ Derived in code, not stored: stage table `stage_<lower(source_system)>.<object_n
 |---|---|---|
 | `object_id` | `5` | FK to object_config (PK) |
 | `object_name` | `customers` | same as object_config, for readability |
-| `watermark_column` | `SYSTEMMODIFIEDDATE` | delta column the watermark was taken from (a load stops if `object_config.watermark_column` no longer matches) |
-| `watermark_epoch` | `1768939644` | highest delta column value in stage, epoch seconds (UTC); the next load reads only rows above it (0 = everything) |
-| `watermark_ts` | `2026-01-20 20:07:24` | `watermark_epoch` as a timestamp, for reading |
+| `watermark_column` | `SYSTEMMODIFIEDDATE` | delta column the watermark was taken from (a load stops if `object_config.delta_column` no longer matches) |
+| `watermark` | `1769035764000` | highest delta column value in stage, epoch **milliseconds** (UTC); the next load reads only rows above it (0 = everything). Read it with `timestamp_millis(watermark)` |
 | `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
 | `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
 | `last_success_at` | | when the last successful load finished |

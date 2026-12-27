@@ -38,11 +38,11 @@ def _delta_col(df: "DataFrame", delta_column: str) -> str | None:
 def new_source_rows(df: "DataFrame", delta_column: str, watermark: int) -> "DataFrame":
     """The rows of the source file get_increment_stage should have inserted."""
     from pyspark.sql import functions as F
-    from retail_insights.framework.stage_load import epoch_seconds
+    from retail_insights.framework.stage_load import epoch_millis
     col = _delta_col(df, delta_column)
     if col is None:
         return df
-    epoch = epoch_seconds(col)
+    epoch = epoch_millis(col)
     return df.where(epoch.isNull() | (epoch > F.lit(watermark)))
 
 

@@ -15,7 +15,7 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
 | 4.5 | Stage validation, docs, PR | Planned |
-| 4.4c | Delta column watermark: `LASTMODIFIEDDATE` > `watermark_epoch` | Done |
+| 4.4c | Delta column watermark: `LASTMODIFIEDDATE` > `watermark` (epoch ms) | Done |
 | 4.4d | One notebook per table: read → `get_increment_stage` (delta column > watermark) → archive; no S3 in Stage | Done |
 | 4.6+ | Stage → Bronze | Planned |
 
@@ -39,12 +39,12 @@ Every table notebook does three steps:
 
 `get_increment_stage`:
 
-1. **Watermark** = `object_state.watermark_epoch` (0 when the stage table is empty).
+1. **Watermark** = `object_state.watermark`, epoch milliseconds (0 when the stage table is empty).
 2. **Stage rows** = source columns UPPER CASE (`updated_at` → `LASTMODIFIEDDATE`, `SYSTEMMODIFIEDDATE`, excluded
    columns dropped) + the 11 LH columns.
-3. **Filter** = `WHERE unix_timestamp(LASTMODIFIEDDATE) > watermark`.
+3. **Filter** = `WHERE unix_millis(LASTMODIFIEDDATE) > watermark`.
 4. **Insert** = `writeTo(target).append()` under a 5-digit batch id (allocated only when there are new rows).
-5. **Update** = `object_state.watermark_epoch` = max delta column loaded; one `execution_log` row
+5. **Update** = `object_state.watermark` = max delta column loaded (ms); one `execution_log` row
    (`rows_read`, `rows_inserted`, `rows_filtered`, `watermark_epoch_before/after`).
 
 Each notebook runs on its own; a run of one table gets its own run id and batch. (A Workflows job can later run
@@ -247,11 +247,11 @@ per-table notebook above.)*
 | `LH_LOADED_DTS` | `current_timestamp()` |
 
 5. **Delta column filter** (see the next section): only rows with
-   `epoch(LASTMODIFIEDDATE) > object_state.watermark_epoch` are kept.
+   `epoch ms(LASTMODIFIEDDATE) > object_state.watermark` are kept.
 6. New rows are **appended** under the run's batch id; earlier batches stay. An empty stage
    table (new or rebuilt) is loaded from every valid file. `reload_all` rebuilds explicitly.
 7. One `execution_log` row per file (status, start / end, `rows_inserted`, `rows_deleted` = rows the source flagged
-   deleted). `object_state.watermark_epoch` is set to the new value; the file's rows read / new / in stage are in
+   deleted). `object_state.watermark` is set to the new value; the file's rows read / new / in stage are in
    `dq_results` (`source_to_stage`).
 8. A file that fails after retries stops that object's later files (no out-of-order deliveries);
    other objects carry on and the notebook fails at the end.
@@ -280,16 +280,15 @@ Every stage table is incremental on two levels:
 
 ```sql
 SELECT * FROM <file as stage layout>
-WHERE unix_timestamp(try_cast(<delta column> AS TIMESTAMP)) > <object_state.watermark_epoch>
---    <delta column> = object_config.watermark_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
+WHERE unix_millis(try_cast(<delta column> AS TIMESTAMP)) > <object_state.watermark>
+--    <delta column> = object_config.delta_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
 ```
 
 | Setting | Where | Value |
 |---|---|---|
-| Delta column | `object_config.watermark_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table (customers: SYSTEMMODIFIEDDATE; the other 9: LASTMODIFIEDDATE). The stage notebook reads it; nothing is hard-coded |
-| Watermark | `object_state.watermark_epoch` | epoch **seconds** (UTC) of the max delta column loaded |
-| Watermark column | `object_state.watermark_column` | the delta column the epoch came from |
-| Readable copy | `object_state.watermark_ts` | `timestamp_seconds(watermark_epoch)` |
+| Delta column | `object_config.delta_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table (customers: SYSTEMMODIFIEDDATE; the other 9: LASTMODIFIEDDATE). The stage notebook reads it; nothing is hard-coded |
+| Watermark | `object_state.watermark` | epoch **milliseconds** (UTC) of the max delta column loaded, e.g. `1798388994000`; read it with `timestamp_millis(watermark)` |
+| Watermark column | `object_state.watermark_column` | the delta column the watermark came from |
 | Per file | `dq_results` (`source_to_stage`: source rows newer than the watermark vs stage rows) | rows loaded per file |
 
 Rules:
@@ -298,25 +297,25 @@ Rules:
 * `>` not `>=`: a row whose delta column equals the watermark was already loaded.
 * Empty delta column → the row is kept (it cannot be compared).
 * Empty or rebuilt table (`reload_all`, layout change) → watermark starts at **0**, so the archive replays fully.
-* First run after this change (`watermark_epoch` still NULL) → the stage table's own max delta column.
-* `object_config.watermark_column` must be `SYSTEMMODIFIEDDATE` or `LASTMODIFIEDDATE`; anything else stops the load.
+* No watermark yet (`watermark` NULL) → the stage table's own max delta column.
+* `object_config.delta_column` must be `SYSTEMMODIFIEDDATE` or `LASTMODIFIEDDATE`; anything else stops the load.
 * A file whose rows are all at or below the watermark (e.g. the same day delivered twice) loads **0 rows**:
   it is archived and logged (`rows_inserted = 0`) but does not create a batch.
 
 ### Changing the delta column of a table
 
 `SYSTEMMODIFIEDDATE` is never later than `LASTMODIFIEDDATE`, so a watermark taken from one column cannot be compared
-with the other: rows could be skipped. When `object_config.watermark_column` no longer matches
+with the other: rows could be skipped. When `object_config.delta_column` no longer matches
 `object_state.watermark_column`, the load **stops** before reading any rows and prints the reset to run:
 
 ```sql
 -- 1. choose the new delta column (also change it in sql/metadata/02_seed_object_config.sql)
-UPDATE retail_insights.metadata.object_config SET watermark_column = 'SYSTEMMODIFIEDDATE', updated_at = current_timestamp()
+UPDATE retail_insights.metadata.object_config SET delta_column = 'SYSTEMMODIFIEDDATE', updated_at = current_timestamp()
 WHERE object_name = 'customers';
 -- 2. take the watermark from that column, from what the stage table already holds
 UPDATE retail_insights.metadata.object_state s
 SET watermark_column = 'SYSTEMMODIFIEDDATE',
-    watermark_epoch  = (SELECT max(unix_timestamp(try_to_timestamp(SYSTEMMODIFIEDDATE)))
+    watermark        = (SELECT max(unix_millis(try_cast(SYSTEMMODIFIEDDATE AS TIMESTAMP)))
                              FROM retail_insights.stage_salesforce.customers)
 WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
 -- 3. re-run the table's task (Repair run)
@@ -325,8 +324,8 @@ WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_confi
 Check:
 
 ```sql
-SELECT c.object_name, c.watermark_column, s.watermark_column, s.watermark_epoch,
-       s.watermark_ts
+SELECT c.object_name, c.delta_column, s.watermark_column, s.watermark,
+       timestamp_millis(s.watermark) AS watermark_as_ts
 FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
 ORDER BY c.object_id;
 
@@ -356,7 +355,7 @@ After each run the stage notebook writes `object_config.last_layer = 'STAGE'`, `
 UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'stores';
 ```
 
-The next run (job or notebook) empties the stage table (`TRUNCATE`), sets `object_state.watermark_epoch = 0`,
+The next run (job or notebook) empties the stage table (`TRUNCATE`), sets `object_state.watermark = 0`,
 loads every archived file of the object in delivery order (older undated files first, then by the date in the
 name) and then any waiting files, all under the run's batch id. Files stay in `archive/`; `LH_SOURCE_FILE_PATH` is
 the same as before. The status then becomes SUCCESS, FAILED or ERROR. Data-quality rules run on the reloaded rows,
@@ -401,7 +400,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in ste
 |---|---|---|
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
-| `watermark_column 'X' is not a column of ...` | `object_config.watermark_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
+| `watermark_column 'X' is not a column of ...` | `object_config.delta_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
 | A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected – those rows are already in stage |
 | `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Deliver with `notebooks/landing/put_delivery_s3` (writes S3 and the volume) |
 | `Not delivered - files of an earlier delivery are still waiting in raw/` | The previous day is not loaded yet | Run the stage notebooks first, or `overwrite = true` |
