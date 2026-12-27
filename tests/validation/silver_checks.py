@@ -9,7 +9,8 @@ of sql/silver/silver_<system>/<table>.sql:
     accepted_values   LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE
     expression        SCD columns agree (current = open-ended, history = closed) and the table's reject rules hold
                       for every row that is not deleted; some business flags as WARN (e.g. refund > line total)
-    bronze_to_silver  every bronze key loaded up to the watermark is in silver or waits in the quarantine
+    bronze_to_silver  every bronze key of the bronze version at the watermark (Delta time travel) is in silver or
+                      waits in the quarantine
     latest_version    every current silver row holds the latest bronze version of its key (keys that wait in the
                       quarantine with a newer version are left out)
     quarantine        rows still in metadata.silver_quarantine (OPEN / EXHAUSTED) - WARN: they heal by themselves
@@ -29,11 +30,22 @@ GENERIC = ("not_null", "unique", "accepted_values", "expression")
 
 
 def run(dq: "DQRun", *, bronze_table: str, business_key: list[str], watermark: int, quarantine_table: str) -> None:
-    """Record every SILVER rule of the table in dq (dq.results). watermark = the last bronze LH_BATCH_ID loaded."""
+    """Record every SILVER rule of the table in dq (dq.results). watermark = the last bronze commit version loaded."""
     silver = dq.read_table(dq.target_table)
     for rule in dq.rules:
         dq._run(rule, lambda rule=rule: _check(rule, dq, silver, bronze_table, business_key, watermark,
                                                 quarantine_table), batch_id=dq.batch_id)
+
+
+def bronze_as_of(dq: "DQRun", bronze_table: str, version: int):
+    """Bronze as silver last read it: the table at the watermark version (time travel). When that version can no
+    longer be read (VACUUM), the current table is used - a key changed since then shows up as behind."""
+    try:
+        snap = dq.spark.read.option("versionAsOf", int(version)).table(bronze_table)
+        snap.limit(1).collect()
+        return snap
+    except Exception:  # noqa: BLE001 - old version gone (or a test view): fall back to the current table
+        return dq.read_table(bronze_table)
 
 
 def _waiting(dq: "DQRun", quarantine_table: str):
@@ -60,7 +72,7 @@ def _check(rule: Rule, dq: "DQRun", silver, bronze_table: str, business_key: lis
                              actual=f"{n} duplicated", sample=sample,
                              message=f"{n} key(s) with more than one current row" if n else
                              f"{total} current rows, one per {' + '.join(cols)} ({silver.count()} rows with history)")
-    bronze = dq.read_table(bronze_table).where(F.col("LH_BATCH_ID") <= F.lit(watermark))
+    bronze = bronze_as_of(dq, bronze_table, watermark)
     waiting = _waiting(dq, quarantine_table)
     if t == "bronze_to_silver":
         keys = bronze.select("LH_KEY_HASH").distinct()
@@ -70,7 +82,7 @@ def _check(rule: Rule, dq: "DQRun", silver, bronze_table: str, business_key: lis
         n_wait = waiting.select("LH_KEY_HASH").distinct().count()
         return Outcome.check(n == 0, checked=total, failed=n, expected="0 lost keys", actual=f"{n} lost",
                              message=f"{n} bronze key(s) neither in silver nor in the quarantine" if n else
-                             f"{total} bronze keys up to batch {watermark}: {current.count()} current in silver, "
+                             f"{total} bronze keys at version {watermark}: {current.count()} current in silver, "
                              f"{n_wait} waiting in the quarantine")
     if t == "latest_version":
         newer_waiting = waiting.select("LH_KEY_HASH")

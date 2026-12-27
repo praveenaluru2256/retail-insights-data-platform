@@ -4,9 +4,11 @@ Silver turns bronze (latest version per key, every value a STRING) into **typed,
 history**: one schema per source system, `silver_<system>.<table>`, like stage and bronze.
 
 ```
-bronze_<system>.<table>   (one row per key, STRING columns, LH_BATCH_ID = bronze batch that changed it)
-        │  1. retry metadata.silver_quarantine (self-healing, record level)
-        │  2. bronze rows with LH_BATCH_ID > object_state.watermark (layer SILVER), batch by batch
+bronze_<system>.<table>   (one row per key, STRING columns, Change Data Feed on)
+        │  1. Change Data Feed: commits with _commit_version > object_state.watermark (layer SILVER)
+        │     insert / update_postimage rows only, one row per key and commit
+        │  2. retry metadata.silver_quarantine (self-healing, record level)
+        │  3. load commit by commit; watermark = the commit version
         ▼  types → cleaning → business columns → validation → SCD1 / SCD2 MERGE  (bad rows → quarantine)
 silver_<system>.<table>   (LH columns + typed business columns + business columns added by silver)
 ```
@@ -15,7 +17,7 @@ silver_<system>.<table>   (LH columns + typed business columns + business column
 
 `metadata.object_config`, layer SILVER (one row per object): `source_location` = the bronze table,
 `target_table` = the silver table, `business_key`, `scd_type` (2 = history, 1 = latest value),
-`delta_column = LH_BATCH_ID` (bronze batch). The **business logic** of each table is the `SPEC` in its notebook
+`delta_column = _commit_version` (bronze Delta commit version). The **business logic** of each table is the `SPEC` in its notebook
 (`notebooks/silver/silver_<system>/<table>.py`):
 
 | Part | What it says |
@@ -54,9 +56,28 @@ order is not: a rejected promotion (e.g. PR005, end date before start date) woul
 that used it. Gold links such orders to the unknown promotion (-1) and fixes the link once the promotion loads.
 Silver keeps only deterministic columns (no age or "days since" – those depend on today and live in the gold views).
 
+## Reading bronze: Change Data Feed (CDF)
+
+Every bronze table is created with `delta.enableChangeDataFeed = true` (its DDL), so Delta records the rows each
+commit changed. Silver reads only those rows instead of comparing batch ids:
+
+```python
+spark.read.option("readChangeFeed", "true").option("startingVersion", watermark + 1) \
+          .option("endingVersion", latest).table(bronze_table)
+```
+
+| Step | What happens |
+|---|---|
+| Range | from the last bronze commit version loaded (`object_state.watermark`, layer SILVER) + 1 to the latest bronze version (`DESCRIBE HISTORY`); from version 0 when the silver table and its quarantine are empty (first load, RELOAD) |
+| Rows | `insert` and `update_postimage` only: pre-images are skipped; bronze deletes are soft, so a delete arrives as an update with `LH_IS_DELETED = true` |
+| No duplicates | one row per key and commit (latest `LH_DELTA_MS`, then highest `LH_ROW_ID`); commits load one at a time in order (SCD2 keeps a version per bronze commit); a key is never in the quarantine retry and in a new commit at the same time; MERGE by `LH_KEY_HASH` with `LH_ROW_HASH` change detection, so re-reading a commit (e.g. after a failure before the watermark moved) adds no row or version. DQ rules check one current row per key and one row per key + version |
+| Watermark | the commit version after each commit; then the latest bronze version, so commits without rows (OPTIMIZE) are skipped next time |
+| Self-healing | if the feed cannot be read for the range (old files removed by VACUUM, CDF turned on later, bronze re-created) the run loads a snapshot of bronze at its latest version instead - same current rows, only the intermediate SCD2 versions are skipped - and carries on |
+| Lineage | `LH_BRONZE_COMMIT_VERSION` = the bronze commit a row was read from (plus `LH_BRONZE_BATCH_ID`, `LH_BRONZE_ROW_ID`) |
+
 ## Columns
 
-17 LH columns first, then the typed business columns, then the business columns added by silver.
+18 LH columns first, then the typed business columns, then the business columns added by silver.
 
 | # | Column | Type | Meaning |
 |---|---|---|---|
@@ -73,10 +94,11 @@ Silver keeps only deterministic columns (no age or "days since" – those depend
 | 11 | `LH_BATCH_ID` | INT | 5-digit batch of the silver run that last changed the row (metadata.batch_log) |
 | 12 | `LH_BRONZE_BATCH_ID` | INT | Bronze LH_BATCH_ID of the version loaded (lineage) |
 | 13 | `LH_BRONZE_ROW_ID` | BIGINT | Bronze LH_ROW_ID of the record (lineage) |
-| 14 | `LH_SOURCE_SYSTEM` | STRING | System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA |
-| 15 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source (bronze LH_SRC_CHANGE_DTS) |
-| 16 | `LH_CREATED_DTS` | TIMESTAMP | When the row was inserted into silver |
-| 17 | `LH_UPDATED_DTS` | TIMESTAMP | When the row was last changed in silver |
+| 14 | `LH_BRONZE_COMMIT_VERSION` | BIGINT | Bronze Delta commit version the row was read from (Change Data Feed `_commit_version`) |
+| 15 | `LH_SOURCE_SYSTEM` | STRING | System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA |
+| 16 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source (bronze LH_SRC_CHANGE_DTS) |
+| 17 | `LH_CREATED_DTS` | TIMESTAMP | When the row was inserted into silver |
+| 18 | `LH_UPDATED_DTS` | TIMESTAMP | When the row was last changed in silver |
 
 ## History: SCD2 and SCD1
 
@@ -93,8 +115,8 @@ Change detection uses `LH_ROW_HASH` (md5 of the business columns except `SYSTEMM
 
 | Level | How |
 |---|---|
-| Batch | the watermark moves after every bronze batch, so a failed run resumes from the failed batch; a batch loaded twice changes nothing (same hash) |
-| Record | a rejected row goes to `metadata.silver_quarantine` with its reasons; **every run retries all waiting rows first**, with the current bronze version. A row loads as soon as it is valid – e.g. an order line waiting for its order, or a corrected record from the source – and its entry becomes `RESOLVED`. After 3 failed tries of the same version it is marked `EXHAUSTED` (WARN, still retried); a newer bronze version starts again at 1 |
+| Commit | the watermark moves after every bronze commit, so a failed run resumes from the failed commit; a commit loaded twice changes nothing (same hash); an unreadable feed falls back to a bronze snapshot |
+| Record | a rejected row goes to `metadata.silver_quarantine` with its reasons; **every run retries the waiting rows first** (a key with a new bronze commit is retried by that commit), with the current bronze version. A row loads as soon as it is valid – e.g. an order line waiting for its order, or a corrected record from the source – and its entry becomes `RESOLVED`. After 3 failed tries of the same version it is marked `EXHAUSTED` (WARN, still retried); a newer bronze version starts again at 1 |
 
 ```sql
 SELECT object_name, status, attempts, business_key, reasons, first_seen_dts, resolved_dts
@@ -106,11 +128,12 @@ WHERE object_name = '<table>' AND layer = 'SILVER'` – the next run empties it,
 
 ## Data quality (`tests/validation/silver_checks.py`)
 
-9–12 rules per table in `metadata.dq_rules` (`rule_id = silver.<table>.<check>`), written by the MERGE at the end of
-`sql/silver/silver_<system>/<table>.sql`: key filled, one current row per key, unique `LH_SK`,
+10–13 rules per table in `metadata.dq_rules` (`rule_id = silver.<table>.<check>`), written by the MERGE at the end of
+`sql/silver/silver_<system>/<table>.sql`: key filled, one current row per key, unique `LH_SK`, one row per key and
+`LH_VERSION`,
 `LH_OPERATION_CHANGE` values, SCD columns consistent, each reject rule holds for rows that are not deleted,
-`bronze_to_silver` (every bronze key is in silver or in the quarantine), `latest_version` (current rows hold the
-latest bronze version), and `quarantine` (WARN: rows still waiting).
+`bronze_to_silver` (every key of bronze at the watermark version - Delta time travel - is in silver or in the
+quarantine), `latest_version` (current rows hold that bronze version), and `quarantine` (WARN: rows still waiting).
 
 ## Job `silver_load` (`jobs/silver_load.yml`)
 

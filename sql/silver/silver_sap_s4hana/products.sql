@@ -5,9 +5,10 @@
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Grain    : one row per version of PRODUCT_ID
 -- History  : SCD2: a business change closes the current version and inserts a new one (history kept)
--- Load     : bronze rows with LH_BATCH_ID > object_state.watermark (layer SILVER), batch by batch; the quarantine is
---            retried first (metadata.silver_quarantine)
--- Layout   : 17 LH columns, then 15 typed business columns and 3 business columns added by silver
+-- Load     : the bronze Change Data Feed: commits with _commit_version > object_state.watermark (layer SILVER),
+--            one commit at a time, insert / update_postimage rows only, one row per key and commit (no duplicates);
+--            the quarantine is retried first (metadata.silver_quarantine). Needs CDF on the bronze table (its DDL).
+-- Layout   : 18 LH columns, then 15 typed business columns and 3 business columns added by silver
 -- Change it: edit the spec in the notebook AND this file, then run the matching ALTER TABLE in the SQL Editor; the
 --            load stops on a spec column that the table does not have.
 -- Change Data Feed is on, so gold can read only the rows silver changed.
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.silver_sap_s4hana.products (
   `LH_BATCH_ID` INT COMMENT '5-digit batch of the silver run that last changed the row (metadata.batch_log)',
   `LH_BRONZE_BATCH_ID` INT COMMENT 'Bronze LH_BATCH_ID of the version loaded (lineage)',
   `LH_BRONZE_ROW_ID` BIGINT COMMENT 'Bronze LH_ROW_ID of the record (lineage)',
+  `LH_BRONZE_COMMIT_VERSION` BIGINT COMMENT 'Bronze Delta commit version the row was read from (Change Data Feed _commit_version)',
   `LH_SOURCE_SYSTEM` STRING COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA',
   `LH_SRC_CHANGE_DTS` TIMESTAMP COMMENT 'When the record changed in the source (bronze LH_SRC_CHANGE_DTS)',
   `LH_CREATED_DTS` TIMESTAMP COMMENT 'When the row was inserted into silver',
@@ -58,7 +60,7 @@ TBLPROPERTIES ('retail_insights.layer' = 'silver', 'retail_insights.source_objec
                'retail_insights.scd_type' = '2', 'delta.enableChangeDataFeed' = 'true');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules (10 rules).
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules (11 rules).
 -- Run once after the metadata tables exist, and again after changing a rule: this block is the full silver rule set
 -- of 'products' (a rule removed here is deleted; is_active set by hand is kept; other layers' rules are not touched).
 -- Checked by notebooks/silver/silver_sap_s4hana/products.py (tests/validation/silver_checks.py) -> metadata.dq_results.
@@ -74,11 +76,12 @@ USING (
     ('silver.products.not_null.PRODUCT_ID', 'COLUMN', 'not_null', 'PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'business key PRODUCT_ID is filled'),
     ('silver.products.unique_current.PRODUCT_ID', 'COLUMN', 'unique_current', 'PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one current row per PRODUCT_ID'),
     ('silver.products.unique.LH_SK', 'COLUMN', 'unique', 'LH_SK', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per LH_SK (surrogate key)'),
+    ('silver.products.unique.LH_KEY_HASH_LH_VERSION', 'COLUMN', 'unique', 'LH_KEY_HASH,LH_VERSION', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per key and version: a bronze commit read twice adds no duplicate row or version'),
     ('silver.products.accepted_values.LH_OPERATION_CHANGE', 'COLUMN', 'accepted_values', 'LH_OPERATION_CHANGE', array('INSERT', 'UPDATE', 'DELETE'), NULL, NULL, NULL, NULL, 'ERROR', 'LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE'),
     ('silver.products.expression.scd_consistent', 'ROW', 'expression', NULL, NULL, NULL, NULL, '(LH_IS_CURRENT AND year(LH_EFFECTIVE_TO) = 9999) OR (NOT LH_IS_CURRENT AND LH_EFFECTIVE_TO > LH_EFFECTIVE_FROM)', NULL, 'ERROR', 'current versions are open-ended (9999-12-31), closed versions end after they start'),
     ('silver.products.expression.rule_1', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_IS_DELETED OR NOT coalesce(LIST_PRICE <= 0, false)', NULL, 'ERROR', 'LIST_PRICE must be > 0 (rows that are not deleted)'),
     ('silver.products.expression.rule_2', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_IS_DELETED OR NOT coalesce(UNIT_COST < 0, false)', NULL, 'ERROR', 'UNIT_COST must be >= 0 (rows that are not deleted)'),
-    ('silver.products.bronze_to_silver', 'RECONCILIATION', 'bronze_to_silver', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every bronze key loaded up to the watermark is in silver or waits in the quarantine'),
+    ('silver.products.bronze_to_silver', 'RECONCILIATION', 'bronze_to_silver', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every bronze key of the bronze version at the watermark is in silver or waits in the quarantine'),
     ('silver.products.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every current silver row holds the latest bronze version of its key'),
     ('silver.products.quarantine', 'RECONCILIATION', 'quarantine', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'rows waiting in metadata.silver_quarantine (retried every run)')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)

@@ -131,6 +131,11 @@ Run order for a fresh environment (all files are safe to re-run):
 | 7 | `sql/gold/<table>.sql` | one gold dimension or fact per file + its data-quality rules (10 files) |
 | 8 | `sql/gold/views/<view>.sql` | the KPI views (8 files; after the gold tables) |
 
+Every script is complete on its own: it holds the full `CREATE ... IF NOT EXISTS` with all columns, constraints,
+clustering and table properties (Change Data Feed on bronze and silver), then its data-quality rules as a `MERGE`.
+Running the files in this order in an empty workspace builds everything end to end - no extra `ALTER` scripts - and
+running them again changes nothing (no duplicate tables, config rows or rules).
+
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
 **Changing a table:** edit its DDL script and run the matching `ALTER TABLE` yourself. A stage notebook stops with a
@@ -229,8 +234,10 @@ orders ──► payments
   offers a 2X-Small warehouse.
 - **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden;
   look at `metadata.dq_results`, fix, then *Repair run*.
-- **Schedules:** created **paused** – turn them on under *Schedules & Triggers*. Failure email to the job owner.
-- **Before a run:** pull the branch into the Databricks Git folder (the tasks run the notebooks from it).
+- **Schedules:** created **paused** – turn them on under *Schedules & Triggers*.
+- **Code:** the tasks run the notebooks straight from GitHub (`git_source`, branch `dev`), so the job files hold no
+  user name, workspace path or email and work unchanged in any workspace. Failure emails: add them in the job's
+  *Job notifications* panel.
 
 ### Step 9 – Bronze layer
 `bronze_load` runs the 10 notebooks in `notebooks/bronze/bronze_<system>/`. Each reads its BRONZE row in
@@ -241,9 +248,10 @@ INSERT / UPDATE / DELETE, soft deletes, then 9 data-quality checks. Details: [do
 
 ### Step 10 – Silver layer
 `silver_load` runs `notebooks/silver/silver_<system>/<table>.py`. Each notebook holds its business logic (`SPEC`:
-types, cleaning, business columns, reject rules, parents) and calls `get_increment_silver`: retry the quarantine,
-then load the new bronze batches (`LH_BATCH_ID` > watermark) with SCD2 for customers, products and stores and SCD1
-for the rest. Bad rows wait in `metadata.silver_quarantine` and load by themselves once valid.
+types, cleaning, business columns, reject rules, parents) and calls `get_increment_silver`: read the bronze
+**Change Data Feed** (commits with `_commit_version` > watermark, `insert` / `update_postimage` rows, one row per key
+and commit - no duplicates), retry the quarantine, then load commit by commit with SCD2 for customers, products and
+stores and SCD1 for the rest. Bad rows wait in `metadata.silver_quarantine` and load by themselves once valid.
 Details: [docs/silver-layer.md](docs/silver-layer.md).
 
 ### Step 11 – Gold layer
@@ -251,6 +259,21 @@ Details: [docs/silver-layer.md](docs/silver-layer.md).
 point-in-time keys for SCD2 dimensions, unknown member -1 healed automatically); the `gold.vw_*` KPI views answer
 daily sales, monthly KPIs, product performance, customer RFM / lifetime value, returns, promotions, inventory and
 payments. Details: [docs/gold-layer.md](docs/gold-layer.md).
+
+### Use this repository in another Databricks account
+Nothing in the code is tied to one workspace: tables are named `retail_insights.<schema>.<table>`, notebooks find the
+repository from their own folder, and the jobs run from GitHub. In a new workspace:
+
+1. **Git:** Settings → Linked accounts → link GitHub (the repository is private), then Workspace → Create → Git
+   folder with the repository URL (to open and run notebooks by hand).
+2. **Tables:** run the DDL files in the order of the table in Step 1 in the SQL Editor (catalog `retail_insights`;
+   on a workspace without default storage, add a `MANAGED LOCATION` to the `CREATE CATALOG` line first).
+3. **S3:** create your bucket ([`docs/setup-s3.md`](docs/setup-s3.md)), put its name and region in
+   `config/environments/dev.yaml` (`aws.bucket`, `aws.region` - the only workspace-specific settings), then store
+   its IAM key with `notebooks/landing/setup_aws_secret` (secret scope `aws`; the key never goes into Git).
+4. **Jobs:** create the 5 jobs from `jobs/*.yml` (Edit as YAML → paste → Save); add your failure email in each job.
+5. Run `landing_load`, then `stage_load`, `bronze_load`, `silver_load`, `gold_load`. Silver and gold start from
+   empty tables, so their first run loads everything (silver reads the whole bronze feed from version 0).
 
 ### Local development
 ```bash

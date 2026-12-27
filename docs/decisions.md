@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-037 – Silver reads bronze with Change Data Feed; portable jobs and end-to-end DDL
+**Date:** 2026-12-27 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** Silver no longer selects bronze rows by `LH_BATCH_ID > watermark`. It reads the bronze **Delta Change
+Data Feed** (CDF is on in every bronze DDL): commits after `object_state.watermark`, which is now the last bronze
+commit version loaded (`object_config.delta_column = _commit_version`). Only `insert` / `update_postimage` rows are
+read, one row per key and commit, and the commits load one at a time. A new column `LH_BRONZE_COMMIT_VERSION` keeps
+the lineage. If the feed is not readable for the range (VACUUM, table re-created) the run loads a bronze snapshot.
+The jobs run their notebooks from GitHub (`git_source`, branch `dev`) and carry no user path or email.
+
+**Why.** The feed is the change log Delta already keeps: silver touches only rows that changed, does not depend on
+how bronze numbers its batches, and is the standard Databricks pattern for layer-to-layer CDC. Reading per commit
+with one row per key, plus hash-based MERGE, makes a re-read harmless (no duplicates). `git_source` removes the only
+workspace-specific values from the repository, so the same files work in any Databricks account.
+
+**Trade-off.** Old commits disappear after VACUUM / log retention; silver must run within that window (default
+7 days) or it falls back to a snapshot and skips intermediate SCD2 versions. Jobs need a GitHub credential linked
+in the workspace (the repository is private).
+
 ## ADR-036 – Silver (typed, SCD1 / SCD2, quarantine self-healing) and gold (star schema tables + KPI views)
 **Date:** 2026-12-27 · **Phase:** 6–7 · **Status:** Accepted
 
