@@ -165,3 +165,12 @@ deletes). Rules are loaded per `target_table`, so the stage and bronze rule sets
 [bronze-layer.md](bronze-layer.md).
 
 Stage also checks the new `IS_DELETED` column (`<table>.accepted_values.IS_DELETED`: `true` or `false`, ERROR).
+
+## Silver and gold checks
+
+Silver tables have 9–12 rules each (`silver.<table>.<check>`, `tests/validation/silver_checks.py`): key filled, one
+current row per key, unique `LH_SK`, SCD columns consistent, every reject rule holds for rows that are not deleted,
+`bronze_to_silver`, `latest_version` and `quarantine` (WARN). Gold tables have 3–6 (`gold.<table>.<check>`,
+`tests/validation/gold_checks.py`): key filled and unique, dimension keys filled, amounts sane,
+`no_unknown_members` (WARN) and `row_count_match` against silver. See [silver-layer.md](silver-layer.md) and
+[gold-layer.md](gold-layer.md).

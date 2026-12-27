@@ -8,7 +8,8 @@ It follows the **Medallion Architecture** (Landing → Bronze → Silver → Gol
 **metadata-driven framework**: one set of reusable PySpark functions processes every table based on
 rows in metadata tables, instead of one hardcoded pipeline per table.
 
-> Status: **Phase 5 – Stage → Bronze** (MERGE with CDC; see [docs/bronze-layer.md](docs/bronze-layer.md))
+> Status: **Phase 6–7 – Silver and Gold** (typed SCD1 / SCD2 silver with self-healing, star schema + KPI views; see
+> [docs/silver-layer.md](docs/silver-layer.md) and [docs/gold-layer.md](docs/gold-layer.md))
 
 ---
 
@@ -41,8 +42,8 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
 | Landing | `retail_insights.landing` | Raw source files (Volume `raw_files`), same files and folders as S3 |
 | Stage | `retail_insights.stage_<system>` (e.g. `stage_salesforce`) | One schema per system of record; one table per object with one delivery mode; LH columns + business columns as delivered |
 | Bronze | `retail_insights.bronze_<system>` | One row per business key (latest version), MERGE with CDC from stage, soft deletes, md5 key / row hashes |
-| Silver | `retail_insights.silver` | Cleansed, deduplicated, standardized, business rules applied |
-| Gold | `retail_insights.gold` | Star schema: facts, dimensions (SCD1/SCD2), aggregates |
+| Silver | `retail_insights.silver_<system>` | Typed and cleaned, business columns and rules, SCD2 (customers, products, stores) / SCD1, quarantine with automatic retry |
+| Gold | `retail_insights.gold` | Star schema for Power BI: 6 dimensions, 4 facts (tables) + 8 KPI views |
 | Metadata | `retail_insights.metadata` | Metadata framework tables |
 
 See [`docs/architecture.md`](docs/architecture.md), [`docs/source-data-model.md`](docs/source-data-model.md), [`docs/metadata-framework.md`](docs/metadata-framework.md) and [`docs/decisions.md`](docs/decisions.md).
@@ -121,11 +122,14 @@ Run order for a fresh environment (all files are safe to re-run):
 
 | # | File | Creates |
 |---|---|---|
-| 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, layer schemas, 8 stage schemas, landing volume |
-| 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs |
-| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects, one STAGE and one BRONZE row each + their state rows |
+| 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, 8 stage / bronze / silver schemas each, gold, metadata, landing volume |
+| 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs, silver_quarantine |
+| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects (STAGE, BRONZE, SILVER rows) and the 10 gold tables (GOLD rows) + their state rows |
 | 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file + its data-quality rules – run each file on its own (10 files) |
 | 5 | `sql/bronze/bronze_<system>/<table>.sql` | one bronze table per file + its data-quality rules (10 files) |
+| 6 | `sql/silver/silver_<system>/<table>.sql` | one silver table per file + its data-quality rules (10 files) |
+| 7 | `sql/gold/<table>.sql` | one gold dimension or fact per file + its data-quality rules (10 files) |
+| 8 | `sql/gold/views/<view>.sql` | the KPI views (8 files; after the gold tables) |
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
@@ -205,8 +209,10 @@ All in Databricks:
 | `landing_load` | [`jobs/landing_load.yml`](jobs/landing_load.yml) | `put_delivery_s3`: next day's files → S3 `raw/` + landing volume | 06:00 |
 | `stage_load` | [`jobs/stage_load.yml`](jobs/stage_load.yml) | 10 stage tables (landing volume → `stage_<system>.<table>`) | 06:30 |
 | `bronze_load` | [`jobs/bronze_load.yml`](jobs/bronze_load.yml) | 10 bronze tables (stage → `bronze_<system>.<table>`) | 07:30 |
+| `silver_load` | [`jobs/silver_load.yml`](jobs/silver_load.yml) | 10 silver tables (bronze → `silver_<system>.<table>`) | 08:30 |
+| `gold_load` | [`jobs/gold_load.yml`](jobs/gold_load.yml) | 6 dimensions, then 4 facts (silver → `gold`) | 09:30 |
 
-Stage and bronze tasks run parents before children:
+Stage, bronze and silver tasks run parents before children:
 
 ```
 suppliers, stores, promotions, customers   first
@@ -232,6 +238,19 @@ orders ──► payments
 (stage `LH_BATCH_ID` > last batch merged), oldest first, into `bronze_<system>.<table>`: one row per business key,
 `LH_ROW_ID`, `LH_KEY_HASH` (md5 of the key), `LH_ROW_HASH` (md5 of the business columns), `LH_OPERATION_CHANGE` =
 INSERT / UPDATE / DELETE, soft deletes, then 9 data-quality checks. Details: [docs/bronze-layer.md](docs/bronze-layer.md).
+
+### Step 10 – Silver layer
+`silver_load` runs `notebooks/silver/silver_<system>/<table>.py`. Each notebook holds its business logic (`SPEC`:
+types, cleaning, business columns, reject rules, parents) and calls `get_increment_silver`: retry the quarantine,
+then load the new bronze batches (`LH_BATCH_ID` > watermark) with SCD2 for customers, products and stores and SCD1
+for the rest. Bad rows wait in `metadata.silver_quarantine` and load by themselves once valid.
+Details: [docs/silver-layer.md](docs/silver-layer.md).
+
+### Step 11 – Gold layer
+`gold_load` builds `gold.dim_*` and `gold.fact_*` from silver (`BUILD_SQL` in each notebook, incremental MERGE,
+point-in-time keys for SCD2 dimensions, unknown member -1 healed automatically); the `gold.vw_*` KPI views answer
+daily sales, monthly KPIs, product performance, customer RFM / lifetime value, returns, promotions, inventory and
+payments. Details: [docs/gold-layer.md](docs/gold-layer.md).
 
 ### Local development
 ```bash
@@ -261,8 +280,8 @@ pip install -r requirements-dev.txt
 | 4.4 | Daily deliveries, archive, reruns and recovery | Done |
 | 4.5 | Stage data quality + reconciliation (`dq_rules`, `dq_results`, `tests/`) | Done |
 | 5 | Stage → Bronze: MERGE with CDC per stage batch, soft deletes, LH flags and hashes, `bronze_load` job | Done |
-| 6 | Silver: cleansing, SCD Type 1 / Type 2, self-healing (retry failed records) | Planned |
-| 7 | Gold: facts, dimensions, views and aggregates | Planned |
+| 6 | Silver: cleansing, SCD Type 1 / Type 2, self-healing (quarantine retry, batch resume) | Done |
+| 7 | Gold: facts, dimensions, KPI views | Done |
 | 7 | Orchestration: Databricks Workflows, retries, notifications | `landing_load`, `stage_load`, `bronze_load` done |
 | 8 | Power BI semantic model and dashboards | Planned |
 | 9 | Design document and portfolio write-up | Planned |

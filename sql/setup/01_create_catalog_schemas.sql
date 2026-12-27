@@ -33,15 +33,24 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_oracle_xstore COMMENT 'Bronze
 CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_adyen         COMMENT 'Bronze: ADYEN tables - one row per business key (latest version, soft deletes), LH columns + business columns';
 CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_manhattan_wms COMMENT 'Bronze: MANHATTAN_WMS tables - one row per business key (latest version, soft deletes), LH columns + business columns';
 
-CREATE SCHEMA IF NOT EXISTS retail_insights.silver  COMMENT 'Cleansed, deduplicated, standardized Delta tables';
-CREATE SCHEMA IF NOT EXISTS retail_insights.gold    COMMENT 'Dimensional model - facts, dimensions, aggregates';
+-- Silver: one schema per source system, mirroring stage and bronze (silver_<system>.<table>)
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_salesforce    COMMENT 'Silver: SALESFORCE tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_salesforce_mc COMMENT 'Silver: SALESFORCE_MC tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_sap_s4hana    COMMENT 'Silver: SAP_S4HANA tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_sap_ariba     COMMENT 'Silver: SAP_ARIBA tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_workday       COMMENT 'Silver: WORKDAY tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_oracle_xstore COMMENT 'Silver: ORACLE_XSTORE tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_adyen         COMMENT 'Silver: ADYEN tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.silver_manhattan_wms COMMENT 'Silver: MANHATTAN_WMS tables - typed, cleaned, business columns, SCD1 / SCD2 history, LH columns';
+
+CREATE SCHEMA IF NOT EXISTS retail_insights.gold    COMMENT 'Gold: star schema for Power BI - dim_* and fact_* tables, vw_* KPI views';
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata COMMENT 'Metadata framework - config, state, logs';
 
 -- Landing volume: raw/ (new files), error/ (failed file checks), archive/ (loaded files) - same layout as S3
 CREATE VOLUME IF NOT EXISTS retail_insights.landing.raw_files COMMENT 'Landing zone for source files - mirrors S3 raw/, error/, archive/ layout';
 
 -- ---------- Validation ----------
--- Expected: 8 bronze_* schemas, default, gold, landing, metadata, silver, 8 stage_* schemas, volume raw_files
+-- Expected: 8 bronze_* schemas, default, gold, landing, metadata, 8 silver_* schemas, 8 stage_* schemas, volume raw_files
 SELECT schema_name, comment
 FROM retail_insights.information_schema.schemata
 WHERE schema_name <> 'information_schema'

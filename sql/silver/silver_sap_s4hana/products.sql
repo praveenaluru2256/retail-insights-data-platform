@@ -1,0 +1,96 @@
+-- =============================================================
+-- Silver table DDL: retail_insights.silver_sap_s4hana.products
+-- Loaded by: notebooks/silver/silver_sap_s4hana/products.py -> get_increment_silver(...) from retail_insights.bronze_sap_s4hana.products
+-- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules)
+-- Grain    : one row per version of PRODUCT_ID
+-- History  : SCD2: a business change closes the current version and inserts a new one (history kept)
+-- Load     : bronze rows with LH_BATCH_ID > object_state.watermark (layer SILVER), batch by batch; the quarantine is
+--            retried first (metadata.silver_quarantine)
+-- Layout   : 17 LH columns, then 15 typed business columns and 3 business columns added by silver
+-- Change it: edit the spec in the notebook AND this file, then run the matching ALTER TABLE in the SQL Editor; the
+--            load stops on a spec column that the table does not have.
+-- Change Data Feed is on, so gold can read only the rows silver changed.
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS retail_insights.silver_sap_s4hana.products (
+  `LH_SK` BIGINT NOT NULL COMMENT 'Surrogate key: one per row (SCD2: per version), 1, 2, 3 ... - the key gold dimensions use',
+  `LH_KEY_HASH` STRING NOT NULL COMMENT 'MD5 of the business key value(s) joined with | (the same value as in bronze)',
+  `LH_ROW_HASH` STRING NOT NULL COMMENT 'MD5 of the business columns except SYSTEMMODIFIEDDATE / LASTMODIFIEDDATE (change detection)',
+  `LH_VERSION` INT COMMENT 'Version of the key: 1 for the first load, + 1 for each business change',
+  `LH_EFFECTIVE_FROM` TIMESTAMP COMMENT 'Start of the version: 1900-01-01 for version 1, else the change time in the source',
+  `LH_EFFECTIVE_TO` TIMESTAMP COMMENT 'End of the version: 9999-12-31 while current (SCD2: the start of the next version)',
+  `LH_IS_CURRENT` BOOLEAN COMMENT 'true = the current version of the key (SCD1: always true)',
+  `LH_IS_DELETED` BOOLEAN COMMENT 'true = deleted in the source (soft delete: the row is kept)',
+  `LH_IS_ACTIVE` BOOLEAN COMMENT 'true = not deleted and the business IS_ACTIVE (when the table has one) is not false',
+  `LH_OPERATION_CHANGE` STRING COMMENT 'Change that created the version: INSERT | UPDATE | DELETE',
+  `LH_BATCH_ID` INT COMMENT '5-digit batch of the silver run that last changed the row (metadata.batch_log)',
+  `LH_BRONZE_BATCH_ID` INT COMMENT 'Bronze LH_BATCH_ID of the version loaded (lineage)',
+  `LH_BRONZE_ROW_ID` BIGINT COMMENT 'Bronze LH_ROW_ID of the record (lineage)',
+  `LH_SOURCE_SYSTEM` STRING COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA',
+  `LH_SRC_CHANGE_DTS` TIMESTAMP COMMENT 'When the record changed in the source (bronze LH_SRC_CHANGE_DTS)',
+  `LH_CREATED_DTS` TIMESTAMP COMMENT 'When the row was inserted into silver',
+  `LH_UPDATED_DTS` TIMESTAMP COMMENT 'When the row was last changed in silver',
+  `PRODUCT_ID` STRING NOT NULL COMMENT 'From bronze PRODUCT_ID, parsed as STRING, cleaning: upper(value)',
+  `SKU` STRING COMMENT 'From bronze SKU, parsed as STRING, cleaning: upper(value)',
+  `PRODUCT_NAME` STRING COMMENT 'From bronze PRODUCT_NAME, parsed as STRING, cleaning: trimmed',
+  `CATEGORY` STRING COMMENT 'From bronze CATEGORY, parsed as STRING, cleaning: coalesce(value, `Unknown`)',
+  `SUBCATEGORY` STRING COMMENT 'From bronze SUBCATEGORY, parsed as STRING, cleaning: coalesce(value, `Unknown`)',
+  `BRAND` STRING COMMENT 'From bronze BRAND, parsed as STRING, cleaning: trimmed',
+  `SUPPLIER_ID` STRING COMMENT 'From bronze SUPPLIER_ID, parsed as STRING, cleaning: upper(value)',
+  `UNIT_COST` DECIMAL(18,2) COMMENT 'From bronze UNIT_COST, parsed as DECIMAL(18,2), cleaning: trimmed',
+  `LIST_PRICE` DECIMAL(18,2) COMMENT 'From bronze LIST_PRICE, parsed as DECIMAL(18,2), cleaning: trimmed',
+  `IS_ACTIVE` BOOLEAN COMMENT 'From bronze IS_ACTIVE, parsed as BOOLEAN, cleaning: trimmed',
+  `LAUNCH_DATE` DATE COMMENT 'From bronze LAUNCH_DATE, parsed as DATE, cleaning: trimmed',
+  `CREATED_AT` TIMESTAMP COMMENT 'From bronze CREATED_AT, parsed as TIMESTAMP, cleaning: trimmed',
+  `IS_DELETED` BOOLEAN COMMENT 'From bronze IS_DELETED, parsed as BOOLEAN, cleaning: trimmed',
+  `SYSTEMMODIFIEDDATE` TIMESTAMP COMMENT 'From bronze SYSTEMMODIFIEDDATE, parsed as TIMESTAMP, cleaning: trimmed',
+  `LASTMODIFIEDDATE` TIMESTAMP COMMENT 'From bronze LASTMODIFIEDDATE, parsed as TIMESTAMP, cleaning: trimmed',
+  `MARGIN_AMOUNT` DECIMAL(18,2) COMMENT 'Business column added by silver: LIST_PRICE - UNIT_COST',
+  `MARGIN_PCT` DECIMAL(7,2) COMMENT 'Business column added by silver: CASE WHEN LIST_PRICE > 0 THEN round((LIST_PRICE - UNIT_COST) / LIST_PRICE * 100, 2) END',
+  `PRICE_BAND` STRING COMMENT 'Business column added by silver: CASE WHEN LIST_PRICE < 25 THEN `BUDGET` WHEN LIST_PRICE < 100 THEN `MID` WHEN LIST_PRICE < 500 THEN `PREMIUM` ELSE `LUXURY` END',
+  CONSTRAINT pk_silver_products PRIMARY KEY (LH_SK)
+)
+CLUSTER BY (LH_KEY_HASH)
+COMMENT 'Silver: products from SAP_S4HANA - typed and cleaned, business columns, SCD2, LH columns'
+TBLPROPERTIES ('retail_insights.layer' = 'silver', 'retail_insights.source_object' = 'products',
+               'retail_insights.source_system' = 'SAP_S4HANA', 'retail_insights.business_key' = 'PRODUCT_ID',
+               'retail_insights.scd_type' = '2', 'delta.enableChangeDataFeed' = 'true');
+
+-- =============================================================
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules (10 rules).
+-- Run once after the metadata tables exist, and again after changing a rule: this block is the full silver rule set
+-- of 'products' (a rule removed here is deleted; is_active set by hand is kept; other layers' rules are not touched).
+-- Checked by notebooks/silver/silver_sap_s4hana/products.py (tests/validation/silver_checks.py) -> metadata.dq_results.
+-- =============================================================
+MERGE INTO retail_insights.metadata.dq_rules AS t
+USING (
+  SELECT rule_id, 'products' AS object_name, 'retail_insights.silver_sap_s4hana.products' AS target_table, rule_group, rule_type,
+         CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
+         CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
+         CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
+  FROM VALUES
+    -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
+    ('silver.products.not_null.PRODUCT_ID', 'COLUMN', 'not_null', 'PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'business key PRODUCT_ID is filled'),
+    ('silver.products.unique_current.PRODUCT_ID', 'COLUMN', 'unique_current', 'PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one current row per PRODUCT_ID'),
+    ('silver.products.unique.LH_SK', 'COLUMN', 'unique', 'LH_SK', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per LH_SK (surrogate key)'),
+    ('silver.products.accepted_values.LH_OPERATION_CHANGE', 'COLUMN', 'accepted_values', 'LH_OPERATION_CHANGE', array('INSERT', 'UPDATE', 'DELETE'), NULL, NULL, NULL, NULL, 'ERROR', 'LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE'),
+    ('silver.products.expression.scd_consistent', 'ROW', 'expression', NULL, NULL, NULL, NULL, '(LH_IS_CURRENT AND year(LH_EFFECTIVE_TO) = 9999) OR (NOT LH_IS_CURRENT AND LH_EFFECTIVE_TO > LH_EFFECTIVE_FROM)', NULL, 'ERROR', 'current versions are open-ended (9999-12-31), closed versions end after they start'),
+    ('silver.products.expression.rule_1', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_IS_DELETED OR NOT coalesce(LIST_PRICE <= 0, false)', NULL, 'ERROR', 'LIST_PRICE must be > 0 (rows that are not deleted)'),
+    ('silver.products.expression.rule_2', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_IS_DELETED OR NOT coalesce(UNIT_COST < 0, false)', NULL, 'ERROR', 'UNIT_COST must be >= 0 (rows that are not deleted)'),
+    ('silver.products.bronze_to_silver', 'RECONCILIATION', 'bronze_to_silver', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every bronze key loaded up to the watermark is in silver or waits in the quarantine'),
+    ('silver.products.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every current silver row holds the latest bronze version of its key'),
+    ('silver.products.quarantine', 'RECONCILIATION', 'quarantine', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'rows waiting in metadata.silver_quarantine (retried every run)')
+  AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
+) AS s
+ON t.rule_id = s.rule_id
+WHEN MATCHED THEN UPDATE SET
+  object_name = s.object_name, target_table = s.target_table, rule_group = s.rule_group, rule_type = s.rule_type,
+  column_name = s.column_name, accepted_values = s.accepted_values, ref_table = s.ref_table, ref_column = s.ref_column,
+  expression = s.expression, threshold = s.threshold, severity = s.severity, description = s.description,
+  updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, rule_type, column_name, accepted_values,
+  ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
+VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
+  s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'products' AND t.target_table = 'retail_insights.silver_sap_s4hana.products' THEN DELETE;

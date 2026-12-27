@@ -57,6 +57,31 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-036 – Silver (typed, SCD1 / SCD2, quarantine self-healing) and gold (star schema tables + KPI views)
+**Date:** 2026-12-27 · **Phase:** 6–7 · **Status:** Accepted
+
+**Decision.**
+- Silver tables `silver_<system>.<table>`, loaded from bronze by `LH_BATCH_ID` > watermark, batch by batch.
+  Each notebook holds the table's business logic as a `SilverSpec` (types, cleaning, business columns, reject rules,
+  parents, lookups); `get_increment_silver` does the rest. SCD2 for customers, products and stores, SCD1 for the
+  other 7 (`object_config.scd_type`). Change detection: md5 of the business columns without the modified dates.
+- Self-healing at two levels: the watermark moves after each bronze batch (resume from the failed batch), and bad
+  rows go to `metadata.silver_quarantine` with their reasons and are retried by every run until they load
+  (EXHAUSTED after 3 tries, still retried). Children of a missing parent wait there too (late-arriving parent).
+- Silver stores only deterministic columns; anything relative to today (age, days since restock) is in gold views.
+- Gold in one schema `gold`: 6 dimensions (SCD2 versions keep the silver `LH_SK`, unknown member -1) and 4 facts as
+  Delta tables, loaded by incremental MERGE (`BUILD_SQL` per notebook, watermark = highest silver batch read), with
+  point-in-time dimension keys; facts with an unknown member are rebuilt every run. 8 KPI views on top.
+- `object_config` gets SILVER rows and GOLD rows (object_id 101+); jobs `silver_load` (08:30) and `gold_load` (09:30),
+  paused, performance optimized.
+
+**Why.** The business rules sit next to the table they belong to and drive both the load and its DDL; the framework
+code stays generic. Quarantine instead of failing keeps one bad record from blocking a table, and heals the common
+cases (parent arrives later, source fixes the record) without anyone re-running anything. Facts as tables keep Power
+BI fast; KPIs as views never go stale and need no load.
+
+---
+
 ## ADR-035 – Bronze v2: bronze_<system> schemas, layer-wise object_config, md5 hashes, epoch watermark, three jobs
 **Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted (refines ADR-034)
 
