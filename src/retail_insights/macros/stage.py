@@ -28,6 +28,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from ..framework.batch import allocate_batch
+from ..framework.retry import with_conflict_retry
 from ..framework.config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectConfig, load_object_configs
 from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
@@ -208,18 +209,20 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
     status: SUCCESS (loaded, or nothing new) | FAILED (the load crashed) | ERROR (loaded, but an ERROR data-quality
     rule or a rejected file failed the task) | RELOAD (set by hand: the next run of that layer rebuilds its table).
     Each layer has its own row, so one layer never overwrites another layer's status (or its RELOAD).
+    Parallel tasks update their rows at the same moment: a Delta concurrent-write conflict is retried
+    (framework.retry.with_conflict_retry), so the status is never lost.
     """
     status = status.upper()
     if status not in LAST_EXECUTION_STATUSES:
         raise ValueError(f"last_execution_status must be one of {LAST_EXECUTION_STATUSES}, not {status}")
-    spark.sql(
+    with_conflict_retry(lambda: spark.sql(
         f"""
         UPDATE {cfg.table('object_config')}
         SET last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
         WHERE object_name = :object_name AND layer = :layer
         """,
         args={"layer": layer.upper(), "run_id": str(run_id), "status": status, "object_name": object_name},
-    )
+    ), what=f"object_config status of {object_name} ({layer.upper()})")
 
 
 def archived_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[str]:
