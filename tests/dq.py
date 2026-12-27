@@ -13,7 +13,7 @@ Every check writes one row to metadata.dq_results.
         archive_file(...)
         dq.reconcile_file(result, archive_rel, read)            # RECONCILIATION rules (re-reads archive/)
     dq.check_loaded()                                           # COLUMN / ROW / TABLE rules + total records
-    dq.save()                                                   # -> metadata.dq_results + one dq_logs summary row
+    dq.save(run_error)                                          # -> metadata.dq_results + one dq_logs summary row
     dq.finish(run_error)                                        # failures -> execution_error + error_notification,
                                                                 #   then the task fails
 
@@ -134,6 +134,7 @@ class DQRun:
     object_id: int | None = None
     recipients: list[str] = field(default_factory=list)   # object_config.notification_recipients
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    run_error: BaseException | None = None
 
     def __post_init__(self) -> None:
         self.read_table = self.read_table or self.spark.table
@@ -249,17 +250,21 @@ class DQRun:
                 for r in self.results]
         return self.spark.createDataFrame(rows, schema)
 
-    def save(self) -> None:
-        """Write the results (dq_results) and one summary row for this table and run (dq_logs)."""
+    def save(self, run_error: BaseException | None = None) -> None:
+        """Write the results (dq_results) and one summary row for this table and run (dq_logs).
+
+        run_error: the exception that stopped the load, if any (the summary is then FAILED with its message).
+        """
+        self.run_error = run_error
         if self.results:
             self.results_df().writeTo(self.cfg.table("dq_results")).append()
             print(f"DQ: {len(self.results)} result(s) -> {self.cfg.table('dq_results')}  " + self.summary())
-        if self.results or self.stop_message:
+        if self.results or self.stop_message or run_error is not None:
             self.log_df().writeTo(self.cfg.table("dq_logs")).append()
 
     def dq_status(self) -> str:
         fails = self.failures()
-        if self.stop_message or any(r["severity"] == ERROR for r in fails):
+        if self.run_error is not None or self.stop_message or any(r["severity"] == ERROR for r in fails):
             return "FAILED"
         return "PASSED_WITH_WARNINGS" if fails else "PASSED"
 
@@ -269,7 +274,8 @@ class DQRun:
         n = {k: sum(1 for r in self.results if r["status"] == k) for k in (PASSED, FAILED, SKIPPED)}
         err = sum(1 for r in self.failures() if r["severity"] == ERROR)
         failed = [f"{r['severity']} {r['rule_id']}: {r['message']}" for r in self.failures()]
-        message = "; ".join(([self.stop_message] if self.stop_message else []) + failed)[:4000] or None
+        load = [f"load error: {type(self.run_error).__name__}: {self.run_error}"] if self.run_error is not None else []
+        message = "; ".join(load + ([self.stop_message] if self.stop_message else []) + failed)[:4000] or None
         s, i, b, ts = T.StringType(), T.IntegerType(), T.LongType(), T.TimestampType()
         schema = T.StructType([T.StructField(c, t) for c, t in [
             ("dq_log_id", s), ("run_id", s), ("batch_id", i), ("object_name", s), ("target_table", s),

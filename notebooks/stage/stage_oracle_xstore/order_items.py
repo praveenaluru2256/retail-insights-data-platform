@@ -105,7 +105,7 @@ try:
 except Exception as e:  # noqa: BLE001 - logged to metadata.execution_error by dq.finish, then raised again
     run_error = e
 finally:
-    dq.save()                                                    # results -> dq_results, summary -> dq_logs
+    dq.save(run_error)                                           # results -> dq_results, summary -> dq_logs
 
 # COMMAND ----------
 

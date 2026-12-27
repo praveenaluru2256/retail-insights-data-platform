@@ -286,7 +286,7 @@ WHERE unix_timestamp(try_cast(<delta column> AS TIMESTAMP)) > <object_state.last
 
 | Setting | Where | Value |
 |---|---|---|
-| Delta column | `object_config.watermark_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table. The stage notebook reads it; nothing is hard-coded |
+| Delta column | `object_config.watermark_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table (customers: SYSTEMMODIFIEDDATE; the other 9: LASTMODIFIEDDATE). The stage notebook reads it; nothing is hard-coded |
 | Watermark | `object_state.last_watermark_epoch` | epoch **seconds** (UTC) of the max delta column loaded |
 | Watermark column | `object_state.last_watermark_column` | the delta column the epoch came from |
 | Readable copy | `object_state.last_watermark_value` | `timestamp_seconds(last_watermark_epoch)` |
