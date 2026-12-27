@@ -123,14 +123,8 @@ Run order for a fresh environment (all files are safe to re-run):
 |---|---|---|
 | 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, layer schemas, 8 stage schemas, landing volume |
 | 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs |
-| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
+| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their STAGE state rows |
 | 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file + its data-quality rules – run each file on its own (10 files) |
-
-An **existing** workspace (created before Dec 27, 2026) runs `sql/metadata/03_upgrade_metadata_v2.sql` once instead:
-it renames `error_log` → `execution_error` and `notification_log` → `error_notification`, adds
-the watermark column to `object_state` and creates `dq_logs`; then `sql/metadata/04_slim_object_config_execution_log.sql`
-(object_config and execution_log down to their current columns), then
-`sql/metadata/05_rename_object_state_columns.sql` (meaningful object_config / object_state column names).
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
@@ -178,10 +172,10 @@ archive_file(cfg, SOURCE_PATH, archive_rel)                             # 3. mov
 ```
 
 `get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it takes the table's
-delta column from `metadata.object_config.watermark_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
-table), reads the watermark from `metadata.object_state.watermark_epoch`, adds the LH columns, keeps only rows
-whose delta column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
-new watermark and its column (`watermark_column`). A failure writes `metadata.execution_error`; a failed task
+delta column from `metadata.object_config.delta_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
+table), reads the watermark from `metadata.object_state.watermark`, adds the LH columns, keeps only rows
+whose delta column (epoch milliseconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
+new watermark and its column (`object_state.delta_column`). A failure writes `metadata.execution_error`; a failed task
 writes one `metadata.error_notification` row (the job's on-failure email delivers it). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 **Data quality.** Around the load, the notebook checks each file (name, not empty, columns – a bad file goes to

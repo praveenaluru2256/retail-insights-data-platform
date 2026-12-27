@@ -18,7 +18,7 @@ Every check writes one row to metadata.dq_results.
                                                                 #   then the task fails
 
 Severity: ERROR fails the task after the results are saved (the loaded rows stay in stage); WARN is only logged.
-The delta column is the table's object_config.watermark_column (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE).
+The delta column is the table's object_config.delta_column (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE).
 
 The checks themselves are in:
     tests/schema/header_checks.py      file name, empty file, header columns (before the load)
@@ -122,7 +122,7 @@ class DQRun:
     object_name: str
     target_table: str
     run_date: date = field(default_factory=date.today)
-    delta_column: str | None = None   # None = object_config.watermark_column
+    delta_column: str | None = None   # None = object_config.delta_column
     rules: list[Rule] | None = None   # None = read metadata.dq_rules
     excluded_columns: tuple[str, ...] | None = None   # None = read object_config
     read_table: Callable[[str], "DataFrame"] | None = None   # how tables are read (tests pass their own)

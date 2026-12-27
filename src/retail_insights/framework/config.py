@@ -25,10 +25,6 @@ class FrameworkConfig:
         """Fully qualified metadata table name, e.g. retail_insights.metadata.execution_log."""
         return f"{self.catalog}.{self.metadata_schema}.{name}"
 
-    def qualify(self, schema_table: str) -> str:
-        """'bronze.customers' -> 'retail_insights.bronze.customers'."""
-        return schema_table if schema_table.count(".") == 2 else f"{self.catalog}.{schema_table}"
-
     @classmethod
     def from_yaml(cls, path: str | Path) -> "FrameworkConfig":
         """Load config/environments/<env>.yaml. Falls back to defaults for missing keys."""
@@ -61,9 +57,9 @@ LAST_EXECUTION_STATUSES = ("SUCCESS", "FAILED", "ERROR", "RELOAD")
 class ObjectConfig:
     """One row of metadata.object_config (one row per source object).
 
-    Columns of the table: object_id, object_name, source_system, source_format, watermark_column, is_active,
-    updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults
-    (they used to be columns and are still read by the older discovery / bronze helpers).
+    Columns of the table: object_id, object_name, source_system, source_format, delta_column, is_active,
+    updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults,
+    not columns.
     """
 
     # ---- metadata.object_config columns
@@ -71,7 +67,7 @@ class ObjectConfig:
     object_name: str
     source_system: str
     source_format: str
-    watermark_column: str | None = None          # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
+    delta_column: str | None = None              # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
     last_run_id: str | None = None               # job run id of the last execution of the object
@@ -84,13 +80,7 @@ class ObjectConfig:
                                                                   "cdc_ts", "updated_at"])
     cdc_op_column: str | None = "cdc_op"         # archived files from before Dec 2026 still carry cdc_op (I/U/D)
     cdc_delete_value: str | None = "D"
-    primary_keys: list[str] = field(default_factory=list)
-    source_options: dict[str, str] = field(default_factory=dict)
-    max_retries: int = 0
-    retry_delay_seconds: int = 0
-    notify_on_failure: bool = True
-    notification_recipients: list[str] = field(default_factory=list)
-    load_order: int = 0
+    notification_recipients: list[str] = field(default_factory=list)   # error_notification.recipients
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ObjectConfig":
@@ -103,31 +93,8 @@ class ObjectConfig:
         return list(EXCLUDED_SOURCE_COLUMNS.get(self.object_name, ()))
 
     @property
-    def stage_table(self) -> str:
-        return f"{stage_schema_name(self.source_system)}.{self.object_name}"
-
-    @property
-    def landing_subpath(self) -> str:
-        return f"raw/{(self.source_system or '').lower()}"
-
-    @property
-    def file_name_regex(self) -> str:
-        return rf"^{self.object_name}(_[0-9]{{8}})?\.{self.source_format}$"
-
-    @property
     def wants_reload(self) -> bool:
         return (self.last_execution_status or "").upper() == "RELOAD"
-
-    def landing_path(self, cfg: FrameworkConfig) -> str:
-        return f"{cfg.landing_root.rstrip('/')}/{self.landing_subpath}"
-
-
-def stage_schema_name(source_system: str | None) -> str:
-    """Stage schema per system of record: SALESFORCE -> stage_salesforce, SAP_S4HANA -> stage_sap_s4hana."""
-    import re
-
-    system = re.sub(r"[^a-z0-9]+", "_", (source_system or "unknown").lower()).strip("_")
-    return f"stage_{system}"
 
 
 def load_object_configs(

@@ -1,13 +1,12 @@
 """Stage row helpers used by get_increment_stage (src/retail_insights/macros/stage.py).
 
     add_lh_columns      source DataFrame -> 11 LH columns first + business columns (UPPER CASE, STRING)
-    epoch_seconds       epoch seconds of a STRING date column (the delta-column comparison)
-    epoch_to_datetime   epoch seconds -> timestamp for the metadata tables
+    epoch_millis        epoch milliseconds of a STRING date column (the delta-column comparison)
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import TYPE_CHECKING
 
 from .config import ObjectConfig
@@ -18,18 +17,12 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 # ---------------------------------------------------------------------------- pure helpers
-def epoch_seconds(column: str):
-    """Epoch seconds of a STRING date column (NULL when the value is not a date)."""
+def epoch_millis(column: str):
+    """Epoch milliseconds (UTC) of a STRING date column (NULL when the value is not a date) - the unit of
+    object_state.watermark, e.g. 2026-12-27 16:29:54 -> 1798388994000."""
     from pyspark.sql import functions as F
 
-    return F.unix_timestamp(F.expr(f"try_cast(`{column}` AS TIMESTAMP)"))
-
-
-def epoch_to_datetime(epoch: int | None) -> datetime | None:
-    """Epoch seconds -> naive UTC datetime (how timestamps are written to the metadata tables)."""
-    if epoch is None:
-        return None
-    return datetime.fromtimestamp(int(epoch), tz=timezone.utc).replace(tzinfo=None)
+    return F.expr(f"unix_millis(try_cast(`{column}` AS TIMESTAMP))")
 
 
 # ---------------------------------------------------------------------------- spark helpers
