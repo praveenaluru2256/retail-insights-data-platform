@@ -43,10 +43,11 @@ if TYPE_CHECKING:  # pragma: no cover
 LH_NAMES = {c.name for c in LH_STAGE_COLUMNS}
 
 
-def get_object(spark: "SparkSession", cfg: FrameworkConfig, object_name: str) -> ObjectConfig:
-    found = load_object_configs(spark, cfg, [object_name])
+def get_object(spark: "SparkSession", cfg: FrameworkConfig, object_name: str, layer: str = "STAGE") -> ObjectConfig:
+    """The object's object_config row for one layer (STAGE by default)."""
+    found = load_object_configs(spark, cfg, [object_name], layer=layer)
     if not found:
-        raise ValueError(f"'{object_name}' is not an active object in {cfg.table('object_config')}")
+        raise ValueError(f"'{object_name}' has no active {layer.upper()} row in {cfg.table('object_config')}")
     return found[0]
 
 
@@ -202,11 +203,11 @@ def archive_file(cfg: FrameworkConfig, source_path: str, archive_rel: str) -> st
 # ---------------------------------------------------------------------------- last execution + reload
 def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name: str, *, layer: str, run_id: str,
                        status: str) -> None:
-    """object_config.last_layer / last_run_id / last_execution_status / updated_at for the object.
+    """object_config.last_run_id / last_execution_status / updated_at of the object's row for `layer`.
 
     status: SUCCESS (loaded, or nothing new) | FAILED (the load crashed) | ERROR (loaded, but an ERROR data-quality
-    rule or a rejected file failed the task) | RELOAD (set by hand: the next stage run reloads the table).
-    A RELOAD waiting for stage is never overwritten by another layer (bronze running first must not cancel it).
+    rule or a rejected file failed the task) | RELOAD (set by hand: the next run of that layer rebuilds its table).
+    Each layer has its own row, so one layer never overwrites another layer's status (or its RELOAD).
     """
     status = status.upper()
     if status not in LAST_EXECUTION_STATUSES:
@@ -214,9 +215,8 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
     spark.sql(
         f"""
         UPDATE {cfg.table('object_config')}
-        SET last_layer = :layer, last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
-        WHERE object_name = :object_name
-          AND NOT (coalesce(last_execution_status, '') = 'RELOAD' AND :layer <> 'STAGE')
+        SET last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
+        WHERE object_name = :object_name AND layer = :layer
         """,
         args={"layer": layer.upper(), "run_id": str(run_id), "status": status, "object_name": object_name},
     )

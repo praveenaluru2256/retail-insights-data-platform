@@ -1,24 +1,32 @@
 """Bronze load macro: stage batches -> bronze (one row per business key), MERGE with CDC.
 
-    get_increment_bronze(spark, object_name=..., stage_table=..., bronze_table=..., business_key=[...], cfg=, ctx=)
+    get_increment_bronze(spark, object_name="customers", cfg=cfg, ctx=ctx)
 
-For each stage batch the table has not loaded yet (LH_BATCH_ID > object_state.watermark, layer BRONZE), oldest first:
+Everything comes from the object's BRONZE row in metadata.object_config:
+    source_location = the stage table, target_table = bronze_<system>.<object>, business_key = the MERGE key,
+    delta_column = LH_LOADED_DTS (when stage loaded the row; the bronze watermark is its epoch milliseconds).
+The version of a record is the source delta column of the STAGE row (SYSTEMMODIFIEDDATE / LASTMODIFIEDDATE).
 
-    1. read     the batch's stage rows; skip rows without a business key
-    2. latest   one row per business key: the newest version in the batch (delta column in epoch ms, then LH_ROW_ID)
+Steps (stage rows with epoch ms(LH_LOADED_DTS) > object_state.watermark, layer BRONZE):
+
+    0. reload   object_config BRONZE row last_execution_status = RELOAD: empty the bronze table, watermark 0
+    1. batches  the new stage rows, grouped by stage LH_BATCH_ID, oldest batch first
+    2. latest   per batch, one row per business key: the newest version (delta column in epoch ms, then LH_ROW_ID);
+                rows without a business key are skipped
     3. MERGE    into bronze on the business key
-                  new key                     -> INSERT  (LH_OPERATION_CHANGE = INSERT, or DELETE if it arrives deleted)
-                  newer version of a key      -> UPDATE  (LH_OPERATION_CHANGE = UPDATE; DELETE when the source deleted it;
-                                                          INSERT when a deleted key comes back)
-                  same or older version       -> nothing (a re-run or an old batch never overwrites newer data)
+                  new key                 -> INSERT (LH_OPERATION_CHANGE = INSERT, or DELETE if it arrives deleted),
+                                             next LH_ROW_ID
+                  newer version of a key  -> UPDATE (UPDATE; DELETE when the source deleted it; INSERT when a deleted
+                                             key comes back) - LH_ROW_ID and LH_CREATED_DTS stay
+                  same or older version   -> nothing (a re-run or an old batch never overwrites newer data)
                 Deletes are soft: the row stays, LH_IS_DELETED = true, LH_IS_ACTIVE = false, LH_DELETED_DTS set.
-    4. state    object_state (layer BRONZE): watermark = the stage batch id, delta_column = LH_BATCH_ID
+    4. state    object_state (layer BRONZE): watermark = epoch ms of the batch's latest stage LH_LOADED_DTS
 
 The watermark moves after every batch, so a failure stops at that batch and the next run starts from it again
 (self-healing); because step 3 ignores versions it already holds, replaying a batch changes nothing.
 One execution_log row per stage batch (rows inserted / updated / deleted by its MERGE).
 
-The bronze tables are created by sql/bronze/<table>.sql (run once in the SQL Editor; no DDL from code).
+The bronze tables are created by sql/bronze/<schema>/<table>.sql (run once in the SQL Editor; no DDL from code).
 """
 
 from __future__ import annotations
@@ -26,7 +34,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..framework.batch import allocate_batch
-from ..framework.config import FrameworkConfig
+from ..framework.config import FrameworkConfig, ObjectConfig
 from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.run_context import RunContext
@@ -38,21 +46,23 @@ from .stage import delta_column_of, get_object
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
 
-BRONZE_DELTA_COLUMN = "LH_BATCH_ID"          # object_state.delta_column of the BRONZE rows
+BRONZE_DELTA_COLUMN = "LH_LOADED_DTS"        # object_config / object_state delta_column of the BRONZE rows
 INACTIVE_VALUES = ("FALSE", "0", "N", "NO")  # business IS_ACTIVE values that mean inactive
 
-# LH columns of every bronze table, always first, in this order (sql/bronze/<table>.sql)
+# LH columns of every bronze table, always first, in this order (sql/bronze/<schema>/<table>.sql)
 LH_BRONZE_COLUMNS: list[tuple[str, str, str]] = [
-    ("LH_BUSINESS_KEY", "STRING", "Business key value(s), joined with | (e.g. S001|P0042 for inventory)"),
+    ("LH_ROW_ID", "BIGINT", "Record sequence number 1, 2, 3 ... unique within the table; given when the key is first "
+                            "inserted and kept on every update"),
+    ("LH_KEY_HASH", "STRING", "MD5 of the business key value(s) joined with | (e.g. md5('C000123'))"),
+    ("LH_ROW_HASH", "STRING", "MD5 of all business columns joined with || : changes when any business value changes"),
     ("LH_BATCH_ID", "INT", "5-digit batch of the bronze run that last changed the row (metadata.batch_log)"),
-    ("LH_STAGE_BATCH_ID", "INT", "Stage LH_BATCH_ID of the version held (the bronze watermark counts these)"),
+    ("LH_STAGE_BATCH_ID", "INT", "Stage LH_BATCH_ID of the version held"),
     ("LH_STAGE_ROW_ID", "BIGINT", "Stage LH_ROW_ID of the version held (lineage back to the stage row)"),
     ("LH_SOURCE_SYSTEM", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
     ("LH_SOURCE_FILE_NAME", "STRING", "Source feed (object), e.g. customers"),
     ("LH_SOURCE_FILE_PATH", "STRING", "Archive path of the delivery the version came from (stage LH_SOURCE_FILE_PATH)"),
     ("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (stage LH_SRC_CHANGE_DTS)"),
-    ("LH_DELTA_MS", "BIGINT", "Version: the delta column (object_config.delta_column) in epoch milliseconds"),
-    ("LH_HASH_DIFF", "STRING", "SHA-256 of all business columns: changes when any business value changes"),
+    ("LH_DELTA_MS", "BIGINT", "Version: the source delta column (object_config STAGE delta_column) in epoch milliseconds"),
     ("LH_OPERATION_CHANGE", "STRING", "Last change applied by the MERGE: INSERT | UPDATE | DELETE"),
     ("LH_IS_DELETED", "BOOLEAN", "true = deleted in the source (soft delete: the row is kept)"),
     ("LH_IS_ACTIVE", "BOOLEAN", "true = not deleted and the business IS_ACTIVE (when the table has one) is not false"),
@@ -70,9 +80,22 @@ def _q(col: str) -> str:
     return f"`{col}`"
 
 
+def key_hash(business_key: list[str]):
+    """MD5 of the business key value(s), joined with | (the same expression the checks recompute)."""
+    from pyspark.sql import functions as F
+    return F.md5(F.concat_ws("|", *[F.col(_q(k)).cast("string") for k in business_key]))
+
+
+def row_hash(business_columns: list[str]):
+    """MD5 of all business columns (NULL written as <NULL>), joined with ||."""
+    from pyspark.sql import functions as F
+    return F.md5(F.concat_ws("||", *[F.coalesce(F.col(_q(c)).cast("string"), F.lit("<NULL>"))
+                                     for c in business_columns]))
+
+
 def stage_versions(stage: "DataFrame", *, business_key: list[str], business_columns: list[str], delta_column: str,
                    bronze_batch_id: int) -> "DataFrame":
-    """Stage rows -> the bronze source of one MERGE: latest version per key, LH columns computed."""
+    """Stage rows -> the bronze source of one MERGE: latest version per key, LH columns computed (no LH_ROW_ID)."""
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
@@ -89,21 +112,34 @@ def stage_versions(stage: "DataFrame", *, business_key: list[str], business_colu
     active = ~deleted
     if "IS_ACTIVE" in business_columns:
         active = active & ~F.coalesce(F.upper(F.trim(F.col("IS_ACTIVE"))).isin(*INACTIVE_VALUES), F.lit(False))
-    hash_diff = F.sha2(F.concat_ws("||", *[F.coalesce(F.col(_q(c)).cast("string"), F.lit("<NULL>"))
-                                          for c in business_columns]), 256)
     return rows.select(
-        F.concat_ws("|", *[F.col(_q(k)) for k in business_key]).alias("LH_BUSINESS_KEY"),
+        key_hash(business_key).alias("LH_KEY_HASH"),
+        row_hash(business_columns).alias("LH_ROW_HASH"),
         F.lit(int(bronze_batch_id)).cast("int").alias("LH_BATCH_ID"),
         F.col("LH_BATCH_ID").cast("int").alias("LH_STAGE_BATCH_ID"),
         F.col("LH_ROW_ID").cast("bigint").alias("LH_STAGE_ROW_ID"),
         F.col("LH_SOURCE_SYSTEM"), F.col("LH_SOURCE_FILE_NAME"), F.col("LH_SOURCE_FILE_PATH"),
         F.col("LH_SRC_CHANGE_DTS"),
         delta_ms.cast("bigint").alias("LH_DELTA_MS"),
-        hash_diff.alias("LH_HASH_DIFF"),
         deleted.alias("LH_IS_DELETED"),
         active.alias("LH_IS_ACTIVE"),
         *[F.col(_q(c)) for c in business_columns],
     )
+
+
+def with_row_ids(src: "DataFrame", bronze: "DataFrame", business_key: list[str]) -> "DataFrame":
+    """LH_ROW_ID for keys bronze does not hold yet: max(LH_ROW_ID) + 1, 2, ... in stage row order (NULL for keys
+    bronze already holds - their LH_ROW_ID never changes)."""
+    from pyspark.sql import Window
+    from pyspark.sql import functions as F
+
+    offset = int(bronze.agg(F.coalesce(F.max("LH_ROW_ID"), F.lit(0))).first()[0])
+    keys = bronze.select(*[F.col(_q(k)) for k in business_key])
+    new = (src.join(keys, business_key, "left_anti")
+              .withColumn("LH_ROW_ID", (F.row_number().over(Window.orderBy("LH_STAGE_ROW_ID")) + F.lit(offset))
+                          .cast("bigint")))
+    old = src.join(keys, business_key, "left_semi").withColumn("LH_ROW_ID", F.lit(None).cast("bigint"))
+    return new.unionByName(old)
 
 
 def merge_sql(bronze_table: str, source_view: str, business_key: list[str], business_columns: list[str]) -> str:
@@ -111,9 +147,9 @@ def merge_sql(bronze_table: str, source_view: str, business_key: list[str], busi
     on = " AND ".join(f"t.{_q(k)} = s.{_q(k)}" for k in business_key)
     newer = ("(s.LH_DELTA_MS > t.LH_DELTA_MS OR t.LH_DELTA_MS IS NULL"
              " OR (s.LH_DELTA_MS = t.LH_DELTA_MS AND s.LH_STAGE_BATCH_ID > t.LH_STAGE_BATCH_ID"
-             " AND s.LH_HASH_DIFF <> t.LH_HASH_DIFF))")
-    copied = ["LH_BUSINESS_KEY", "LH_BATCH_ID", "LH_STAGE_BATCH_ID", "LH_STAGE_ROW_ID", "LH_SOURCE_SYSTEM",
-              "LH_SOURCE_FILE_NAME", "LH_SOURCE_FILE_PATH", "LH_SRC_CHANGE_DTS", "LH_DELTA_MS", "LH_HASH_DIFF",
+             " AND s.LH_ROW_HASH <> t.LH_ROW_HASH))")
+    copied = ["LH_KEY_HASH", "LH_ROW_HASH", "LH_BATCH_ID", "LH_STAGE_BATCH_ID", "LH_STAGE_ROW_ID", "LH_SOURCE_SYSTEM",
+              "LH_SOURCE_FILE_NAME", "LH_SOURCE_FILE_PATH", "LH_SRC_CHANGE_DTS", "LH_DELTA_MS",
               "LH_IS_DELETED", "LH_IS_ACTIVE", *business_columns]
     update_set = ",\n          ".join(
         [f"t.{_q(c)} = s.{_q(c)}" for c in copied] + [
@@ -123,11 +159,11 @@ def merge_sql(bronze_table: str, source_view: str, business_key: list[str], busi
             "t.LH_UPDATED_DTS = current_timestamp()",
             "t.LH_DELETED_DTS = CASE WHEN s.LH_IS_DELETED THEN coalesce(t.LH_DELETED_DTS, current_timestamp()) END",
         ])
-    insert_cols = copied + ["LH_OPERATION_CHANGE", "LH_IS_CURRENT", "LH_CREATED_DTS", "LH_UPDATED_DTS",
-                            "LH_DELETED_DTS"]
-    insert_vals = [f"s.{_q(c)}" for c in copied] + [
-        "CASE WHEN s.LH_IS_DELETED THEN 'DELETE' ELSE 'INSERT' END", "true", "current_timestamp()",
-        "current_timestamp()", "CASE WHEN s.LH_IS_DELETED THEN current_timestamp() END"]
+    insert_cols = ["LH_ROW_ID", *copied, "LH_OPERATION_CHANGE", "LH_IS_CURRENT", "LH_CREATED_DTS", "LH_UPDATED_DTS",
+                   "LH_DELETED_DTS"]
+    insert_vals = ["s.LH_ROW_ID", *[f"s.{_q(c)}" for c in copied],
+                   "CASE WHEN s.LH_IS_DELETED THEN 'DELETE' ELSE 'INSERT' END", "true", "current_timestamp()",
+                   "current_timestamp()", "CASE WHEN s.LH_IS_DELETED THEN current_timestamp() END"]
     return f"""
         MERGE INTO {bronze_table} AS t
         USING {source_view} AS s
@@ -140,19 +176,36 @@ def merge_sql(bronze_table: str, source_view: str, business_key: list[str], busi
 
 
 def bronze_watermark(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, bronze_table: str) -> int:
-    """Last stage batch merged into bronze (0 = start from the first batch; also when the bronze table is empty)."""
+    """Epoch ms of the last stage LH_LOADED_DTS merged into bronze (0 = start from the first batch; also when the
+    bronze table is empty)."""
     if spark.table(bronze_table).limit(1).count() == 0:
         return 0
     return int(get_state(spark, cfg, object_id, Layer.BRONZE).get("watermark") or 0)
 
 
-def get_increment_bronze(spark: "SparkSession", *, object_name: str, stage_table: str, bronze_table: str,
-                         business_key: list[str], cfg: FrameworkConfig, ctx: RunContext) -> list[dict]:
-    """MERGE every stage batch newer than the bronze watermark into bronze, oldest first. One dict per batch."""
+def start_bronze_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig) -> None:
+    """BRONZE row last_execution_status = RELOAD: empty the bronze table and set its watermark to 0, so this run
+    merges every stage batch again."""
+    spark.sql(f"TRUNCATE TABLE {obj.target_table}")
+    spark.sql(f"""UPDATE {cfg.table('object_state')} SET watermark = 0, delta_column = :col,
+                  updated_at = current_timestamp() WHERE object_id = :object_id AND layer = 'BRONZE'""",
+              args={"col": BRONZE_DELTA_COLUMN, "object_id": obj.object_id})
+    print(f"RELOAD {obj.object_name}: {obj.target_table} emptied, bronze watermark 0")
+
+
+def get_increment_bronze(spark: "SparkSession", *, object_name: str, cfg: FrameworkConfig,
+                         ctx: RunContext) -> list[dict]:
+    """MERGE every stage batch loaded after the bronze watermark into bronze, oldest first. One dict per batch."""
     from pyspark.sql import functions as F
 
-    obj = get_object(spark, cfg, object_name)
-    delta_column = delta_column_of(obj)
+    obj = get_object(spark, cfg, object_name, Layer.BRONZE)
+    stage_table, bronze_table, business_key = obj.source_location, obj.target_table, obj.business_key_columns
+    if (obj.delta_column or "").upper() != BRONZE_DELTA_COLUMN:
+        raise ValueError(f"object_config BRONZE delta_column for '{object_name}' must be {BRONZE_DELTA_COLUMN}, "
+                         f"not {obj.delta_column}")
+    if not business_key:
+        raise ValueError(f"object_config BRONZE business_key is empty for '{object_name}'")
+    delta_column = delta_column_of(get_object(spark, cfg, object_name, Layer.STAGE))   # the record version
     for t in (stage_table, bronze_table):
         if not spark.catalog.tableExists(t):
             raise ValueError(f"{t} does not exist - run its DDL script once in the SQL Editor")
@@ -161,30 +214,36 @@ def get_increment_bronze(spark: "SparkSession", *, object_name: str, stage_table
     missing = [c for c in business if c not in bronze_cols]
     if missing:
         add = ", ".join(f"{c} STRING" for c in missing)
-        raise ValueError(f"Stage column(s) {missing} are not in {bronze_table}. Add them to sql/bronze/... and run: "
+        raise ValueError(f"Stage column(s) {missing} are not in {bronze_table}. Add them to its DDL script and run: "
                          f"ALTER TABLE {bronze_table} ADD COLUMNS ({add})")
     bad_key = [k for k in business_key if k not in business]
     if bad_key:
         raise ValueError(f"business key column(s) {bad_key} are not columns of {stage_table}")
 
+    if obj.wants_reload:
+        start_bronze_reload(spark, cfg, obj)
     watermark = bronze_watermark(spark, cfg, obj.object_id, bronze_table)
-    stage = spark.table(stage_table).where(F.col("LH_BATCH_ID") > F.lit(watermark))
-    batches = [int(r[0]) for r in stage.select("LH_BATCH_ID").distinct().orderBy("LH_BATCH_ID").collect()]
-    print(f"{object_name}: bronze watermark = stage batch {watermark}; {len(batches)} stage batch(es) to merge: "
-          f"{batches}")
+    loaded_ms = epoch_millis("LH_LOADED_DTS")
+    stage = spark.table(stage_table).where(loaded_ms > F.lit(watermark))
+    batches = [(int(r["b"]), int(r["ms"])) for r in (
+        stage.groupBy(F.col("LH_BATCH_ID").alias("b")).agg(F.max(loaded_ms).alias("ms"))
+             .orderBy("ms", "b").collect())]
+    print(f"{object_name}: {stage_table} -> {bronze_table}; bronze watermark = {watermark} (epoch ms of stage "
+          f"LH_LOADED_DTS); {len(batches)} stage batch(es) to merge: {[b for b, _ in batches]}")
     if not batches:
         return []
     bronze_batch = allocate_batch(spark, cfg, ctx).batch_id      # one batch id per bronze run (batch_log)
     run_ctx = ctx.with_batch(bronze_batch)
     view = f"_bronze_src_{object_name}"
     results = []
-    for stage_batch in batches:
+    for stage_batch, batch_ms in batches:
         with ExecutionLogger(spark, cfg, run_ctx, obj, Layer.BRONZE) as ex:
             try:
                 batch_rows = stage.where(F.col("LH_BATCH_ID") == F.lit(stage_batch))
                 n_stage = batch_rows.count()
                 src = stage_versions(batch_rows, business_key=business_key, business_columns=business,
                                      delta_column=delta_column, bronze_batch_id=bronze_batch)
+                src = with_row_ids(src, spark.table(bronze_table), business_key)
                 n_keys = src.count()
                 src.createOrReplaceTempView(view)
                 spark.sql(merge_sql(bronze_table, view, business_key, business))
@@ -204,13 +263,14 @@ def get_increment_bronze(spark: "SparkSession", *, object_name: str, stage_table
                     execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                     layer=Layer.BRONZE)
                 raise
-        mark_success(spark, cfg, obj.object_id, Layer.BRONZE, ctx.run_id, None, watermark=stage_batch,
+        mark_success(spark, cfg, obj.object_id, Layer.BRONZE, ctx.run_id, None, watermark=batch_ms,
                      delta_column=BRONZE_DELTA_COLUMN)
-        result = {"stage_batch": stage_batch, "bronze_batch": bronze_batch, "stage_rows": n_stage,
-                  "keys": n_keys, "inserted": ex.counts.inserted, "updated": ex.counts.updated,
-                  "deleted": ex.counts.deleted, "execution_id": ex.execution_id}
+        result = {"stage_batch": stage_batch, "watermark": batch_ms, "bronze_batch": bronze_batch,
+                  "stage_rows": n_stage, "keys": n_keys, "inserted": ex.counts.inserted,
+                  "updated": ex.counts.updated, "deleted": ex.counts.deleted, "execution_id": ex.execution_id}
         print(f"  stage batch {stage_batch}: {n_stage} stage rows, {n_keys} keys -> inserted {ex.counts.inserted}, "
-              f"updated {ex.counts.updated}, deleted {ex.counts.deleted} (bronze batch {bronze_batch})")
+              f"updated {ex.counts.updated}, deleted {ex.counts.deleted}; watermark {batch_ms} "
+              f"(bronze batch {bronze_batch})")
         results.append(result)
     spark.catalog.dropTempView(view)
     return results

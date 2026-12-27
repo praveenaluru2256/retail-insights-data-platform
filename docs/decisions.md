@@ -57,6 +57,35 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-035 – Bronze v2: bronze_<system> schemas, layer-wise object_config, md5 hashes, epoch watermark, three jobs
+**Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted (refines ADR-034)
+
+**Decision.**
+- Bronze tables move to one schema per source system, mirroring stage: `bronze_<system>.<table>`
+  (DDL `sql/bronze/bronze_<system>/<table>.sql`, notebooks `notebooks/bronze/bronze_<system>/<table>.py`).
+  The old `bronze` schema and its tables are dropped.
+- `object_config` holds one row per object **and layer** (PK `object_id, layer`), with `source_location`,
+  `target_table` and `business_key`; `last_layer` is dropped. STAGE rows: landing folder → stage table, delta column
+  SYSTEMMODIFIEDDATE / LASTMODIFIEDDATE. BRONZE rows: stage table → bronze table, delta column `LH_LOADED_DTS`.
+  `last_execution_status` (and RELOAD) is per layer: a BRONZE RELOAD truncates bronze and merges stage again.
+  `object_state` and `execution_log` reference `(object_id, layer)`.
+- New bronze LH columns: `LH_ROW_ID` (record sequence, kept on update), `LH_KEY_HASH` = md5 of the business key,
+  `LH_ROW_HASH` = md5 of the business columns (replaces `LH_BUSINESS_KEY` and the SHA-256 `LH_HASH_DIFF`).
+- The bronze watermark is epoch milliseconds of stage `LH_LOADED_DTS`, like the stage watermark; bronze still merges
+  batch by batch in stage `LH_BATCH_ID` order.
+- `daily_load` is split into `landing_load` (06:00), `stage_load` (06:30) and `bronze_load` (07:30), each with its own
+  paused schedule and serverless `PERFORMANCE_OPTIMIZED`.
+- Two new bronze rules: `unique.LH_ROW_ID` and `expression.key_hash` (9 per table).
+
+**Why.** Each layer is configured and tracked on its own row, so the notebooks read source, target and key from
+metadata instead of hard-coding them, and one layer's status never overwrites another's. Every watermark is now the
+same unit (epoch ms of a timestamp). md5 keys / row hashes are the usual lakehouse change-detection columns for
+silver SCD. Separate jobs let landing, stage and bronze be run, repaired and scheduled independently. A SQL warehouse
+size does not affect notebook jobs (serverless job compute; Free Edition offers only 2X-Small), so speed comes from
+performance-optimized serverless.
+
+---
+
 ## ADR-034 – Bronze: one row per key, MERGE with CDC per stage batch, soft deletes
 **Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted
 

@@ -130,7 +130,7 @@ class DQRun:
     rules: list[Rule] | None = None   # None = read metadata.dq_rules
     excluded_columns: tuple[str, ...] | None = None   # None = read object_config
     read_table: Callable[[str], "DataFrame"] | None = None   # how tables are read (tests pass their own)
-    layer: str = "STAGE"              # STAGE | BRONZE: object_config.last_layer, execution_error.layer
+    layer: str = "STAGE"              # STAGE | BRONZE: the object_config row updated, execution_error.layer
 
     results: list[dict] = field(default_factory=list)
     loaded: list[LoadedFile] = field(default_factory=list)
@@ -147,7 +147,7 @@ class DQRun:
             self.rules = load_rules(self.spark, self.cfg.table("dq_rules"), self.object_name, self.target_table)
         if self.excluded_columns is None or self.delta_column is None:
             from retail_insights.macros import delta_column_of, get_object
-            obj = get_object(self.spark, self.cfg, self.object_name)
+            obj = get_object(self.spark, self.cfg, self.object_name, self.layer)
             self.object_id, self.recipients = obj.object_id, list(obj.notification_recipients or [])
             if self.excluded_columns is None:
                 self.excluded_columns = tuple(obj.excluded_columns or ())
@@ -309,7 +309,7 @@ class DQRun:
         """End of the stage / bronze notebook: record the status, log what failed, then fail the task.
 
         object_config      last_execution_status = SUCCESS | FAILED (the load crashed) | ERROR (loaded, but an ERROR
-                           rule failed or a file was rejected), last_layer = self.layer, last_run_id
+                           rule failed or a file was rejected), last_run_id - on the object's row for self.layer
 
         execution_error    one row per problem: the load error (RUNTIME, unless the load already logged it with its
                            execution_id), the rejected file (FILE_VALIDATION) and each failed ERROR rule (DATA_QUALITY)
@@ -321,7 +321,7 @@ class DQRun:
         from retail_insights.macros import set_last_execution
 
         status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
-        try:                                    # object_config.last_layer / last_run_id / last_execution_status
+        try:                                    # object_config last_run_id / last_execution_status (this layer's row)
             set_last_execution(self.spark, self.cfg, self.object_name, layer=self.layer, run_id=self.ctx.run_id,
                                status=status)
         except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error

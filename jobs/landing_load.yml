@@ -1,0 +1,51 @@
+# =============================================================
+# Lakeflow Job: landing_load   (deliver one simulated source day -> S3 raw/ + the landing volume)
+#
+# How to create / update it (no CLI needed):
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
+#   -> replace everything with this file -> Save.
+#   Later changes: edit this file in Git, then paste it again the same way.
+#
+#   put_delivery_s3   one task: writes the next day's 10 files to S3 (raw/<system>/) and the landing volume
+#
+# * Runs first every day (06:00). stage_load (06:30) loads what it delivered; bronze_load (07:30) follows.
+# * A delivery is refused while the previous day's files still wait in landing (stage has not loaded them).
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Notebooks run from the Databricks Git folder (pull the branch you want first).
+# =============================================================
+resources:
+  jobs:
+    landing_load:
+      name: landing_load
+      description: >-
+        Deliver the next simulated source day of the 10 tables to S3 (raw/<system>/) and the landing volume.
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      parameters:
+        - name: run_id
+          default: "{{job.run_id}}"
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"       # 06:00 every day
+        timezone_id: America/Chicago
+        pause_status: PAUSED
+      email_notifications:
+        on_failure:
+          - alurupraveen2000@gmail.com
+      tags:
+        project: retail-insights
+        layer: landing
+      tasks:
+        - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/landing/put_delivery_s3
+          max_retries: 0                   # a refused delivery (files still waiting) fails the same way again
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800

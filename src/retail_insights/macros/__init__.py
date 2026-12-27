@@ -3,7 +3,7 @@
     stage   get_increment_stage(spark, df, object_name=..., target_table=...)   delta column = object_config
             delta_column_of(obj)          SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, from object_config.delta_column
             archive_path / archive_file   move a loaded source file to archive/<system>/YYYY/MM/DD/
-            set_last_execution            object_config.last_layer / last_run_id / last_execution_status
+            set_last_execution            object_config last_run_id / last_execution_status of one layer's row
             start_reload / archived_files last_execution_status = RELOAD: empty the table, reload every archived file
     bronze  get_increment_bronze(spark, object_name=..., stage_table=..., bronze_table=..., business_key=[...])
             MERGE each new stage batch into bronze (one row per key, INSERT / UPDATE / soft DELETE)

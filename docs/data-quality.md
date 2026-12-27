@@ -105,7 +105,7 @@ bad file's rows.
 The generator injects known dirty rows (lower-case payment methods, quantity 0, negative amounts, null emails,
 upper-case emails with spaces...). Their rules are `WARN`: Stage keeps data as delivered and Silver cleans it.
 
-The `daily_load` job runs a table only after the tables its `relationships` rules point to
+The `stage_load` job runs a table only after the tables its `relationships` rules point to
 (e.g. `order_items` after `orders` and `products`), so a child is never checked before its parent's file of the
 same day is loaded.
 
@@ -157,10 +157,10 @@ FROM retail_insights.metadata.dq_rules WHERE object_name = 'orders' ORDER BY rul
 
 ## Bronze checks
 
-Each bronze table has 7 ERROR rules of its own (`rule_id = bronze.<table>.<check>`, `target_table =
-retail_insights.bronze.<table>`), written by the MERGE at the end of `sql/bronze/<table>.sql` and checked by
-`tests/validation/bronze_checks.py` with the same `DQRun` (`layer = "BRONZE"`): key filled and unique,
-`LH_OPERATION_CHANGE` values, flags consistent, and stage → bronze reconciliation (row count, latest version, soft
+Each bronze table has 9 ERROR rules of its own (`rule_id = bronze.<table>.<check>`, `target_table =
+retail_insights.bronze_<system>.<table>`), written by the MERGE at the end of `sql/bronze/bronze_<system>/<table>.sql` and checked by
+`tests/validation/bronze_checks.py` with the same `DQRun` (`layer = "BRONZE"`): key filled and unique, `LH_ROW_ID`
+unique, `LH_OPERATION_CHANGE` values, flags consistent, `LH_KEY_HASH` = md5 of the key, and stage → bronze reconciliation (row count, latest version, soft
 deletes). Rules are loaded per `target_table`, so the stage and bronze rule sets of a table never mix. See
 [bronze-layer.md](bronze-layer.md).
 

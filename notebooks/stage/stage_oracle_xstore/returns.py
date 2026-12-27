@@ -14,7 +14,7 @@
 # MAGIC | 3. Archive | the file moves to `archive/oracle_xstore/YYYY/MM/DD/` |
 # MAGIC | 4. Reconcile | source → stage, stage → source, sums per file (`tests/validation`) |
 # MAGIC | 5. Data quality | not_null, unique, accepted_values, relationships, row and table rules on the rows loaded, total records |
-# MAGIC | 6. Status | `object_config.last_layer` = STAGE, `last_run_id`, `last_execution_status` = SUCCESS / FAILED (load crashed) / ERROR (data quality or rejected file) |
+# MAGIC | 6. Status | `object_config` (STAGE row): `last_run_id`, `last_execution_status` = SUCCESS / FAILED (load crashed) / ERROR (data quality or rejected file) |
 # MAGIC
 # MAGIC **Reload a table:** `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = '<table>'` – the next run empties the stage table, sets the watermark to 0 and loads every archived file again.
 # MAGIC

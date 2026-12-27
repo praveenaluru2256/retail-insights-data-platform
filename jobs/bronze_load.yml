@@ -1,36 +1,42 @@
 # =============================================================
-# Lakeflow Job: bronze_load   (stage -> bronze, MERGE with CDC; separate from daily_load)
+# Lakeflow Job: bronze_load   (stage -> bronze_<system> tables, MERGE with CDC)
 #
 # How to create / update it (no CLI needed):
-#   Jobs & Pipelines -> Create -> Job -> ⋮ (top right) -> Edit as YAML
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
 #   -> replace everything with this file -> Save.
 #   Later changes: edit this file in Git, then paste it again the same way.
 #
 #   bronze_suppliers, bronze_stores, bronze_promotions, bronze_customers   first
-#   bronze_products     after suppliers
-#   bronze_orders       after customers, stores, promotions
-#   bronze_inventory    after stores, products
-#   bronze_order_items  after orders, products
-#   bronze_payments     after orders
-#   bronze_returns      after order_items, customers
+#   bronze_products      after suppliers
+#   bronze_orders        after customers, stores, promotions
+#   bronze_inventory     after stores, products
+#   bronze_order_items   after orders, products
+#   bronze_payments      after orders
+#   bronze_returns       after order_items, customers
 #
-# * Each task MERGEs every stage batch its table has not merged yet (stage LH_BATCH_ID > object_state.watermark,
-#   layer BRONZE), so the job can run any time after daily_load - once a day, or after several stage days at once.
-# * Parents before children (same order as daily_load), at most 4 tasks at the same time (Free Edition: 5).
+# * Each task MERGEs the stage rows its table has not merged yet (epoch ms(stage LH_LOADED_DTS) >
+#   object_state.watermark, object_config BRONZE row), batch by batch (stage LH_BATCH_ID), so the job can run any
+#   time after stage_load - once a day, or after several stage days at once. Runs at 07:30.
+# * Parents before children (same order as stage_load), at most 4 tasks at the same time (Free Edition: 5).
 # * Job parameter run_id = {{job.run_id}}: all 10 tables of one run share one 5-digit bronze batch (batch_log).
-# * No automatic retries: a failed task stops at the stage batch that failed; fix it and Repair run - the task
-#   starts again from that batch (batches already merged are not merged twice).
-# * The schedule is created PAUSED (07:30, one hour after daily_load): turn it on when you want it.
+# * A failed task stops at the stage batch that failed; fix it and Repair run - the task starts again from that
+#   batch (batches already merged are not merged twice).
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Notebooks run from the Databricks Git folder (pull the branch you want first).
 # =============================================================
 resources:
   jobs:
     bronze_load:
       name: bronze_load
       description: >-
-        MERGE the new stage batches of the 10 tables into bronze (one row per business key, INSERT / UPDATE /
-        soft DELETE, LH_OPERATION_CHANGE), batch by batch with a watermark per table, then data-quality checks.
+        MERGE the new stage rows of the 10 tables into bronze_<system> tables (one row per business key, INSERT / UPDATE / soft DELETE, LH_OPERATION_CHANGE), batch by batch with an epoch watermark per table, then data-quality checks.
       max_concurrent_runs: 1
-      performance_target: STANDARD       # Free Edition: standard serverless uses less of the daily quota
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
       queue:
         enabled: true
       timeout_seconds: 7200
@@ -38,7 +44,7 @@ resources:
         - name: run_id
           default: "{{job.run_id}}"
       schedule:
-        quartz_cron_expression: "0 30 7 * * ?"       # 07:30 every day (daily_load is 06:30)
+        quartz_cron_expression: "0 30 7 * * ?"       # 07:30 every day
         timezone_id: America/Chicago
         pause_status: PAUSED
       email_notifications:
@@ -50,25 +56,25 @@ resources:
       tasks:
         - task_key: bronze_suppliers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/suppliers
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_sap_ariba/suppliers
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: bronze_stores
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/stores
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_workday/stores
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: bronze_promotions
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/promotions
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_salesforce_mc/promotions
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
         - task_key: bronze_customers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/customers
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_salesforce/customers
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -76,7 +82,7 @@ resources:
           depends_on:
             - task_key: bronze_suppliers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/products
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_sap_s4hana/products
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -86,7 +92,7 @@ resources:
             - task_key: bronze_stores
             - task_key: bronze_promotions
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/orders
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_oracle_xstore/orders
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -95,7 +101,7 @@ resources:
             - task_key: bronze_stores
             - task_key: bronze_products
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/inventory
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_manhattan_wms/inventory
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -104,7 +110,7 @@ resources:
             - task_key: bronze_orders
             - task_key: bronze_products
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/order_items
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_oracle_xstore/order_items
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -112,7 +118,7 @@ resources:
           depends_on:
             - task_key: bronze_orders
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/payments
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_adyen/payments
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800
@@ -121,7 +127,7 @@ resources:
             - task_key: bronze_order_items
             - task_key: bronze_customers
           notebook_task:
-            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/returns
+            notebook_path: /Workspace/Users/alurupraveen2000@gmail.com/retail-insights-data-platform/notebooks/bronze/bronze_oracle_xstore/returns
           max_retries: 0                   # a failed batch resumes on the next run (watermark per batch)
           disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
           timeout_seconds: 1800

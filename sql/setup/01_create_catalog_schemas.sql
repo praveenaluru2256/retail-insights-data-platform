@@ -23,7 +23,16 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.stage_oracle_xstore COMMENT 'Stage: 
 CREATE SCHEMA IF NOT EXISTS retail_insights.stage_adyen         COMMENT 'Stage: deliveries from ADYEN - business columns as delivered (STRING) + LH columns';
 CREATE SCHEMA IF NOT EXISTS retail_insights.stage_manhattan_wms COMMENT 'Stage: deliveries from MANHATTAN_WMS - business columns as delivered (STRING) + LH columns';
 
-CREATE SCHEMA IF NOT EXISTS retail_insights.bronze  COMMENT 'Raw ingested Delta tables with ingestion metadata';
+-- Bronze: one schema per source system, mirroring stage (bronze_<system>.<table>)
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_salesforce    COMMENT 'Bronze: SALESFORCE tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_salesforce_mc COMMENT 'Bronze: SALESFORCE_MC tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_sap_s4hana    COMMENT 'Bronze: SAP_S4HANA tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_sap_ariba     COMMENT 'Bronze: SAP_ARIBA tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_workday       COMMENT 'Bronze: WORKDAY tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_oracle_xstore COMMENT 'Bronze: ORACLE_XSTORE tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_adyen         COMMENT 'Bronze: ADYEN tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+CREATE SCHEMA IF NOT EXISTS retail_insights.bronze_manhattan_wms COMMENT 'Bronze: MANHATTAN_WMS tables - one row per business key (latest version, soft deletes), LH columns + business columns';
+
 CREATE SCHEMA IF NOT EXISTS retail_insights.silver  COMMENT 'Cleansed, deduplicated, standardized Delta tables';
 CREATE SCHEMA IF NOT EXISTS retail_insights.gold    COMMENT 'Dimensional model - facts, dimensions, aggregates';
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata COMMENT 'Metadata framework - config, state, logs';
@@ -32,7 +41,7 @@ CREATE SCHEMA IF NOT EXISTS retail_insights.metadata COMMENT 'Metadata framework
 CREATE VOLUME IF NOT EXISTS retail_insights.landing.raw_files COMMENT 'Landing zone for source files - mirrors S3 raw/, error/, archive/ layout';
 
 -- ---------- Validation ----------
--- Expected: bronze, default, gold, landing, metadata, silver, 8 stage_* schemas, volume raw_files
+-- Expected: 8 bronze_* schemas, default, gold, landing, metadata, silver, 8 stage_* schemas, volume raw_files
 SELECT schema_name, comment
 FROM retail_insights.information_schema.schemata
 WHERE schema_name <> 'information_schema'

@@ -343,7 +343,7 @@ FROM retail_insights.metadata.dq_results WHERE rule_type = 'source_to_stage' ORD
 
 ## Last execution status and RELOAD
 
-After each run the stage notebook writes `object_config.last_layer = 'STAGE'`, `last_run_id` and `last_execution_status`:
+After each run the stage notebook writes `last_run_id` and `last_execution_status` on the object's STAGE row in `object_config`:
 
 | Status | Meaning |
 |---|---|
