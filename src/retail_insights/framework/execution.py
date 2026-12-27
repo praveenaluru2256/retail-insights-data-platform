@@ -66,8 +66,8 @@ class ExecutionLogger:
     attempt: int = 1
     watermark_before: datetime | None = None
     watermark_after: datetime | None = None
-    watermark_epoch_before: int | None = None   # stage delta-column watermark (epoch seconds) used as filter
-    watermark_epoch_after: int | None = None    # max delta column loaded (epoch seconds)
+    watermark_epoch_before: int | None = None   # stage delta-column watermark (epoch milliseconds) used as filter
+    watermark_epoch_after: int | None = None    # max delta column loaded (epoch milliseconds)
     rows_filtered: int | None = None            # stage rows skipped because delta column <= watermark
     batch_used: bool = True                     # False: nothing written, so the row does not hold the batch id
     execution_id: str = field(default_factory=lambda: str(uuid.uuid4()))

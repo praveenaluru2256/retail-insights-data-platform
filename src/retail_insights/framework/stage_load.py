@@ -1,7 +1,9 @@
 """Stage row helpers used by get_increment_stage (src/retail_insights/macros/stage.py).
 
     add_lh_columns      source DataFrame -> 11 LH columns first + business columns (UPPER CASE, STRING)
-    epoch_seconds       epoch seconds of a STRING date column (the delta-column comparison)
+    epoch_millis        epoch milliseconds of a STRING date column (the delta-column comparison)
+    epoch_seconds       epoch seconds of a STRING date column
+    millis_to_datetime  epoch milliseconds -> timestamp
     epoch_to_datetime   epoch seconds -> timestamp for the metadata tables
 """
 
@@ -18,6 +20,21 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 # ---------------------------------------------------------------------------- pure helpers
+def epoch_millis(column: str):
+    """Epoch milliseconds (UTC) of a STRING date column (NULL when the value is not a date) - the unit of
+    object_state.watermark, e.g. 2026-12-27 16:29:54 -> 1798388994000."""
+    from pyspark.sql import functions as F
+
+    return F.expr(f"unix_millis(try_cast(`{column}` AS TIMESTAMP))")
+
+
+def millis_to_datetime(millis: int | None) -> datetime | None:
+    """Epoch milliseconds -> naive UTC datetime."""
+    if millis is None:
+        return None
+    return datetime.fromtimestamp(int(millis) / 1000, tz=timezone.utc).replace(tzinfo=None)
+
+
 def epoch_seconds(column: str):
     """Epoch seconds of a STRING date column (NULL when the value is not a date)."""
     from pyspark.sql import functions as F

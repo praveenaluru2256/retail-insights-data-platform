@@ -13,11 +13,11 @@
 --   ADYEN          payment gateway - payments
 --   MANHATTAN_WMS  warehouse management - inventory
 --
--- Columns: object_id, object_name, source_system, source_format, watermark_column, is_active, updated_at,
+-- Columns: object_id, object_name, source_system, source_format, delta_column, is_active, updated_at,
 --          delivery_mode, last_run_id, last_layer, last_execution_status
---   watermark_column = delta column per table: SYSTEMMODIFIEDDATE (when the source system changed the row) or
+--   delta_column = delta column per table: SYSTEMMODIFIEDDATE (when the source system changed the row) or
 --     LASTMODIFIEDDATE (when the record was last modified). Stage loads only rows with
---     epoch(<watermark_column>) > object_state.watermark_epoch. customers uses SYSTEMMODIFIEDDATE, the other
+--     epoch ms(<delta_column>) > object_state.watermark. customers uses SYSTEMMODIFIEDDATE, the other
 --     9 tables LASTMODIFIEDDATE. Switching a table that already has a watermark: docs/stage-layer.md
 --     "Changing the delta column" (the load stops until the watermark is reset, so no rows are skipped).
 --   last_run_id, last_layer, last_execution_status are written by the pipelines after each run (this MERGE never touches
@@ -29,7 +29,7 @@
 MERGE INTO retail_insights.metadata.object_config AS t
 USING (
   SELECT * FROM VALUES
-  -- object_id, object_name, source_system, source_format, watermark_column, delivery_mode
+  -- object_id, object_name, source_system, source_format, delta_column, delivery_mode
   (1,  'suppliers',   'SAP_ARIBA',     'csv',     'LASTMODIFIEDDATE',   'INCREMENTAL'),
   (2,  'stores',      'WORKDAY',       'csv',     'LASTMODIFIEDDATE',   'INCREMENTAL'),
   (3,  'promotions',  'SALESFORCE_MC', 'json',    'LASTMODIFIEDDATE',   'INCREMENTAL'),
@@ -40,21 +40,21 @@ USING (
   (8,  'payments',    'ADYEN',         'csv',     'LASTMODIFIEDDATE',   'INCREMENTAL'),
   (9,  'returns',     'ORACLE_XSTORE', 'json',    'LASTMODIFIEDDATE',   'INCREMENTAL'),
   (10, 'inventory',   'MANHATTAN_WMS', 'csv',     'LASTMODIFIEDDATE',   'INCREMENTAL')
-  AS s(object_id, object_name, source_system, source_format, watermark_column, delivery_mode)
+  AS s(object_id, object_name, source_system, source_format, delta_column, delivery_mode)
 ) AS s
 ON t.object_id = s.object_id
 WHEN MATCHED THEN UPDATE SET
   t.object_name = s.object_name, t.source_system = s.source_system, t.source_format = s.source_format,
-  t.watermark_column = s.watermark_column, t.delivery_mode = s.delivery_mode, t.updated_at = current_timestamp()
-WHEN NOT MATCHED THEN INSERT (object_id, object_name, source_system, source_format, watermark_column, is_active,
+  t.delta_column = s.delta_column, t.delivery_mode = s.delivery_mode, t.updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (object_id, object_name, source_system, source_format, delta_column, is_active,
   updated_at, delivery_mode, last_run_id, last_layer, last_execution_status)
-VALUES (s.object_id, s.object_name, s.source_system, s.source_format, s.watermark_column, true,
+VALUES (s.object_id, s.object_name, s.source_system, s.source_format, s.delta_column, true,
   current_timestamp(), s.delivery_mode, NULL, NULL, NULL);
 
 -- Initialise state for any object that has none yet (never overwrites progress)
 INSERT INTO retail_insights.metadata.object_state
-  (object_id, object_name, watermark_column, watermark_epoch, watermark_ts, last_load_date,
+  (object_id, object_name, watermark_column, watermark, last_load_date,
    last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
-SELECT c.object_id, c.object_name, c.watermark_column, NULL, NULL, NULL, NULL, NULL, 0, current_timestamp()
+SELECT c.object_id, c.object_name, c.delta_column, NULL, NULL, NULL, NULL, 0, current_timestamp()
 FROM retail_insights.metadata.object_config c
 LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id;

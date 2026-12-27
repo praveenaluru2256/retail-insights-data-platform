@@ -17,7 +17,7 @@
 --   dq_logs                                       - one summary row per stage table per run
 --
 -- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql,
--- then 05_rename_object_state_columns.sql.
+-- then 05_rename_object_state_columns.sql, then 06_delta_column_watermark_ms.sql.
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (file prefix and stage table name)',
   source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM, stage_<system> schema, raw/<system>/ folder)',
   source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
-  watermark_column          STRING         NOT NULL COMMENT 'Delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE. Stage loads only rows with epoch(delta column) > object_state.last_watermark_epoch',
+  delta_column              STRING         NOT NULL COMMENT 'Delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE. Stage loads only rows with epoch ms(delta column) > object_state.watermark',
   is_active                 BOOLEAN        NOT NULL COMMENT 'Only active objects are processed',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row (config or last execution)',
   delivery_mode             STRING         NOT NULL COMMENT 'INCREMENTAL (the first delivery is the baseline, later ones the changes)',
@@ -48,9 +48,8 @@ COMMENT 'Framework configuration: one row per source object, with its last execu
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
-  watermark_column          STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.watermark_column no longer matches)',
-  watermark_epoch           BIGINT                  COMMENT 'Highest delta column value loaded into stage, as epoch seconds (UTC); the next load reads only rows above it (0 = load everything)',
-  watermark_ts              TIMESTAMP               COMMENT 'watermark_epoch as a timestamp (UTC), for reading',
+  watermark_column          STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.delta_column no longer matches)',
+  watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into stage, in epoch milliseconds (UTC), e.g. 1798388994000; the next load reads only rows above it (0 = load everything)',
   last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
   last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
   last_success_at           TIMESTAMP               COMMENT 'When the last successful load finished',
@@ -221,7 +220,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_logs (
   batch_id                  INT                     COMMENT '5-digit batch loaded in this run (null: nothing loaded)',
   object_name               STRING         NOT NULL,
   target_table              STRING         NOT NULL,
-  delta_column              STRING                  COMMENT 'Delta column used for the load (object_config.watermark_column)',
+  delta_column              STRING                  COMMENT 'Delta column used for the load (object_config.delta_column)',
   files_checked             INT                     COMMENT 'Source files checked in this run',
   rows_loaded               BIGINT                  COMMENT 'Rows inserted into stage in this run',
   rules_checked             INT                     COMMENT 'Results written to dq_results in this run',

@@ -23,7 +23,7 @@ from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_sc
 from .errors import ErrorType, Severity, log_error, log_errors_df
 from .execution import ExecutionLogger, Layer, Status
 from .batch import Batch, LazyBatch, allocate_batch, next_batch_id
-from .stage_load import add_lh_columns, epoch_seconds, epoch_to_datetime
+from .stage_load import add_lh_columns, epoch_millis, epoch_seconds, epoch_to_datetime, millis_to_datetime
 from .landing import (
     UNRECOGNISED, LandingFile, ValidationResult, dated_rel_path, discover_archived_files, discover_files,
     discover_unrecognised_files, log_rejected_files, move_to_archive, move_to_error, s3_mirror_commands,
@@ -47,7 +47,7 @@ __all__ = [
     "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
     "validate_file", "validate_object_files",
     "Batch", "LazyBatch", "allocate_batch", "next_batch_id",
-    "add_lh_columns", "epoch_seconds", "epoch_to_datetime",
+    "add_lh_columns", "epoch_millis", "epoch_seconds", "epoch_to_datetime", "millis_to_datetime",
     "discover_archived_files", "move_to_archive", "s3_move_commands",
     "UNRECOGNISED", "dated_rel_path", "discover_unrecognised_files", "move_to_error", "system_folder",
     "validate_unrecognised_files",
