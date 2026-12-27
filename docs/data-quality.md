@@ -23,7 +23,7 @@ for each waiting file (oldest first):
     3. archive the file
     4. RECONCILIATION rules    source -> stage, stage -> source, sums (re-reads the archived file)
 5. COLUMN / ROW / TABLE rules  on the rows this run loaded
-   total_records               whole table vs execution_log
+   total_records               whole table vs the source_to_stage results in dq_results
 6. save results -> metadata.dq_results, summary -> metadata.dq_logs
 7. any failed ERROR rule       -> execution_error + error_notification, then the task fails
                                   (rows already loaded stay in stage)
@@ -83,7 +83,7 @@ bad file's rows.
 | `source_to_stage` | per file: source rows newer than the watermark (recounted from the archived file) = stage rows of the file = rows loaded; rows read = loaded + filtered |
 | `stage_to_source` | per file: the archived file exists, still has the rows read, and every stage row points to a real file row (`LH_SOURCE_ROW_NUM`) |
 | `sum_match` | per file: `SUM(amount)` of the new source rows = `SUM(amount)` in stage (orders TOTAL_AMOUNT, order_items LINE_TOTAL, payments AMOUNT, returns REFUND_AMOUNT, inventory QUANTITY_ON_HAND) |
-| `total_records` | whole table: stage rows per (`LH_BATCH_ID`, `LH_SOURCE_FILE_PATH`) = `execution_log.rows_inserted`, and the totals match |
+| `total_records` | whole table: stage rows per (`LH_BATCH_ID`, `LH_SOURCE_FILE_PATH`) = the source rows its `source_to_stage` result recorded in `dq_results`, and the totals match (files loaded before the checks existed are reported, not failed) |
 
 ## Rules per table (227)
 

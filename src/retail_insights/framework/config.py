@@ -49,55 +49,74 @@ class FrameworkConfig:
         )
 
 
+# Source columns that are never loaded, per object. Not in object_config any more (ADR-030): only archived files from
+# before Dec 2026 still carry them (customers.loyalty_tier was removed from the model, ADR-021). A reload of those files
+# must skip them instead of stopping on a "new column".
+EXCLUDED_SOURCE_COLUMNS: dict[str, tuple[str, ...]] = {"customers": ("loyalty_tier",)}
+
+LAST_EXECUTION_STATUSES = ("SUCCESS", "FAILED", "ERROR", "RELOAD")
+
+
 @dataclass(frozen=True)
 class ObjectConfig:
-    """One row of metadata.object_config."""
+    """One row of metadata.object_config (one row per source object).
 
+    Columns of the table: object_id, object_name, source_system, source_format, watermark_column, is_active,
+    updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults
+    (they used to be columns and are still read by the older discovery / bronze helpers).
+    """
+
+    # ---- metadata.object_config columns
     object_id: int
     object_name: str
     source_system: str
     source_format: str
-    landing_subpath: str
-    file_name_regex: str
-    primary_keys: list[str]
-    bronze_table: str
-    silver_table: str
-    load_order: int
-    is_active: bool
-    max_retries: int
-    retry_delay_seconds: int
-    notify_on_failure: bool
-    dq_enabled: bool
-    source_options: dict[str, str] = field(default_factory=dict)
-    watermark_column: str | None = None
-    cdc_op_column: str | None = None
-    cdc_delete_value: str | None = None
-    gold_table: str | None = None
-    gold_scd_type: str | None = None
-    notification_recipients: list[str] = field(default_factory=list)
-    description: str | None = None
+    watermark_column: str | None = None          # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
+    is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
-    stage_table: str | None = None
-    change_ts_columns: list[str] = field(default_factory=lambda: ["cdc_ts", "updated_at"])
-    excluded_columns: list[str] = field(default_factory=list)   # source columns never loaded (e.g. loyalty_tier)
+    last_run_id: str | None = None               # job run id of the last execution of the object
+    last_layer: str | None = None                # layer of the last execution: STAGE | BRONZE | SILVER | GOLD
+    last_execution_status: str | None = None     # SUCCESS | FAILED | ERROR | RELOAD (RELOAD = reload on next run)
+    updated_at: Any = None
+
+    # ---- code defaults (not columns)
+    change_ts_columns: list[str] = field(default_factory=lambda: ["SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE",
+                                                                  "cdc_ts", "updated_at"])
+    cdc_op_column: str | None = "cdc_op"         # archived files from before Dec 2026 still carry cdc_op (I/U/D)
+    cdc_delete_value: str | None = "D"
+    primary_keys: list[str] = field(default_factory=list)
+    source_options: dict[str, str] = field(default_factory=dict)
+    max_retries: int = 0
+    retry_delay_seconds: int = 0
+    notify_on_failure: bool = True
+    notification_recipients: list[str] = field(default_factory=list)
+    load_order: int = 0
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ObjectConfig":
         names = cls.__dataclass_fields__.keys()
-        data = {k: row[k] for k in names if k in row}
-        data["primary_keys"] = list(data.get("primary_keys") or [])
-        data["source_options"] = dict(data.get("source_options") or {})
-        data["notification_recipients"] = list(data.get("notification_recipients") or [])
-        if data.get("delivery_mode") is None:
-            data.pop("delivery_mode", None)
-        if data.get("change_ts_columns") is None:
-            data.pop("change_ts_columns", None)
-        else:
-            data["change_ts_columns"] = list(data["change_ts_columns"])
-        data["excluded_columns"] = [c.lower() for c in (data.get("excluded_columns") or [])]
-        if not data.get("stage_table"):
-            data["stage_table"] = f"{stage_schema_name(data.get('source_system'))}.{data['object_name']}"
+        data = {k: row[k] for k in names if k in row and row[k] is not None}
         return cls(**data)
+
+    @property
+    def excluded_columns(self) -> list[str]:
+        return list(EXCLUDED_SOURCE_COLUMNS.get(self.object_name, ()))
+
+    @property
+    def stage_table(self) -> str:
+        return f"{stage_schema_name(self.source_system)}.{self.object_name}"
+
+    @property
+    def landing_subpath(self) -> str:
+        return f"raw/{(self.source_system or '').lower()}"
+
+    @property
+    def file_name_regex(self) -> str:
+        return rf"^{self.object_name}(_[0-9]{{8}})?\.{self.source_format}$"
+
+    @property
+    def wants_reload(self) -> bool:
+        return (self.last_execution_status or "").upper() == "RELOAD"
 
     def landing_path(self, cfg: FrameworkConfig) -> str:
         return f"{cfg.landing_root.rstrip('/')}/{self.landing_subpath}"
@@ -117,11 +136,11 @@ def load_object_configs(
     object_names: list[str] | None = None,
     only_active: bool = True,
 ) -> list[ObjectConfig]:
-    """Read object_config, optionally filtered, ordered by load_order then object_id."""
+    """Read object_config, optionally filtered, ordered by object_id."""
     df = spark.table(cfg.table("object_config"))
     if only_active:
         df = df.where("is_active")
     if object_names:
         df = df.where(df.object_name.isin([n.strip() for n in object_names]))
-    rows = df.orderBy("load_order", "object_id").collect()
+    rows = df.orderBy("object_id").collect()
     return [ObjectConfig.from_row(r.asDict(recursive=True)) for r in rows]

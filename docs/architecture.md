@@ -80,7 +80,7 @@ Rules:
 - **`error/`** is only for **file-level** problems. Bad **rows** inside a valid file (nulls, bad values,
   duplicates) do not move the file; Silver handles them.
 - **`archive/`** receives a file only **after** its load commits successfully. Its archive path is its
-  identity: `LH_SOURCE_FILE_PATH` and `execution_log.source_file`.
+  identity: `LH_SOURCE_FILE_PATH`.
 - A file whose load **fails at runtime** stays in `raw/` so the next run retries it.
 - Each rejected file gets a `metadata.execution_error` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`; files that match no
   object are logged as `unrecognised`).

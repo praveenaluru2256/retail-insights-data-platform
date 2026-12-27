@@ -57,6 +57,52 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-031 – Meaningful object_config / object_state column names
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Context.** After ADR-030, `object_config.run_id` and `layer` described the last execution but did not say so.
+`object_state` repeated data held elsewhere: `last_load_type` was always `incremental` (= `delivery_mode`), and
+`last_run_id` / `last_status` repeated the last execution with different values (SUCCEEDED vs SUCCESS). Its
+watermark columns had a `last_` prefix that added nothing, and suppliers / promotions had no epoch watermark.
+
+**Decision.**
+- `object_config`: `run_id` → `last_run_id`, `layer` → `last_layer` (next to `last_execution_status`).
+- `object_state` = object_id, object_name, watermark_column, watermark_epoch, watermark_ts, last_load_date,
+  last_loaded_run_id, last_success_at, consecutive_failures, updated_at. `last_load_type` and `last_status` are
+  dropped; the outcome of the last run is only in `object_config.last_execution_status`.
+- `sql/metadata/05_rename_object_state_columns.sql` renames in place on an existing workspace (column mapping) and
+  fills the missing epoch from `watermark_ts`.
+
+**Why.** One place per fact, and names that say what the value is without reading the comment.
+
+---
+
+## ADR-030 – Slim object_config (with last execution + RELOAD) and execution_log
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Context.** object_config carried settings for layers that do not exist yet (bronze/silver/gold targets, retries,
+regexes, options) and no view of what last happened to an object. execution_log had grown per-file stage detail
+that is now in dq_results and object_state.
+
+**Decision.**
+- `object_config` = object_id, object_name, source_system, source_format, watermark_column, is_active, updated_at,
+  delivery_mode, run_id, layer, last_execution_status — one row per object. Stage notebooks write layer = STAGE,
+  run_id and last_execution_status (SUCCESS | FAILED = load crashed | ERROR = data-quality ERROR rule or rejected
+  file). RELOAD is set by hand: the next run truncates the stage table, sets the watermark to 0 and reloads every
+  archived file in delivery order.
+- Everything else is derived in code (stage table from source_system, file name pattern, columns never loaded).
+- `execution_log` = object_id, object_name, execution_id, run_id, layer, status, start_ts, end_ts, rows_inserted,
+  rows_updated, rows_deleted.
+- `total_records` now reconciles stage rows per batch and file with the `source_to_stage` results in dq_results
+  (files loaded before the checks existed are reported, not failed).
+- Existing workspace: `sql/metadata/04_slim_object_config_execution_log.sql` (column mapping + DROP COLUMNS, keeps
+  rows and constraints).
+
+**Consequences.** Bronze/silver settings come back as columns when those layers are built. A reload of customers
+or orders ends as ERROR because the baseline holds deliberate duplicates (the unique rule catches them).
+
+---
+
 ## ADR-029 – Delta column per table (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE); error tables renamed; dq_logs
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 
