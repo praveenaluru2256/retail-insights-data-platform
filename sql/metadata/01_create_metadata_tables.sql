@@ -16,7 +16,8 @@
 --   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage DDL script (sql/stage/...)
 --   dq_logs                                       - one summary row per stage table per run
 --
--- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql.
+-- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql,
+-- then 05_rename_object_state_columns.sql.
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
@@ -34,33 +35,32 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   is_active                 BOOLEAN        NOT NULL COMMENT 'Only active objects are processed',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row (config or last execution)',
   delivery_mode             STRING         NOT NULL COMMENT 'INCREMENTAL (the first delivery is the baseline, later ones the changes)',
-  run_id                    STRING                  COMMENT 'Last run that processed the object (job run id)',
-  layer                     STRING                  COMMENT 'Last layer that ran for the object: STAGE | BRONZE | SILVER | GOLD',
-  last_execution_status     STRING                  COMMENT 'SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run empties the stage table and reloads every archived file)',
+  last_run_id               STRING                  COMMENT 'Job run id of the last execution of the object (any layer)',
+  last_layer                STRING                  COMMENT 'Layer of the last execution: STAGE | BRONZE | SILVER | GOLD',
+  last_execution_status     STRING                  COMMENT 'Outcome of the last execution: SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run empties the stage table and reloads every archived file)',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
 )
 COMMENT 'Framework configuration: one row per source object, with its last execution';
 
 -- -------------------------------------------------------------
--- 2. object_state: current watermark / progress per object (1 row per object)
+-- 2. object_state: where each object's load has got to (1 row per object; the stage watermark)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
-  last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
-  last_watermark_value      TIMESTAMP               COMMENT 'Max watermark_column value loaded (record watermark)',
-  last_load_type            STRING                  COMMENT 'incremental (the only delivery type)',
-  last_run_id               STRING                  COMMENT 'Run that last changed this row',
-  last_status               STRING         NOT NULL COMMENT 'NEVER_RUN | SUCCEEDED | FAILED',
-  last_success_at           TIMESTAMP,
-  consecutive_failures      INT            NOT NULL COMMENT 'Reset to 0 on success',
-  updated_at                TIMESTAMP      NOT NULL,
-  last_watermark_epoch      BIGINT                  COMMENT 'Max delta column (object_config.watermark_column) loaded into stage, as epoch seconds (UTC); the next load reads only rows above it',
-  last_watermark_column     STRING                  COMMENT 'Delta column last_watermark_epoch was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.watermark_column no longer matches)',
+  object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
+  watermark_column          STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.watermark_column no longer matches)',
+  watermark_epoch           BIGINT                  COMMENT 'Highest delta column value loaded into stage, as epoch seconds (UTC); the next load reads only rows above it (0 = load everything)',
+  watermark_ts              TIMESTAMP               COMMENT 'watermark_epoch as a timestamp (UTC), for reading',
+  last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
+  last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
+  last_success_at           TIMESTAMP               COMMENT 'When the last successful load finished',
+  consecutive_failures      INT            NOT NULL COMMENT 'Failed loads in a row since the last success (reset to 0 on success)',
+  updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row',
   CONSTRAINT pk_object_state PRIMARY KEY (object_id),
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
 )
-COMMENT 'Framework state: watermarks and last run outcome per object';
+COMMENT 'Framework state: the stage watermark and load progress per object';
 
 -- -------------------------------------------------------------
 -- 3. execution_log: one row per object, per layer, per execution (stage: per file)

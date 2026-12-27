@@ -62,7 +62,7 @@ class ObjectConfig:
     """One row of metadata.object_config (one row per source object).
 
     Columns of the table: object_id, object_name, source_system, source_format, watermark_column, is_active,
-    updated_at, delivery_mode, run_id, layer, last_execution_status. The other attributes below are code defaults
+    updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults
     (they used to be columns and are still read by the older discovery / bronze helpers).
     """
 
@@ -74,8 +74,8 @@ class ObjectConfig:
     watermark_column: str | None = None          # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
-    run_id: str | None = None                    # last run that processed the object
-    layer: str | None = None                     # last layer that ran: STAGE | BRONZE | SILVER | GOLD
+    last_run_id: str | None = None               # job run id of the last execution of the object
+    last_layer: str | None = None                # layer of the last execution: STAGE | BRONZE | SILVER | GOLD
     last_execution_status: str | None = None     # SUCCESS | FAILED | ERROR | RELOAD (RELOAD = reload on next run)
     updated_at: Any = None
 

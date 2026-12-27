@@ -18,7 +18,7 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 | Table | Grain | Purpose |
 |---|---|---|
 | `object_config` | one row per source object | what to load (system, format, delta column, active) + its last execution (run, layer, status) |
-| `object_state` | one row per source object | stage watermark as epoch seconds (`last_watermark_epoch`) and the delta column it came from (`last_watermark_column`) |
+| `object_state` | one row per source object | stage watermark as epoch seconds (`watermark_epoch`), the delta column it came from (`watermark_column`), and load progress |
 | `execution_log` | one row per object × layer × file | audit trail: status, start / end, rows inserted / updated / deleted |
 | `execution_error` | one row per error | file validation (rejected file), data quality (failed ERROR rule) and runtime (load exception) errors |
 | `error_notification` | one row per failed task | the alert raised, to whom, and its status (`LOGGED`; the job's on-failure email delivers it) |
@@ -43,12 +43,29 @@ informational (not enforced by Delta); the framework guarantees them.
 | `is_active` | `true` | only active objects are processed |
 | `updated_at` | | last change of the row (config or last execution) |
 | `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
-| `run_id` | `354035052200006` | last run that processed the object |
-| `layer` | `STAGE` | last layer that ran: STAGE / BRONZE / SILVER / GOLD |
-| `last_execution_status` | `SUCCESS` | SUCCESS · FAILED (load crashed) · ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) · RELOAD (set by hand: the next run empties the stage table and reloads every archived file) |
+| `last_run_id` | `354035052200006` | job run id of the last execution (any layer) |
+| `last_layer` | `STAGE` | layer of the last execution: STAGE / BRONZE / SILVER / GOLD |
+| `last_execution_status` | `SUCCESS` | outcome of the last execution: SUCCESS · FAILED (load crashed) · ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) · RELOAD (set by hand: the next run empties the stage table and reloads every archived file) |
 
 Derived in code, not stored: stage table `stage_<lower(source_system)>.<object_name>`, file name
 `<object_name>_<YYYYMMDD>.<source_format>`, columns never loaded (`customers.loyalty_tier`, only in pre-Dec-2026 archives).
+
+### object_state – one row per source object (the stage watermark)
+
+| Column | Example | Meaning |
+|---|---|---|
+| `object_id` | `5` | FK to object_config (PK) |
+| `object_name` | `customers` | same as object_config, for readability |
+| `watermark_column` | `SYSTEMMODIFIEDDATE` | delta column the watermark was taken from (a load stops if `object_config.watermark_column` no longer matches) |
+| `watermark_epoch` | `1768939644` | highest delta column value in stage, epoch seconds (UTC); the next load reads only rows above it (0 = everything) |
+| `watermark_ts` | `2026-01-20 20:07:24` | `watermark_epoch` as a timestamp, for reading |
+| `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
+| `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
+| `last_success_at` | | when the last successful load finished |
+| `consecutive_failures` | `0` | failed loads in a row since the last success |
+| `updated_at` | | last change of the row |
+
+The outcome of the last run is not repeated here: it is `object_config.last_execution_status`.
 
 ### execution_log – one row per object, layer and execution (stage: per file)
 
@@ -97,7 +114,7 @@ attempt 1 ─► execution_log RUNNING ─► work() ─┬─► SUCCEEDED ─�
                                                               execution_error WARNING ─► wait 30 s ─► attempt 2
                                                               ... wait 60 s ─► attempt 3
                                                               all failed ─► execution_error CRITICAL
-                                                                            object_state FAILED (+1)
+                                                                            object_state consecutive_failures +1
                                                                             error_notification ERROR
 ```
 

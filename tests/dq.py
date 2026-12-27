@@ -304,7 +304,7 @@ class DQRun:
         """End of the stage notebook: record the status, log what failed, then fail the task.
 
         object_config      last_execution_status = SUCCESS | FAILED (the load crashed) | ERROR (loaded, but an ERROR
-                           rule failed or a file was rejected), layer = STAGE, run_id
+                           rule failed or a file was rejected), last_layer = STAGE, last_run_id
 
         execution_error    one row per problem: the load error (RUNTIME, unless the load already logged it with its
                            execution_id), the rejected file (FILE_VALIDATION) and each failed ERROR rule (DATA_QUALITY)
@@ -317,7 +317,7 @@ class DQRun:
         from retail_insights.macros import set_last_execution
 
         status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
-        try:                                    # object_config.layer / run_id / last_execution_status
+        try:                                    # object_config.last_layer / last_run_id / last_execution_status
             set_last_execution(self.spark, self.cfg, self.object_name, layer=Layer.STAGE, run_id=self.ctx.run_id,
                                status=status)
         except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error

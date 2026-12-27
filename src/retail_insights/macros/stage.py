@@ -8,12 +8,12 @@ Each stage table has its own notebook (notebooks/stage/<schema>/<table>.py):
 
 get_increment_stage:
     0. delta col  = object_config.watermark_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
-    a. watermark  = object_state.last_watermark_epoch   (0 when the stage table is empty; the load stops if it
-                    was taken from another delta column - object_state.last_watermark_column)
+    a. watermark  = object_state.watermark_epoch        (0 when the stage table is empty; the load stops if it
+                    was taken from another delta column - object_state.watermark_column)
     b. stage rows = source columns UPPER CASE (updated_at -> LASTMODIFIEDDATE, ...) + 11 LH columns
     c. new rows   = WHERE epoch(<delta column>) > watermark
     d. INSERT     = append to the stage table under the run's 5-digit batch id (only if there are new rows)
-    e. watermark  = max(<delta column>) loaded -> object_state.last_watermark_epoch (+ last_watermark_column);
+    e. watermark  = max(<delta column>) loaded -> object_state.watermark_epoch (+ watermark_column, watermark_ts);
                     one execution_log row; a failure also writes one execution_error row
 
 No DDL runs from Python: each stage table is created once by running its own script sql/stage/<schema>/<table>.sql
@@ -66,7 +66,7 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
                       delta_column: str) -> int:
     """Epoch seconds the source rows are compared with (0 = load everything).
 
-    The epoch in object_state belongs to one delta column (object_state.last_watermark_column). If the table's
+    The epoch in object_state belongs to one delta column (object_state.watermark_column). If the table's
     delta column was changed in object_config since, the load stops: comparing SYSTEMMODIFIEDDATE with a
     LASTMODIFIEDDATE watermark (or the other way round) could skip rows. Reset the watermark first
     (docs/stage-layer.md, "Changing the delta column").
@@ -77,13 +77,13 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
     if target.limit(1).count() == 0:                       # new or emptied table: load all rows again
         return 0
     state = get_state(spark, cfg, obj.object_id)
-    epoch, used = state.get("last_watermark_epoch"), (state.get("last_watermark_column") or "").upper()
+    epoch, used = state.get("watermark_epoch"), (state.get("watermark_column") or "").upper()
     if epoch is not None and used and used != delta_column:
         raise ValueError(
             f"{obj.object_name}: object_config.watermark_column is {delta_column} but the watermark in object_state "
             f"({epoch}) was taken from {used}. Reset it once in the SQL Editor, then re-run:\n"
-            f"  UPDATE {cfg.table('object_state')} s SET last_watermark_column = '{delta_column}', "
-            f"last_watermark_epoch = (SELECT max(unix_timestamp(try_to_timestamp({delta_column}))) FROM {target_table}) "
+            f"  UPDATE {cfg.table('object_state')} s SET watermark_column = '{delta_column}', "
+            f"watermark_epoch = (SELECT max(unix_timestamp(try_to_timestamp({delta_column}))) FROM {target_table}) "
             f"WHERE s.object_id = {obj.object_id};")
     if epoch is not None:
         return int(epoch)
@@ -174,14 +174,14 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
             ex.message = (f"{rows_new} of {rows_read} rows with {delta_column} > {watermark} -> {target_table}"
                           + (f" (batch {batch_id})" if batch_id else ""))
         except Exception as e:
-            mark_failure(spark, cfg, obj.object_id, ctx.run_id)
+            mark_failure(spark, cfg, obj.object_id)
             e.execution_error_id = log_error(                      # metadata.execution_error, linked to the execution
                 spark, cfg, run_ctx, error_type=ErrorType.RUNTIME, error_code=type(e).__name__,
                 error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL,
                 execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                 layer=Layer.STAGE, source_file=source_file)
             raise
-    mark_success(spark, cfg, obj.object_id, ctx.run_id, "incremental", run_date, ex.watermark_after,
+    mark_success(spark, cfg, obj.object_id, ctx.run_id, run_date, ex.watermark_after,
                  watermark_epoch=wm_after, watermark_column=delta_column)
     return {"object_name": object_name, "target_table": target_table, "status": ex.status, "batch_id": batch_id,
             "rows_read": rows_read, "rows_loaded": rows_new, "rows_filtered": rows_read - rows_new,
@@ -209,7 +209,7 @@ def archive_file(cfg: FrameworkConfig, source_path: str, archive_rel: str) -> st
 # ---------------------------------------------------------------------------- last execution + reload
 def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name: str, *, layer: str, run_id: str,
                        status: str) -> None:
-    """object_config.layer / run_id / last_execution_status / updated_at for the object.
+    """object_config.last_layer / last_run_id / last_execution_status / updated_at for the object.
 
     status: SUCCESS (loaded, or nothing new) | FAILED (the load crashed) | ERROR (loaded, but an ERROR data-quality
     rule or a rejected file failed the task) | RELOAD (set by hand: the next run reloads the table).
@@ -220,7 +220,7 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
     spark.sql(
         f"""
         UPDATE {cfg.table('object_config')}
-        SET layer = :layer, run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
+        SET last_layer = :layer, last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
         WHERE object_name = :object_name
         """,
         args={"layer": layer, "run_id": str(run_id), "status": status, "object_name": object_name},
@@ -259,7 +259,7 @@ def start_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
     spark.sql(
         f"""
         UPDATE {cfg.table('object_state')}
-        SET last_watermark_epoch = 0, last_watermark_value = NULL, last_watermark_column = :col,
+        SET watermark_epoch = 0, watermark_ts = NULL, watermark_column = :col,
             updated_at = current_timestamp()
         WHERE object_id = :object_id
         """,
