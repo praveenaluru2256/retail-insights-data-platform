@@ -321,14 +321,22 @@ class DQRun:
         from retail_insights.macros import set_last_execution
 
         status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
-        try:                                    # object_config last_run_id / last_execution_status (this layer's row)
-            set_last_execution(self.spark, self.cfg, self.object_name, layer=self.layer, run_id=self.ctx.run_id,
-                               status=status)
-        except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error
-            print(f"object_config status not updated: {type(e).__name__}: {e}")
-
         common = dict(object_id=self.object_id, object_name=self.object_name, layer=self.layer)
         lines: list[str] = []
+        status_error = None
+        try:                                    # object_config last_run_id / last_execution_status (this layer's row)
+            set_last_execution(self.spark, self.cfg, self.object_name, layer=self.layer, run_id=self.ctx.run_id,
+                               status=status)  # concurrent-write conflicts are retried inside
+        except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error
+            # the status could not be written even after retries: record it (execution_error + notification, the
+            # task fails below) instead of only printing it, so a stale status (e.g. RELOAD) is never missed
+            msg = f"object_config status {status} not written: {type(e).__name__}: {e}"
+            status_error = msg
+            print(msg)
+            lines.append(msg)
+            log_error(self.spark, self.cfg, self.ctx, error_type=ErrorType.RUNTIME, error_code="STATUS_NOT_WRITTEN",
+                      error_message=msg, severity=Severity.ERROR, **common)
+
         if run_error is not None:
             lines.append(f"load error: {type(run_error).__name__}: {run_error}")
             if not getattr(run_error, "execution_error_id", None):
@@ -358,6 +366,8 @@ class DQRun:
         if run_error is not None:
             raise run_error
         self.raise_if_failed()
+        if status_error:                        # data loaded and checked, but the status row is stale: fail visibly
+            raise RuntimeError(status_error)
 
     def raise_if_failed(self) -> None:
         errors = [r for r in self.failures() if r["severity"] == ERROR]

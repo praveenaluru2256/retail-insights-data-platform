@@ -31,6 +31,15 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 Keys are declared as Unity Catalog `PRIMARY KEY` / `FOREIGN KEY` constraints. They are
 informational (not enforced by Delta); the framework guarantees them.
 
+### Parallel tasks and concurrent writes
+
+The tasks of a job run in parallel, and each one updates its own row of `object_config` (last execution) and
+`object_state` (watermark), often in the same second. Both tables use liquid clustering (`CLUSTER BY (layer,
+object_id)`) and deletion vectors, which turns on Delta row-level concurrency, so updates of different rows do not
+conflict. On top of that, `set_last_execution`, `mark_success` and `mark_failure` retry a Delta concurrent-write
+conflict up to 4 times with backoff (`framework/retry.py`). If the status still cannot be written, the task logs a
+`STATUS_NOT_WRITTEN` row in `execution_error` and fails, so a stale status (for example `RELOAD`) is never missed.
+
 ### object_config – one row per source object and layer
 
 | Column | Example (STAGE / BRONZE) | Meaning |
