@@ -57,6 +57,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-038 – Concurrent writes to the metadata tables
+**Date:** 2026-12-27 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** `object_config` and `object_state` get liquid clustering (`CLUSTER BY (layer, object_id)`) and deletion
+vectors (row-level concurrency). The framework retries Delta concurrent-write conflicts on these tables (1, 2, 4, 8 s
++ jitter, 5 tries), and a status that still cannot be written is logged as `STATUS_NOT_WRITTEN` and fails the task
+instead of only being printed.
+
+**Why.** Parallel root tasks (e.g. stage suppliers, stores and promotions, which exit quickly when no file arrived)
+update `object_config` in the same millisecond; Databricks flagged "avoid concurrent commands on object_config". The
+writes succeeded, but a lost status would have gone unnoticed, and a stale `RELOAD` would rebuild a table again.
+
+**Trade-off.** A retry can add a few seconds to a task; failing a task whose data loaded is louder, but a wrong
+status is worse than a red task.
+
 ## ADR-037 – Silver reads bronze with Change Data Feed; portable jobs and end-to-end DDL
 **Date:** 2026-12-27 · **Phase:** 6 · **Status:** Accepted
 
