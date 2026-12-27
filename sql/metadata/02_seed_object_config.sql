@@ -27,6 +27,7 @@
 --   object_state.last_watermark_column.
 --   To switch a table that already has a watermark, see docs/stage-layer.md "Changing the delta column"
 --   (the load stops until the watermark is reset, so no rows are skipped).
+--   customers uses SYSTEMMODIFIEDDATE; the other 9 tables use LASTMODIFIEDDATE.
 -- =============================================================
 
 MERGE INTO retail_insights.metadata.object_config AS t
@@ -37,7 +38,7 @@ USING (
   (2,  'stores',      'WORKDAY',       'csv',     map('header','true'),           array('store_id'),                'LASTMODIFIEDDATE', 'bronze.stores',      'silver.stores',      'gold.dim_store',     'SCD1', 10, 'Physical and online stores', 'INCREMENTAL', NULL),
   (3,  'promotions',  'SALESFORCE_MC', 'json',    map('multiLine','false'),       array('promotion_id'),            'LASTMODIFIEDDATE', 'bronze.promotions',  'silver.promotions',  'gold.dim_promotion', 'SCD1', 10, 'Marketing promotions', 'INCREMENTAL', NULL),
   (4,  'products',    'SAP_S4HANA',    'json',    map('multiLine','false'),       array('product_id'),              'LASTMODIFIEDDATE', 'bronze.products',    'silver.products',    'gold.dim_product',   'SCD2', 20, 'Product catalogue (price history kept as SCD2)', 'INCREMENTAL', NULL),
-  (5,  'customers',   'SALESFORCE',    'csv',     map('header','true'),           array('customer_id'),             'LASTMODIFIEDDATE', 'bronze.customers',   'silver.customers',   'gold.dim_customer',  'SCD2', 20, 'Customers (address history kept as SCD2)', 'INCREMENTAL', array('loyalty_tier')),
+  (5,  'customers',   'SALESFORCE',    'csv',     map('header','true'),           array('customer_id'),             'SYSTEMMODIFIEDDATE', 'bronze.customers',   'silver.customers',   'gold.dim_customer',  'SCD2', 20, 'Customers (address history kept as SCD2)', 'INCREMENTAL', array('loyalty_tier')),
   (6,  'orders',      'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_id'),                'LASTMODIFIEDDATE', 'bronze.orders',      'silver.orders',      'gold.fact_sales',    'FACT', 30, 'Order headers', 'INCREMENTAL', NULL),
   (7,  'order_items', 'ORACLE_XSTORE', 'parquet', map('mergeSchema','false'),     array('order_item_id'),           'LASTMODIFIEDDATE', 'bronze.order_items', 'silver.order_items', 'gold.fact_sales',    'FACT', 30, 'Order lines', 'INCREMENTAL', NULL),
   (8,  'payments',    'ADYEN',         'csv',     map('header','true'),           array('payment_id'),              'LASTMODIFIEDDATE', 'bronze.payments',    'silver.payments',    'gold.fact_payments', 'FACT', 30, 'Payments, one per order', 'INCREMENTAL', NULL),
