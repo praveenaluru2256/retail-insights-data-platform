@@ -38,7 +38,7 @@ filled but cannot be parsed rejects the row (`UNIT_COST is not a valid decimal: 
 | silver_salesforce_mc.promotions | PROMOTION_ID | SCD1 | `DURATION_DAYS`, `START_YEAR_MONTH` | END_DATE must not be before START_DATE; DISCOUNT_PCT must be between 0 and 100 | – |
 | silver_salesforce.customers | CUSTOMER_ID | SCD2 | `FULL_NAME`, `EMAIL_MISSING`, `EMAIL_DOMAIN`, `BIRTH_YEAR`, `SIGNUP_YEAR_MONTH` | DATE_OF_BIRTH must be in the past | – |
 | silver_sap_s4hana.products | PRODUCT_ID | SCD2 | `MARGIN_AMOUNT`, `MARGIN_PCT`, `PRICE_BAND` | LIST_PRICE must be > 0; UNIT_COST must be >= 0 | suppliers |
-| silver_oracle_xstore.orders | ORDER_ID | SCD1 | `ORDER_DATE`, `ORDER_HOUR`, `NET_AMOUNT`, `IS_PROMO_ORDER`, `IS_CANCELLED` | CUSTOMER_ID is required; STORE_ID is required; ORDER_TS is required; TOTAL_AMOUNT must be >= 0 | customers, stores, promotions |
+| silver_oracle_xstore.orders | ORDER_ID | SCD1 | `ORDER_DATE`, `ORDER_HOUR`, `NET_AMOUNT`, `IS_PROMO_ORDER`, `IS_CANCELLED` | CUSTOMER_ID is required; STORE_ID is required; ORDER_TS is required; TOTAL_AMOUNT must be >= 0 | customers, stores (promotion is optional) |
 | silver_manhattan_wms.inventory | STORE_ID + PRODUCT_ID | SCD1 | `STOCK_STATUS`, `REORDER_NEEDED` | QUANTITY_ON_HAND must be >= 0; REORDER_POINT must be >= 0 | stores, products |
 | silver_oracle_xstore.order_items | ORDER_ITEM_ID | SCD1 | `GROSS_AMOUNT`, `LINE_TOTAL_MATCHES` | QUANTITY must be > 0; UNIT_PRICE must be >= 0 | orders, products |
 | silver_adyen.payments | PAYMENT_ID | SCD1 | `PAYMENT_DATE`, `IS_SUCCESSFUL`, `IS_REFUNDED` | AMOUNT must be >= 0 | orders |
@@ -49,6 +49,9 @@ emails with spaces / upper case → trimmed and lower-cased; null emails kept an
 signup dates in MM/DD/YYYY parsed; null product category → `Unknown`; negative list price, end date before start
 date, null order customer, quantity ≤ 0, negative payment amount and negative stock → quarantine;
 lower-case payment methods → upper-case; refund above the line total → flagged (`REFUND_EXCEEDS_LINE_TOTAL`, WARN).
+Mandatory relationships (customer, store, order, product) are hard parent checks; the optional promotion of an
+order is not: a rejected promotion (e.g. PR005, end date before start date) would otherwise hold back every order
+that used it. Gold links such orders to the unknown promotion (-1) and fixes the link once the promotion loads.
 Silver keeps only deterministic columns (no age or "days since" – those depend on today and live in the gold views).
 
 ## Columns

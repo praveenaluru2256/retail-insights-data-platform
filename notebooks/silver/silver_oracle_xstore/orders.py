@@ -90,7 +90,8 @@ SPEC = SilverSpec(
     parents=[  # (column, parent table, parent column): must exist in the parent's silver table
         ("CUSTOMER_ID", "customers", "CUSTOMER_ID"),
         ("STORE_ID", "stores", "STORE_ID"),
-        ("PROMOTION_ID", "promotions", "PROMOTION_ID"),
+        # PROMOTION_ID is optional: an order is not held back by a missing or rejected promotion; gold links it to the
+        # unknown promotion (-1) and fixes the link once the promotion loads
     ],
 )
 
