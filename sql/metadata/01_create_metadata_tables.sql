@@ -17,7 +17,7 @@
 --   dq_logs                                       - one summary row per stage table per run
 --
 -- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql,
--- then 05_rename_object_state_columns.sql, then 06_delta_column_watermark_ms.sql.
+-- then 05_rename_object_state_columns.sql, then 06_delta_column_watermark_ms.sql, then 07_object_state_delta_column.sql.
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
@@ -48,7 +48,7 @@ COMMENT 'Framework configuration: one row per source object, with its last execu
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
-  watermark_column          STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.delta_column no longer matches)',
+  delta_column              STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.delta_column no longer matches)',
   watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into stage, in epoch milliseconds (UTC), e.g. 1798388994000; the next load reads only rows above it (0 = load everything)',
   last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
   last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',

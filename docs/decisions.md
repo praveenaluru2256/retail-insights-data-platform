@@ -65,6 +65,8 @@ public as a portfolio project once complete and reviewed.
 - `object_state.watermark_epoch` → `watermark`, stored in epoch **milliseconds** (UTC), e.g. `1798388994000`.
   The load compares `unix_millis(<delta column>) > watermark`. `watermark_ts` is dropped: `timestamp_millis(watermark)`
   shows it as a timestamp.
+- `object_state.watermark_column` → `delta_column` too, so both tables name the delta column the same way
+  (`07_object_state_delta_column.sql`).
 - `sql/metadata/06_delta_column_watermark_ms.sql` renames in place and multiplies existing values by 1000 (the
   source delta columns hold whole seconds, so nothing is reloaded or skipped).
 

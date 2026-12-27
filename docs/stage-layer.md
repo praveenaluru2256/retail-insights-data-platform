@@ -288,7 +288,7 @@ WHERE unix_millis(try_cast(<delta column> AS TIMESTAMP)) > <object_state.waterma
 |---|---|---|
 | Delta column | `object_config.delta_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table (customers: SYSTEMMODIFIEDDATE; the other 9: LASTMODIFIEDDATE). The stage notebook reads it; nothing is hard-coded |
 | Watermark | `object_state.watermark` | epoch **milliseconds** (UTC) of the max delta column loaded, e.g. `1798388994000`; read it with `timestamp_millis(watermark)` |
-| Watermark column | `object_state.watermark_column` | the delta column the watermark came from |
+| Watermark's delta column | `object_state.delta_column` | the delta column the watermark came from |
 | Per file | `dq_results` (`source_to_stage`: source rows newer than the watermark vs stage rows) | rows loaded per file |
 
 Rules:
@@ -306,7 +306,7 @@ Rules:
 
 `SYSTEMMODIFIEDDATE` is never later than `LASTMODIFIEDDATE`, so a watermark taken from one column cannot be compared
 with the other: rows could be skipped. When `object_config.delta_column` no longer matches
-`object_state.watermark_column`, the load **stops** before reading any rows and prints the reset to run:
+`object_state.delta_column`, the load **stops** before reading any rows and prints the reset to run:
 
 ```sql
 -- 1. choose the new delta column (also change it in sql/metadata/02_seed_object_config.sql)
@@ -314,7 +314,7 @@ UPDATE retail_insights.metadata.object_config SET delta_column = 'SYSTEMMODIFIED
 WHERE object_name = 'customers';
 -- 2. take the watermark from that column, from what the stage table already holds
 UPDATE retail_insights.metadata.object_state s
-SET watermark_column = 'SYSTEMMODIFIEDDATE',
+SET delta_column     = 'SYSTEMMODIFIEDDATE',
     watermark        = (SELECT max(unix_millis(try_cast(SYSTEMMODIFIEDDATE AS TIMESTAMP)))
                              FROM retail_insights.stage_salesforce.customers)
 WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
@@ -324,7 +324,7 @@ WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_confi
 Check:
 
 ```sql
-SELECT c.object_name, c.delta_column, s.watermark_column, s.watermark,
+SELECT c.object_name, c.delta_column AS config_delta_column, s.delta_column AS state_delta_column, s.watermark,
        timestamp_millis(s.watermark) AS watermark_as_ts
 FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
 ORDER BY c.object_id;
@@ -400,7 +400,7 @@ See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in ste
 |---|---|---|
 | `ImportError: cannot import name ...` right after a Git pull | Python kept the previous version of `retail_insights` in memory | Notebooks now clear cached `retail_insights` modules before importing; on older copies use **Run → Restart Python** |
 | Git folder shows notebooks as changed after running them | Databricks adds the serverless `environment_version` header | Header is committed in every notebook; discard any remaining change |
-| `watermark_column 'X' is not a column of ...` | `object_config.delta_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
+| `delta column X is not a column of ...` | `object_config.delta_column` names a column the stage table does not have | Use the stage name (UPPER CASE, e.g. `LASTMODIFIEDDATE`) in `02_seed_object_config.sql` |
 | A delivery loads 0 rows (`rows_filtered` = file rows) | Every row's `LASTMODIFIEDDATE` is at or below the watermark (re-delivered day) | Expected – those rows are already in stage |
 | `No customers.csv files under .../raw/salesforce or .../archive/salesforce` | Landing files not in the volume | Deliver with `notebooks/landing/put_delivery_s3` (writes S3 and the volume) |
 | `Not delivered - files of an earlier delivery are still waiting in raw/` | The previous day is not loaded yet | Run the stage notebooks first, or `overwrite = true` |

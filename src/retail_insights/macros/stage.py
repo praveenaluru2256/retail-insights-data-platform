@@ -9,11 +9,11 @@ Each stage table has its own notebook (notebooks/stage/<schema>/<table>.py):
 get_increment_stage:
     0. delta col  = object_config.delta_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
     a. watermark  = object_state.watermark (epoch ms)   (0 when the stage table is empty; the load stops if it
-                    was taken from another delta column - object_state.watermark_column)
+                    was taken from another delta column - object_state.delta_column)
     b. stage rows = source columns UPPER CASE (updated_at -> LASTMODIFIEDDATE, ...) + 11 LH columns
     c. new rows   = WHERE epoch(<delta column>) > watermark
     d. INSERT     = append to the stage table under the run's 5-digit batch id (only if there are new rows)
-    e. watermark  = max(<delta column>) loaded -> object_state.watermark, in epoch milliseconds (+ watermark_column);
+    e. watermark  = max(<delta column>) loaded -> object_state.watermark, in epoch milliseconds (+ delta_column);
                     one execution_log row; a failure also writes one execution_error row
 
 No DDL runs from Python: each stage table is created once by running its own script sql/stage/<schema>/<table>.sql
@@ -66,7 +66,7 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
                       delta_column: str) -> int:
     """Epoch milliseconds the source rows are compared with (0 = load everything).
 
-    The watermark in object_state belongs to one delta column (object_state.watermark_column). If the table's
+    The watermark in object_state belongs to one delta column (object_state.delta_column). If the table's
     delta column was changed in object_config since, the load stops: comparing SYSTEMMODIFIEDDATE with a
     LASTMODIFIEDDATE watermark (or the other way round) could skip rows. Reset the watermark first
     (docs/stage-layer.md, "Changing the delta column").
@@ -77,12 +77,12 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
     if target.limit(1).count() == 0:                       # new or emptied table: load all rows again
         return 0
     state = get_state(spark, cfg, obj.object_id)
-    epoch, used = state.get("watermark"), (state.get("watermark_column") or "").upper()
+    epoch, used = state.get("watermark"), (state.get("delta_column") or "").upper()
     if epoch is not None and used and used != delta_column:
         raise ValueError(
             f"{obj.object_name}: object_config.delta_column is {delta_column} but the watermark in object_state "
             f"({epoch}) was taken from {used}. Reset it once in the SQL Editor, then re-run:\n"
-            f"  UPDATE {cfg.table('object_state')} s SET watermark_column = '{delta_column}', "
+            f"  UPDATE {cfg.table('object_state')} s SET delta_column = '{delta_column}', "
             f"watermark = (SELECT max(unix_millis(try_cast({delta_column} AS TIMESTAMP))) FROM {target_table}) "
             f"WHERE s.object_id = {obj.object_id};")
     if epoch is not None:
@@ -181,7 +181,7 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
                 execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                 layer=Layer.STAGE, source_file=source_file)
             raise
-    mark_success(spark, cfg, obj.object_id, ctx.run_id, run_date, watermark=wm_after, watermark_column=delta_column)
+    mark_success(spark, cfg, obj.object_id, ctx.run_id, run_date, watermark=wm_after, delta_column=delta_column)
     return {"object_name": object_name, "target_table": target_table, "status": ex.status, "batch_id": batch_id,
             "rows_read": rows_read, "rows_loaded": rows_new, "rows_filtered": rows_read - rows_new,
             "watermark_before": watermark, "watermark_after": wm_after, "source_file": source_file,
@@ -258,7 +258,7 @@ def start_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
     spark.sql(
         f"""
         UPDATE {cfg.table('object_state')}
-        SET watermark = 0, watermark_column = :col,
+        SET watermark = 0, delta_column = :col,
             updated_at = current_timestamp()
         WHERE object_id = :object_id
         """,
