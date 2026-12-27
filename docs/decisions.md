@@ -57,6 +57,34 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-029 – Delta column per table (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE); error tables renamed; dq_logs
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Context.** The stage delta column was hard-coded to LASTMODIFIEDDATE in every notebook. Some sources are better
+tracked by the system change time (SYSTEMMODIFIEDDATE). The error and notification tables were written by nothing
+in the stage flow, and there was no one-line DQ summary per table and run.
+
+**Decision.**
+- The delta column is `object_config.watermark_column`, per table, one of `SYSTEMMODIFIEDDATE`, `LASTMODIFIEDDATE`
+  (validated in code). Notebooks read it; `get_increment_stage` uses it.
+- The watermark stays epoch seconds in `object_state.last_watermark_epoch`; the new
+  `object_state.last_watermark_column` records which column it came from. If the configured column differs, the load
+  stops before reading rows and prints the reset SQL (SYSTEMMODIFIEDDATE <= LASTMODIFIEDDATE, so mixing them could
+  skip rows).
+- `error_log` → `execution_error`, `notification_log` → `error_notification`. A failed stage task writes one
+  `execution_error` row per problem (RUNTIME linked to its execution, FILE_VALIDATION, DATA_QUALITY per failed ERROR
+  rule) and one `error_notification` row (status LOGGED; the job's on-failure email delivers it).
+- New `dq_logs`: one summary per stage table per run (files, rows, rules passed / failed ERROR / failed WARN /
+  skipped, `dq_status`).
+- Both candidate delta columns get ERROR rules (not null, valid timestamp) in every table's rule set.
+- Existing workspaces upgrade once with `sql/metadata/03_upgrade_metadata_v2.sql`; new ones get the layout from
+  `01_create_metadata_tables.sql`.
+
+**Consequences.** Switching a table's delta column is two UPDATEs plus a re-run (docs/stage-layer.md). Stage still
+reads the landing volume (same files as S3).
+
+---
+
 ## ADR-028 – Stage data quality: rules in the stage DDL scripts, checks in tests/, results in metadata
 **Date:** 2026-12-23 · **Phase:** 4.5 · **Status:** Accepted
 

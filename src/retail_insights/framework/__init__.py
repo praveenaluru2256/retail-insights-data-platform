@@ -7,8 +7,8 @@ per-table logic:
     run_context   RunContext (run_id, job metadata)
     state         get_state, mark_success, mark_failure (watermarks)
     execution     ExecutionLogger (execution_log rows with row counts)
-    errors        log_error, log_errors_df (error_log)
-    notifications notify (notification_log)
+    errors        log_error, log_errors_df (execution_error)
+    notifications notify (error_notification)
     retry         run_with_retry
     sql_runner    run_sql_file (execute repo SQL scripts)
     pipeline      run_object_load (ties all of the above together)

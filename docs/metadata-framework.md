@@ -9,17 +9,24 @@ in `object_config`, not writing a new pipeline.
 ```
 object_config (1) ──── (1) object_state
       │
-      └── (1) ──── (*) execution_log (1) ──── (*) error_log
-                                    (1) ──── (*) notification_log
+      └── (1) ──── (*) execution_log (1) ──── (*) execution_error
+                                    (1) ──── (*) error_notification
+dq_rules (1) ──── (*) dq_results          dq_logs: one summary per stage table per run
+batch_log: one 5-digit batch per run      delivery_log: one row per simulated delivery
 ```
 
 | Table | Grain | Purpose |
 |---|---|---|
 | `object_config` | one row per source object | what to load, from where, which keys, retries, targets |
-| `object_state` | one row per source object | watermarks: last load_date folder and last `cdc_ts` loaded |
-| `execution_log` | one row per object × layer × attempt | audit trail with row counts and timings |
-| `error_log` | one row per error | file-validation, data-quality and runtime errors |
-| `notification_log` | one row per alert | what was raised, to whom, and its delivery status |
+| `object_state` | one row per source object | stage watermark as epoch seconds (`last_watermark_epoch`) and the delta column it came from (`last_watermark_column`) |
+| `execution_log` | one row per object × layer × file | audit trail with row counts, timings, watermark before/after |
+| `execution_error` | one row per error | file validation (rejected file), data quality (failed ERROR rule) and runtime (load exception) errors |
+| `error_notification` | one row per failed task | the alert raised, to whom, and its status (`LOGGED`; the job's on-failure email delivers it) |
+| `batch_log` | one row per run that loaded rows | the 5-digit `LH_BATCH_ID` |
+| `delivery_log` | one row per delivery | what `put_delivery_s3` wrote to S3 and the volume |
+| `dq_rules` | one row per rule | data-quality rules per stage table (written by the stage DDL scripts) |
+| `dq_results` | one row per rule per file / run | each check's outcome |
+| `dq_logs` | one row per stage table per run | checks passed / failed (ERROR, WARN) / skipped, and the overall DQ status |
 
 Keys are declared as Unity Catalog `PRIMARY KEY` / `FOREIGN KEY` constraints. They are
 informational (not enforced by Delta); the framework guarantees them.
@@ -49,7 +56,7 @@ informational (not enforced by Delta); the framework guarantees them.
 | `state.py` | `get_state()`, `mark_success()`, `mark_failure()` | watermark read / advance (never backwards) |
 | `execution.py` | `ExecutionLogger` | context manager: RUNNING → SUCCEEDED / SKIPPED / FAILED with counts |
 | `errors.py` | `log_error()`, `log_errors_df()` | single error or bulk rejected records (JSON payload) |
-| `notifications.py` | `notify()` | writes `notification_log`; delivery via Workflows (Phase 7) |
+| `notifications.py` | `notify()` | writes `error_notification`; delivery via Workflows (Phase 7) |
 | `retry.py` | `run_with_retry()` | exponential backoff; non-retryable errors fail fast |
 | `sql_runner.py` | `run_sql_file()` | runs repo `.sql` scripts from notebooks |
 | `pipeline.py` | `run_object_load()` | ties everything together for one object |
@@ -78,11 +85,11 @@ for obj in load_object_configs(spark, cfg):            # dimensions first, then 
 attempt 1 ─► execution_log RUNNING ─► work() ─┬─► SUCCEEDED ─► object_state watermark advanced
                                               ├─► SKIPPED   ─► state untouched (nothing new)
                                               └─► exception ─► execution_log FAILED
-                                                              error_log WARNING ─► wait 30 s ─► attempt 2
+                                                              execution_error WARNING ─► wait 30 s ─► attempt 2
                                                               ... wait 60 s ─► attempt 3
-                                                              all failed ─► error_log CRITICAL
+                                                              all failed ─► execution_error CRITICAL
                                                                             object_state FAILED (+1)
-                                                                            notification_log ERROR
+                                                                            error_notification ERROR
 ```
 
 ## Recovery and idempotency
@@ -96,7 +103,7 @@ attempt 1 ─► execution_log RUNNING ─► work() ─┬─► SUCCEEDED ─�
 ## Notifications
 
 Free Edition serverless restricts outbound network access, so the framework records alerts in
-`notification_log` (status `LOGGED`) and prints them to the job output. Delivery is handled by
+`error_notification` (status `LOGGED`) and prints them to the job output. Delivery is handled by
 Databricks Workflows email notifications on task failure (Phase 7).
 
 ## Validation

@@ -1,4 +1,4 @@
-"""Error logging into metadata.error_log."""
+"""Error logging into metadata.execution_error (one row per error)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 class ErrorType:
     FILE_VALIDATION = "FILE_VALIDATION"   # bad name / date / format / empty -> file goes to error/
-    DATA_QUALITY = "DATA_QUALITY"         # bad record inside a valid file -> rejected in Silver
+    DATA_QUALITY = "DATA_QUALITY"         # an ERROR data-quality rule failed (details in dq_results)
     RUNTIME = "RUNTIME"                   # exception while processing
 
 
@@ -45,7 +45,7 @@ def log_error(
     error_id = str(uuid.uuid4())
     spark.sql(
         f"""
-        INSERT INTO {cfg.table('error_log')}
+        INSERT INTO {cfg.table('execution_error')}
           (error_id, execution_id, run_id, object_id, object_name, layer, error_type, error_code,
            error_message, source_file, record_key, record_payload, severity, created_at)
         VALUES (:error_id, :execution_id, :run_id, :object_id, :object_name, :layer, :error_type,
@@ -106,5 +106,5 @@ def log_errors_df(
     )
     n = out.count()
     if n:
-        out.write.mode("append").saveAsTable(cfg.table("error_log"))
+        out.write.mode("append").saveAsTable(cfg.table("execution_error"))
     return n

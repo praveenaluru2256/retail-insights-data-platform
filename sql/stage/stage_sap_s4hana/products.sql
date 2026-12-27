@@ -40,8 +40,8 @@ COMMENT 'Stage: products from SAP_S4HANA, INCREMENTAL (LH columns + business col
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'products', 'retail_insights.source_system' = 'SAP_S4HANA', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (20 rules: HEADER 3, COLUMN 8, ROW 3, TABLE 3, RECONCILIATION 3;
--- 11 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (22 rules: HEADER 3, COLUMN 9, ROW 4, TABLE 3, RECONCILIATION 3;
+-- 13 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'products' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_sap_s4hana/products.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -60,7 +60,8 @@ USING (
     ('products.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
     -- COLUMN
     ('products.not_null.PRODUCT_ID', 'COLUMN', 'not_null', 'PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'PRODUCT_ID is not null or blank (business key)'),
-    ('products.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('products.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('products.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('products.unique.PRODUCT_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'PRODUCT_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per PRODUCT_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('products.not_null.SKU', 'COLUMN', 'not_null', 'SKU', NULL, NULL, NULL, NULL, NULL, 'WARN', 'SKU is not null or blank'),
     ('products.not_null.CATEGORY', 'COLUMN', 'not_null', 'CATEGORY', NULL, NULL, NULL, NULL, NULL, 'WARN', 'CATEGORY is not null or blank (dirty rows are cleaned in Silver)'),
@@ -68,7 +69,8 @@ USING (
     ('products.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
     ('products.relationships.SUPPLIER_ID', 'COLUMN', 'relationships', 'SUPPLIER_ID', NULL, 'retail_insights.stage_sap_ariba.suppliers', 'SUPPLIER_ID', NULL, NULL, 'ERROR', 'every SUPPLIER_ID exists in suppliers.SUPPLIER_ID'),
     -- ROW
-    ('products.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('products.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('products.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('products.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('products.expression.list_price_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(LIST_PRICE AS DOUBLE) > 0', NULL, 'WARN', 'LIST_PRICE > 0 (dirty rows are cleaned in Silver)'),
     -- TABLE
