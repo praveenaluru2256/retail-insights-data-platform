@@ -35,7 +35,7 @@ resources:
       name: daily_load
       description: >-
         Deliver the next simulated source day to S3 + the landing volume (put_delivery_s3), then load the
-        10 stage tables incrementally (delta column LASTMODIFIEDDATE > watermark) with data-quality checks,
+        10 stage tables incrementally (delta column from object_config > epoch watermark) with data-quality checks,
         parents before children.
       max_concurrent_runs: 1
       performance_target: STANDARD       # Free Edition: standard serverless uses less of the daily quota
