@@ -34,7 +34,7 @@ from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext
 from ..framework.stage import LH_STAGE_COLUMNS, stage_business_columns, table_delivery_mode
-from ..framework.stage_load import add_lh_columns, epoch_millis, millis_to_datetime
+from ..framework.stage_load import add_lh_columns, epoch_millis
 from ..framework.state import get_state, mark_failure, mark_success
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -76,7 +76,7 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
     target = spark.table(target_table)
     if target.limit(1).count() == 0:                       # new or emptied table: load all rows again
         return 0
-    state = get_state(spark, cfg, obj.object_id)
+    state = get_state(spark, cfg, obj.object_id, Layer.STAGE)
     epoch, used = state.get("watermark"), (state.get("delta_column") or "").upper()
     if epoch is not None and used and used != delta_column:
         raise ValueError(
@@ -84,7 +84,7 @@ def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectCo
             f"({epoch}) was taken from {used}. Reset it once in the SQL Editor, then re-run:\n"
             f"  UPDATE {cfg.table('object_state')} s SET delta_column = '{delta_column}', "
             f"watermark = (SELECT max(unix_millis(try_cast({delta_column} AS TIMESTAMP))) FROM {target_table}) "
-            f"WHERE s.object_id = {obj.object_id};")
+            f"WHERE s.object_id = {obj.object_id} AND s.layer = 'STAGE';")
     if epoch is not None:
         return int(epoch)
     # first run after the watermark column was added: what the table already holds
@@ -154,8 +154,7 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
     batch_id = allocate_batch(spark, cfg, ctx).batch_id if rows_new else None   # batch only for new records
     run_ctx = ctx.with_batch(batch_id) if batch_id else ctx
 
-    with ExecutionLogger(spark, cfg, run_ctx, obj, Layer.STAGE, load_type="incremental", load_date=run_date,
-                         source_file=source_file) as ex:
+    with ExecutionLogger(spark, cfg, run_ctx, obj, Layer.STAGE) as ex:
         try:
             wm_after = watermark
             if rows_new:
@@ -166,22 +165,17 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
                               F.max(epoch_millis(delta_column)).alias("wm")).first())
                 rows_new, wm_after = int(stats["n"]), max(watermark, int(stats["wm"] or 0))
                 ex.counts.deleted = int(stats["d"])
-            else:
-                ex.batch_used = False
-            ex.counts.read, ex.counts.inserted, ex.rows_filtered = rows_read, rows_new, rows_read - rows_new
-            ex.watermark_epoch_before, ex.watermark_epoch_after = watermark, wm_after
-            ex.watermark_before, ex.watermark_after = millis_to_datetime(watermark), millis_to_datetime(wm_after)
-            ex.message = (f"{rows_new} of {rows_read} rows with {delta_column} > {watermark} -> {target_table}"
-                          + (f" (batch {batch_id})" if batch_id else ""))
+            ex.counts.inserted = rows_new
         except Exception as e:
-            mark_failure(spark, cfg, obj.object_id)
+            mark_failure(spark, cfg, obj.object_id, Layer.STAGE)
             e.execution_error_id = log_error(                      # metadata.execution_error, linked to the execution
                 spark, cfg, run_ctx, error_type=ErrorType.RUNTIME, error_code=type(e).__name__,
                 error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL,
                 execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                 layer=Layer.STAGE, source_file=source_file)
             raise
-    mark_success(spark, cfg, obj.object_id, ctx.run_id, run_date, watermark=wm_after, delta_column=delta_column)
+    mark_success(spark, cfg, obj.object_id, Layer.STAGE, ctx.run_id, run_date, watermark=wm_after,
+                 delta_column=delta_column)
     return {"object_name": object_name, "target_table": target_table, "status": ex.status, "batch_id": batch_id,
             "rows_read": rows_read, "rows_loaded": rows_new, "rows_filtered": rows_read - rows_new,
             "watermark_before": watermark, "watermark_after": wm_after, "source_file": source_file,
@@ -260,7 +254,7 @@ def start_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig,
         UPDATE {cfg.table('object_state')}
         SET watermark = 0, delta_column = :col,
             updated_at = current_timestamp()
-        WHERE object_id = :object_id
+        WHERE object_id = :object_id AND layer = 'STAGE'
         """,
         args={"col": delta_column_of(obj), "object_id": obj.object_id},
     )

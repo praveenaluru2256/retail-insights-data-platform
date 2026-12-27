@@ -25,7 +25,6 @@ class DeliveryMode:
     INCREMENTAL = "INCREMENTAL"
     ALL = (INCREMENTAL,)
     ALIASES = {"CDC": INCREMENTAL, "DELTA": INCREMENTAL}
-    LOAD_TYPE = "incremental"        # the only landing load_type folder
 
 
 def table_delivery_mode(obj: ObjectConfig) -> str:
@@ -35,14 +34,6 @@ def table_delivery_mode(obj: ObjectConfig) -> str:
     if mode not in DeliveryMode.ALL:
         raise ValueError(f"{obj.object_name}: unsupported delivery_mode '{obj.delivery_mode}' "
                          f"(use one of {DeliveryMode.ALL})")
-    return mode
-
-
-def resolve_delivery_mode(obj: ObjectConfig, load_type: str) -> str:
-    """LH_DELIVERY_MODE for a file: the table's mode. Only load_type=incremental files are loaded."""
-    mode = table_delivery_mode(obj)
-    if (load_type or "").lower() != DeliveryMode.LOAD_TYPE:
-        raise ValueError(f"{obj.object_name}: load_type={load_type} is not supported (only load_type=incremental)")
     return mode
 
 
@@ -125,13 +116,3 @@ def stage_column_sources(stage_column: str) -> tuple[str, ...]:
     reverse = {v: k for k, v in STAGE_COLUMN_RENAMES.items()}
     legacy = reverse.get(stage_column.upper())       # older files: updated_at -> LASTMODIFIEDDATE
     return (own, legacy) if legacy else (own,)
-
-
-def business_column_comment(column: str) -> str:
-    if column == SYSTEM_MODIFIED_COLUMN:
-        return "When the source system last modified the record (source cdc_ts, else updated_at)"
-    if column == LAST_MODIFIED_COLUMN:
-        return "When the record was last modified in the source (source column updated_at)"
-    return "Business column (as delivered)"
-
-

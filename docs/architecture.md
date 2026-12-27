@@ -42,7 +42,7 @@ s3://<bucket>/
 ```
 
 Design choices:
-- The system folder = `object_config.landing_subpath` (`raw/<lower(source_system)>`) = the stage schema
+- The system folder (`raw/<lower(source_system)>`) = the stage schema
   (`stage_<system>`), so a file's owner is obvious end to end.
 - File names carry the delivery date: `<object>_<YYYYMMDD>.<ext>` (ADR-026). A stage notebook loads every waiting
   file of its table, oldest first. Files delivered before ADR-026 are named `<object>.<ext>`.

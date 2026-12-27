@@ -7,7 +7,7 @@ in `object_config`, not writing a new pipeline.
 ## Tables
 
 ```
-object_config (1) ──── (1) object_state
+object_config (1) ──── (*) object_state   (one row per object and layer)
       │
       └── (1) ──── (*) execution_log (1) ──── (*) execution_error
                                     (1) ──── (*) error_notification
@@ -50,14 +50,15 @@ informational (not enforced by Delta); the framework guarantees them.
 Derived in code, not stored: stage table `stage_<lower(source_system)>.<object_name>`, file name
 `<object_name>_<YYYYMMDD>.<source_format>`, columns never loaded (`customers.loyalty_tier`, only in pre-Dec-2026 archives).
 
-### object_state – one row per source object (the stage watermark)
+### object_state – one row per source object and layer (its watermark)
 
 | Column | Example | Meaning |
 |---|---|---|
-| `object_id` | `5` | FK to object_config (PK) |
+| `object_id` | `5` | FK to object_config (PK with `layer`) |
 | `object_name` | `customers` | same as object_config, for readability |
-| `delta_column` | `SYSTEMMODIFIEDDATE` | delta column the watermark was taken from (a load stops if `object_config.delta_column` no longer matches) |
-| `watermark` | `1769035764000` | highest delta column value in stage, epoch **milliseconds** (UTC); the next load reads only rows above it (0 = everything). Read it with `timestamp_millis(watermark)` |
+| `layer` | `STAGE` | layer the watermark belongs to: STAGE now; BRONZE / SILVER / GOLD get their own rows |
+| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: a load stops if `object_config.delta_column` no longer matches) |
+| `watermark` | `1769035764000` | highest delta column value loaded into the layer, epoch **milliseconds** (UTC); the next load reads only rows above it (0 = everything). Read it with `timestamp_millis(watermark)` |
 | `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
 | `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
 | `last_success_at` | | when the last successful load finished |
@@ -76,54 +77,36 @@ watermark before / after) is in `dq_results` (reconciliation rules), `object_sta
 
 | Module | Main API | What it does |
 |---|---|---|
-| `config.py` | `FrameworkConfig.from_yaml()`, `load_object_configs()` | environment settings + active objects in load order |
+| `config.py` | `FrameworkConfig.from_yaml()`, `load_object_configs()` | environment settings + object_config rows |
 | `run_context.py` | `RunContext.from_params()` | run_id / job_id / task_key for every log row |
-| `state.py` | `get_state()`, `mark_success()`, `mark_failure()` | watermark read / advance (never backwards) |
-| `execution.py` | `ExecutionLogger` | context manager: RUNNING → SUCCEEDED / SKIPPED / FAILED with counts |
-| `errors.py` | `log_error()`, `log_errors_df()` | single error or bulk rejected records (JSON payload) |
-| `notifications.py` | `notify()` | writes `error_notification`; delivery via Workflows (Phase 7) |
-| `retry.py` | `run_with_retry()` | exponential backoff; non-retryable errors fail fast |
-| `sql_runner.py` | `run_sql_file()` | runs repo `.sql` scripts from notebooks |
-| `pipeline.py` | `run_object_load()` | ties everything together for one object |
+| `state.py` | `get_state()`, `mark_success()`, `mark_failure()` | object_state per object and layer: read / set the watermark |
+| `execution.py` | `ExecutionLogger`, `Layer`, `Status` | context manager: one execution_log row, RUNNING → SUCCEEDED / SKIPPED / FAILED with row counts |
+| `errors.py` | `log_error()` | one execution_error row |
+| `notifications.py` | `notify()` | one error_notification row (the job's on-failure email delivers it) |
+| `batch.py` | `allocate_batch()` | the run's 5-digit batch id (batch_log) |
+| `landing.py` | `dated_rel_path()` | archive/ and error/ paths (processing date, no overwrite) |
+| `stage.py`, `stage_load.py` | `LH_STAGE_COLUMNS`, `add_lh_columns()`, `epoch_millis()` | stage layout and the delta-column comparison |
+| `s3_bridge.py` | `s3_client()`, `mirror_moves()` | S3 ↔ landing volume (put_delivery_s3) |
 
-### How a layer uses it
+The stage load is `retail_insights.macros` (`get_increment_stage` and its helpers), called by one notebook per table;
+data-quality checks are `tests/` (`DQRun`). See [stage-layer.md](stage-layer.md) and [data-quality.md](data-quality.md).
 
-```python
-from retail_insights.framework import FrameworkConfig, RunContext, load_object_configs, run_object_load
-
-cfg = FrameworkConfig.from_yaml(".../config/environments/dev.yaml")
-ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
-
-for obj in load_object_configs(spark, cfg):            # dimensions first, then facts
-    def work(ex):                                       # the only layer-specific code
-        df = spark.read.format(obj.source_format).options(**obj.source_options).load(path)
-        ...                                             # MERGE into obj.bronze_table
-        ex.counts.read, ex.counts.inserted = n_read, n_inserted
-        ex.watermark_after = max_cdc_ts
-    run_object_load(spark, cfg, ctx, obj, layer="BRONZE", work=work,
-                    load_type="incremental", load_date=d, source_file=path)
-```
-
-## Run lifecycle
+## Run lifecycle (one stage task)
 
 ```
-attempt 1 ─► execution_log RUNNING ─► work() ─┬─► SUCCEEDED ─► object_state watermark advanced
-                                              ├─► SKIPPED   ─► state untouched (nothing new)
-                                              └─► exception ─► execution_log FAILED
-                                                              execution_error WARNING ─► wait 30 s ─► attempt 2
-                                                              ... wait 60 s ─► attempt 3
-                                                              all failed ─► execution_error CRITICAL
-                                                                            object_state consecutive_failures +1
-                                                                            error_notification ERROR
+execution_log RUNNING ─► load new rows ─┬─► SUCCEEDED ─► object_state watermark set (layer STAGE)
+                                        └─► exception  ─► execution_log FAILED, execution_error RUNTIME,
+                                                          object_state consecutive_failures +1,
+                                                          error_notification, task fails (no retries)
+then data-quality checks ─► object_config.last_execution_status = SUCCESS | ERROR | FAILED
 ```
 
-## Recovery and idempotency
+## Recovery
 
-- Watermarks move only after a load **succeeds**, so a failed run is simply retried on the next run.
-- `mark_success` uses `greatest()`: replaying an older `load_date` can never move a watermark backwards.
-- Each attempt must be idempotent (Bronze/Silver use `MERGE` on `primary_keys`), so a retry after a
-  partial write cannot create duplicates.
+- The watermark moves only after a load **succeeds**, so a failed file is loaded by the next run (Repair run).
+- Tasks have no retries (`max_retries: 0`): a retry would find the file archived and hide a failure.
 - `consecutive_failures` shows objects that keep failing; it resets to 0 on the next success.
+- `object_config.last_execution_status = 'RELOAD'` (set by hand) rebuilds a stage table from its archived files.
 
 ## Notifications
 

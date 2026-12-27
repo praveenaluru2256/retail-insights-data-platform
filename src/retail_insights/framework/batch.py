@@ -1,5 +1,5 @@
 """Batch ids: one 5-digit number per pipeline run that loads new records (10001, 10002, ...),
-stored in metadata.batch_log. A run with no new records gets no batch id (see LazyBatch).
+stored in metadata.batch_log. A run with no new records gets no batch id (get_increment_stage allocates one only when it has rows).
 
     run_id (job run id / manual-<uuid>)  ──►  batch_id 10001  ──►  LH_BATCH_ID in every stage row
                                                               └─►  dq_results.batch_id / dq_logs.batch_id
@@ -78,24 +78,3 @@ def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext,
             return Batch(int(mine[0]), ctx.run_id, int(mine[0]) == batch_id)
         # another run took that number first -> try the next one
     raise RuntimeError(f"Could not allocate a batch id for run {ctx.run_id} after {attempts} attempts")
-
-
-class LazyBatch:
-    """Allocates the run's batch id on first use only.
-
-    Call it only when there is something to load, so a run with nothing new consumes no batch number.
-    """
-
-    def __init__(self, spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, allocator=None):
-        self._spark, self._cfg, self._ctx = spark, cfg, ctx
-        self._allocate = allocator or allocate_batch
-        self.batch: Batch | None = None
-
-    def __call__(self) -> int:
-        if self.batch is None:
-            self.batch = self._allocate(self._spark, self._cfg, self._ctx)
-        return self.batch.batch_id
-
-    @property
-    def batch_id(self) -> int | None:
-        return self.batch.batch_id if self.batch else None

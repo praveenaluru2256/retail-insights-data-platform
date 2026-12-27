@@ -51,10 +51,11 @@ WHEN NOT MATCHED THEN INSERT (object_id, object_name, source_system, source_form
 VALUES (s.object_id, s.object_name, s.source_system, s.source_format, s.delta_column, true,
   current_timestamp(), s.delivery_mode, NULL, NULL, NULL);
 
--- Initialise state for any object that has none yet (never overwrites progress)
+-- Initialise the STAGE state of any object that has none yet (never overwrites progress).
+-- Bronze / silver / gold rows are added by their loads (or their own seed) when those layers exist.
 INSERT INTO retail_insights.metadata.object_state
-  (object_id, object_name, delta_column, watermark, last_load_date,
+  (object_id, object_name, layer, delta_column, watermark, last_load_date,
    last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
-SELECT c.object_id, c.object_name, c.delta_column, NULL, NULL, NULL, NULL, 0, current_timestamp()
+SELECT c.object_id, c.object_name, 'STAGE', c.delta_column, NULL, NULL, NULL, NULL, 0, current_timestamp()
 FROM retail_insights.metadata.object_config c
-LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id;
+LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id AND s.layer = 'STAGE';

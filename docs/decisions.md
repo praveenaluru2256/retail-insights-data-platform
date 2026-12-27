@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-033 – Pre-bronze cleanup: layer-aware object_state, no upgrade scripts, no dead code
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Decision.**
+- `object_state` key is `(object_id, layer)`: each layer keeps its own watermark (STAGE now; BRONZE / SILVER / GOLD
+  add their rows). `get_state` / `mark_success` / `mark_failure` take the layer.
+- The one-time upgrade scripts (`sql/metadata/03`–`07`) are deleted: the workspace is upgraded and
+  `01_create_metadata_tables.sql` / `02_seed_object_config.sql` are the DDL for a fresh environment. Their history
+  is in git and ADR-029 to ADR-032.
+- Unused framework code is removed: `pipeline.py` / `retry.py` (generic loader with retries, superseded by the
+  per-table notebooks and `max_retries: 0`), `sql_runner.py` (ran SQL from Python, against the no-DDL-from-code rule),
+  the old file discovery / validation in `landing.py` (replaced by the HEADER data-quality rules), and unused
+  config attributes and helpers.
+
+**Why.** Bronze needs its own watermark per object; and the repo should hold only what runs, so the next layer is
+built on code that is used and tested.
+
+---
+
 ## ADR-032 – delta_column and a millisecond watermark
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 

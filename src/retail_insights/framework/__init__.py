@@ -1,62 +1,43 @@
-"""Reusable metadata-driven framework.
+"""Reusable metadata-driven framework (the building blocks every layer's notebooks use):
 
-Every Bronze / Silver / Gold pipeline uses these building blocks instead of hardcoding
-per-table logic:
-
-    config        FrameworkConfig, ObjectConfig, load_object_configs
-    run_context   RunContext (run_id, job metadata)
-    state         get_state, mark_success, mark_failure (watermarks)
-    execution     ExecutionLogger (execution_log rows with row counts)
-    errors        log_error, log_errors_df (execution_error)
-    notifications notify (error_notification)
-    retry         run_with_retry
-    sql_runner    run_sql_file (execute repo SQL scripts)
-    pipeline      run_object_load (ties all of the above together)
+    config          FrameworkConfig, ObjectConfig, load_object_configs (metadata.object_config)
+    run_context     RunContext (run_id, job metadata)
+    state           get_state, mark_success, mark_failure (metadata.object_state: watermark per object and layer)
+    execution       ExecutionLogger, Layer, Status (metadata.execution_log)
+    errors          log_error (metadata.execution_error)
+    notifications   notify (metadata.error_notification)
+    batch           allocate_batch (5-digit batch ids, metadata.batch_log)
+    landing         dated_rel_path (archive/ and error/ paths)
+    stage           LH columns, delivery mode, business column standard
+    stage_load      add_lh_columns, epoch_millis (delta-column comparison)
+    s3_bridge       S3 <-> landing volume helpers (put_delivery_s3)
     schema_evolution ColumnSpec (column name, type, comment)
-    stage         LH columns, delivery modes, column standard
-    landing       file discovery (raw/<system>/), file checks, archive/ and error/ routing
-    stage_load    LH columns + delta-column epoch helpers
-    batch         5-digit batch ids (metadata.batch_log)
+
+The stage load itself is in retail_insights.macros (get_increment_stage and helpers).
 """
 
-from .config import FrameworkConfig, ObjectConfig, load_object_configs, stage_schema_name
-from .errors import ErrorType, Severity, log_error, log_errors_df
+from .batch import Batch, allocate_batch, next_batch_id
+from .config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectConfig, load_object_configs
+from .errors import ErrorType, Severity, log_error
 from .execution import ExecutionLogger, Layer, Status
-from .batch import Batch, LazyBatch, allocate_batch, next_batch_id
-from .stage_load import add_lh_columns, epoch_millis, epoch_seconds, epoch_to_datetime, millis_to_datetime
-from .landing import (
-    UNRECOGNISED, LandingFile, ValidationResult, dated_rel_path, discover_archived_files, discover_files,
-    discover_unrecognised_files, log_rejected_files, move_to_archive, move_to_error, s3_mirror_commands,
-    s3_move_commands, system_folder, validate_file, validate_object_files, validate_unrecognised_files,
-)
+from .landing import dated_rel_path
 from .notifications import notify
-from .pipeline import LoadOutcome, run_object_load
-from .retry import RetryExhausted, run_with_retry
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec
-from .stage import (
-    LH_STAGE_COLUMNS, DeliveryMode, resolve_delivery_mode, table_delivery_mode,
-)
-from .sql_runner import run_sql_file, split_sql_statements
+from .stage import LH_STAGE_COLUMNS, DeliveryMode, table_delivery_mode
+from .stage_load import add_lh_columns, epoch_millis
 from .state import get_state, mark_failure, mark_success
 
 __all__ = [
-    "FrameworkConfig", "ObjectConfig", "load_object_configs", "stage_schema_name",
-    "ErrorType", "Severity", "log_error", "log_errors_df",
+    "Batch", "allocate_batch", "next_batch_id",
+    "LAST_EXECUTION_STATUSES", "FrameworkConfig", "ObjectConfig", "load_object_configs",
+    "ErrorType", "Severity", "log_error",
     "ExecutionLogger", "Layer", "Status",
-    "LandingFile", "ValidationResult", "discover_files", "log_rejected_files", "s3_mirror_commands",
-    "validate_file", "validate_object_files",
-    "Batch", "LazyBatch", "allocate_batch", "next_batch_id",
-    "add_lh_columns", "epoch_millis", "epoch_seconds", "epoch_to_datetime", "millis_to_datetime",
-    "discover_archived_files", "move_to_archive", "s3_move_commands",
-    "UNRECOGNISED", "dated_rel_path", "discover_unrecognised_files", "move_to_error", "system_folder",
-    "validate_unrecognised_files",
+    "dated_rel_path",
     "notify",
-    "LoadOutcome", "run_object_load",
-    "RetryExhausted", "run_with_retry",
     "RunContext",
     "ColumnSpec",
-    "LH_STAGE_COLUMNS", "DeliveryMode", "resolve_delivery_mode", "table_delivery_mode",
-    "run_sql_file", "split_sql_statements",
+    "LH_STAGE_COLUMNS", "DeliveryMode", "table_delivery_mode",
+    "add_lh_columns", "epoch_millis",
     "get_state", "mark_failure", "mark_success",
 ]
