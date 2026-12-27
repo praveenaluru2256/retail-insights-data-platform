@@ -10,7 +10,7 @@ Layout (identical in the S3 bucket and the Unity Catalog volume, FrameworkConfig
 File names carry no date, so a second file with the same name on the same processing date gets a
 time suffix in archive/ or error/ (customers_143005.csv) - nothing is ever overwritten.
 
-File checks (FILE_VALIDATION in metadata.error_log, file moved to error/):
+File checks (FILE_VALIDATION in metadata.execution_error, file moved to error/):
     1. the name is <object>.<ext> for an object configured for that system folder
     2. the extension is the object's configured format
     3. the file is not empty
@@ -34,7 +34,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 LOAD_TYPE = "incremental"          # every delivery is incremental (the first one is the baseline)
 DATED = re.compile(r"/(?P<y>\d{4})/(?P<m>\d{2})/(?P<d>\d{2})/[^/]+$")
-UNRECOGNISED = "unrecognised"      # object_name used in error_log for files that match no object
+UNRECOGNISED = "unrecognised"      # object_name used in execution_error for files that match no object
 
 
 @dataclass(frozen=True)
@@ -255,7 +255,7 @@ def validate_unrecognised_files(cfg: FrameworkConfig, objects: list[ObjectConfig
 
 def log_rejected_files(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext, obj: ObjectConfig | None,
                        result: ValidationResult, layer: str = "STAGE") -> int:
-    """One error_log row per failed check (FILE_VALIDATION). Returns the number of rows written."""
+    """One execution_error row per failed check (FILE_VALIDATION). Returns the number of rows written."""
     rows = 0
     for f in result.rejected:
         moved_to = result.moved.get(f.rel_path)

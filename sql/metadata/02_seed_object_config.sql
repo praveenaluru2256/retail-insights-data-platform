@@ -20,9 +20,13 @@
 -- stage_table   = stage_<system_of_record>.<object>  (e.g. stage_salesforce.customers)
 -- delivery_mode = INCREMENTAL for every table: the first delivery (baseline) holds every row,
 --   later ones only new / changed / deleted rows (CDC).
--- watermark_column = delta column, as named in stage (LASTMODIFIEDDATE = source updated_at):
---   get_increment_stage loads only rows WHERE epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch
---   and stores the new max (epoch seconds) back in object_state.last_watermark_epoch.
+-- watermark_column = delta column of each table: SYSTEMMODIFIEDDATE (when the source system changed the row)
+--   or LASTMODIFIEDDATE (when the record was last modified). The stage notebook reads it from here:
+--   get_increment_stage loads only rows WHERE epoch(<watermark_column>) > object_state.last_watermark_epoch
+--   and stores the new max (epoch seconds) in object_state.last_watermark_epoch, and the column in
+--   object_state.last_watermark_column.
+--   To switch a table that already has a watermark, see docs/stage-layer.md "Changing the delta column"
+--   (the load stops until the watermark is reset, so no rows are skipped).
 -- =============================================================
 
 MERGE INTO retail_insights.metadata.object_config AS t

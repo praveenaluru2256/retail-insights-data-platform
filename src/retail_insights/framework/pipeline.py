@@ -6,9 +6,9 @@ actual transformation (`work`):
     attempt 1 ──► ExecutionLogger(RUNNING) ──► work(ex) ──► SUCCEEDED ──► mark_success (watermark)
         │ exception                                                    └─ SKIPPED (no state change)
         ▼
-    error_log (WARNING) ─► wait ─► attempt 2 ... ─► all attempts failed:
-                                                    error_log (CRITICAL) + mark_failure
-                                                    + notification_log (if notify_on_failure)
+    execution_error (WARNING) ─► wait ─► attempt 2 ... ─► all attempts failed:
+                                                    execution_error (CRITICAL) + mark_failure
+                                                    + error_notification (if notify_on_failure)
 """
 
 from __future__ import annotations

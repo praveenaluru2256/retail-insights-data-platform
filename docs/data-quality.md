@@ -11,6 +11,8 @@ Every stage notebook checks its files and the rows it loads, and writes one resu
 | Header, column, row, table checks | `tests/schema/` |
 | Reconciliation (source ↔ stage, totals) | `tests/validation/` |
 | Results | `metadata.dq_results` (one row per rule, per file or per run) |
+| Summary | `metadata.dq_logs` (one row per table per run: passed / failed ERROR / failed WARN / skipped, `dq_status`) |
+| Failures | `metadata.execution_error` (one row per failed ERROR rule, rejected file or load error) + `metadata.error_notification` (one per failed task) |
 
 ## When the checks run (inside each stage notebook)
 
@@ -22,8 +24,9 @@ for each waiting file (oldest first):
     4. RECONCILIATION rules    source -> stage, stage -> source, sums (re-reads the archived file)
 5. COLUMN / ROW / TABLE rules  on the rows this run loaded
    total_records               whole table vs execution_log
-6. save results -> metadata.dq_results
-7. any failed ERROR rule       -> the task fails (rows already loaded stay in stage)
+6. save results -> metadata.dq_results, summary -> metadata.dq_logs
+7. any failed ERROR rule       -> execution_error + error_notification, then the task fails
+                                  (rows already loaded stay in stage)
 ```
 
 ## Severity
@@ -82,20 +85,20 @@ bad file's rows.
 | `sum_match` | per file: `SUM(amount)` of the new source rows = `SUM(amount)` in stage (orders TOTAL_AMOUNT, order_items LINE_TOTAL, payments AMOUNT, returns REFUND_AMOUNT, inventory QUANTITY_ON_HAND) |
 | `total_records` | whole table: stage rows per (`LH_BATCH_ID`, `LH_SOURCE_FILE_PATH`) = `execution_log.rows_inserted`, and the totals match |
 
-## Rules per table (207)
+## Rules per table (227)
 
 | Table | Rules | ERROR | WARN | Relationships |
 |---|---|---|---|---|
-| suppliers | 20 | 10 | 10 | – |
-| stores | 20 | 10 | 10 | – |
-| promotions | 18 | 10 | 8 | – |
-| products | 20 | 11 | 9 | SUPPLIER_ID → suppliers |
-| customers | 19 | 10 | 9 | – |
-| orders | 24 | 15 | 9 | CUSTOMER_ID → customers, STORE_ID → stores, PROMOTION_ID → promotions |
-| order_items | 21 | 15 | 6 | ORDER_ID → orders, PRODUCT_ID → products |
-| payments | 22 | 13 | 9 | ORDER_ID → orders |
-| returns | 23 | 16 | 7 | ORDER_ID, ORDER_ITEM_ID, PRODUCT_ID, CUSTOMER_ID |
-| inventory | 20 | 14 | 6 | STORE_ID → stores, PRODUCT_ID → products |
+| suppliers | 22 | 12 | 10 | – |
+| stores | 22 | 12 | 10 | – |
+| promotions | 20 | 12 | 8 | – |
+| products | 22 | 13 | 9 | SUPPLIER_ID → suppliers |
+| customers | 21 | 12 | 9 | – |
+| orders | 26 | 17 | 9 | CUSTOMER_ID → customers, STORE_ID → stores, PROMOTION_ID → promotions |
+| order_items | 23 | 17 | 6 | ORDER_ID → orders, PRODUCT_ID → products |
+| payments | 24 | 15 | 9 | ORDER_ID → orders |
+| returns | 25 | 18 | 7 | ORDER_ID, ORDER_ITEM_ID, PRODUCT_ID, CUSTOMER_ID |
+| inventory | 22 | 16 | 6 | STORE_ID → stores, PRODUCT_ID → products |
 
 `SELECT object_name, count(*) FROM retail_insights.metadata.dq_rules GROUP BY ALL` shows the live numbers.
 
@@ -118,7 +121,7 @@ same day is loaded.
 ## Validation SQL
 
 ```sql
--- latest run: one line per table
+-- latest run: one line per table (or simply: SELECT * FROM retail_insights.metadata.dq_logs ORDER BY ended_at DESC)
 SELECT object_name, max(run_id) AS run_id,
        count_if(status = 'PASSED') AS passed, count_if(status = 'FAILED' AND severity = 'ERROR') AS errors,
        count_if(status = 'FAILED' AND severity = 'WARN') AS warnings, count_if(status = 'SKIPPED') AS skipped

@@ -38,8 +38,8 @@ COMMENT 'Stage: suppliers from SAP_ARIBA, INCREMENTAL (LH columns + business col
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'suppliers', 'retail_insights.source_system' = 'SAP_ARIBA', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (20 rules: HEADER 4, COLUMN 7, ROW 3, TABLE 3, RECONCILIATION 3;
--- 10 ERROR, 10 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (22 rules: HEADER 4, COLUMN 8, ROW 4, TABLE 3, RECONCILIATION 3;
+-- 12 ERROR, 10 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'suppliers' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_sap_ariba/suppliers.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -59,14 +59,16 @@ USING (
     ('suppliers.header_order', 'HEADER', 'header_order', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'csv columns are in the column order of the table'),
     -- COLUMN
     ('suppliers.not_null.SUPPLIER_ID', 'COLUMN', 'not_null', 'SUPPLIER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SUPPLIER_ID is not null or blank (business key)'),
-    ('suppliers.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('suppliers.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('suppliers.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('suppliers.unique.SUPPLIER_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'SUPPLIER_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per SUPPLIER_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('suppliers.not_null.SUPPLIER_NAME', 'COLUMN', 'not_null', 'SUPPLIER_NAME', NULL, NULL, NULL, NULL, NULL, 'WARN', 'SUPPLIER_NAME is not null or blank'),
     ('suppliers.not_null.CONTACT_EMAIL', 'COLUMN', 'not_null', 'CONTACT_EMAIL', NULL, NULL, NULL, NULL, NULL, 'WARN', 'CONTACT_EMAIL is not null or blank (dirty rows are cleaned in Silver)'),
     ('suppliers.accepted_values.COUNTRY', 'COLUMN', 'accepted_values', 'COUNTRY', array('USA', 'China', 'Mexico', 'Vietnam', 'India', 'Canada'), NULL, NULL, NULL, NULL, 'WARN', 'COUNTRY is one of the accepted values'),
     ('suppliers.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
     -- ROW
-    ('suppliers.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('suppliers.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('suppliers.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('suppliers.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('suppliers.expression.lead_time_days_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(LEAD_TIME_DAYS AS INT) > 0', NULL, 'WARN', 'LEAD_TIME_DAYS > 0'),
     -- TABLE

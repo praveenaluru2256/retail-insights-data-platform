@@ -7,11 +7,14 @@ Each stage table has its own notebook (notebooks/stage/<schema>/<table>.py):
     archive_file(cfg, source_path, archive_rel)                  3. move the file to archive/
 
 get_increment_stage:
-    a. watermark  = object_state.last_watermark_epoch   (0 when the stage table is empty)
+    0. delta col  = object_config.watermark_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
+    a. watermark  = object_state.last_watermark_epoch   (0 when the stage table is empty; the load stops if it
+                    was taken from another delta column - object_state.last_watermark_column)
     b. stage rows = source columns UPPER CASE (updated_at -> LASTMODIFIEDDATE, ...) + 11 LH columns
     c. new rows   = WHERE epoch(<delta column>) > watermark
     d. INSERT     = append to the stage table under the run's 5-digit batch id (only if there are new rows)
-    e. watermark  = max(<delta column>) loaded -> object_state.last_watermark_epoch; one execution_log row
+    e. watermark  = max(<delta column>) loaded -> object_state.last_watermark_epoch (+ last_watermark_column);
+                    one execution_log row; a failure also writes one execution_error row
 
 No DDL runs from Python: each stage table is created once by running its own script sql/stage/<schema>/<table>.sql
 in the Databricks SQL Editor (metadata tables: sql/metadata/01_create_metadata_tables.sql).
@@ -26,6 +29,7 @@ from typing import TYPE_CHECKING
 
 from ..framework.batch import allocate_batch
 from ..framework.config import FrameworkConfig, ObjectConfig, load_object_configs
+from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext
@@ -46,15 +50,41 @@ def get_object(spark: "SparkSession", cfg: FrameworkConfig, object_name: str) ->
     return found[0]
 
 
+DELTA_COLUMNS = ("SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE")   # allowed object_config.watermark_column values
+
+
+def delta_column_of(obj: ObjectConfig) -> str:
+    """The table's delta column from object_config.watermark_column (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE)."""
+    col = (obj.watermark_column or "").strip().upper()
+    if col not in DELTA_COLUMNS:
+        raise ValueError(f"object_config.watermark_column for '{obj.object_name}' is '{obj.watermark_column}'; "
+                         f"it must be one of {DELTA_COLUMNS} (sql/metadata/02_seed_object_config.sql)")
+    return col
+
+
 def current_watermark(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, target_table: str,
                       delta_column: str) -> int:
-    """Epoch seconds the source rows are compared with (0 = load everything)."""
+    """Epoch seconds the source rows are compared with (0 = load everything).
+
+    The epoch in object_state belongs to one delta column (object_state.last_watermark_column). If the table's
+    delta column was changed in object_config since, the load stops: comparing SYSTEMMODIFIEDDATE with a
+    LASTMODIFIEDDATE watermark (or the other way round) could skip rows. Reset the watermark first
+    (docs/stage-layer.md, "Changing the delta column").
+    """
     from pyspark.sql import functions as F
 
     target = spark.table(target_table)
     if target.limit(1).count() == 0:                       # new or emptied table: load all rows again
         return 0
-    epoch = get_state(spark, cfg, obj.object_id).get("last_watermark_epoch")
+    state = get_state(spark, cfg, obj.object_id)
+    epoch, used = state.get("last_watermark_epoch"), (state.get("last_watermark_column") or "").upper()
+    if epoch is not None and used and used != delta_column:
+        raise ValueError(
+            f"{obj.object_name}: object_config.watermark_column is {delta_column} but the watermark in object_state "
+            f"({epoch}) was taken from {used}. Reset it once in the SQL Editor, then re-run:\n"
+            f"  UPDATE {cfg.table('object_state')} s SET last_watermark_column = '{delta_column}', "
+            f"last_watermark_epoch = (SELECT max(unix_timestamp(try_to_timestamp({delta_column}))) FROM {target_table}) "
+            f"WHERE s.object_id = {obj.object_id};")
     if epoch is not None:
         return int(epoch)
     # first run after the watermark column was added: what the table already holds
@@ -77,17 +107,24 @@ def to_stage_rows(df: "DataFrame", obj: ObjectConfig, *, business_columns: list[
 
 
 def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: str, target_table: str,
-                        delta_column: str, cfg: FrameworkConfig, ctx: RunContext,
+                        cfg: FrameworkConfig, ctx: RunContext, delta_column: str | None = None,
                         source_file: str | None = None, run_date: date | None = None) -> dict:
     """Insert the rows of `df` whose delta column is newer than the watermark; then move the watermark.
 
-    Returns a summary dict: rows_read, rows_loaded, rows_filtered, watermark_before/after, batch_id, status.
+    delta_column: None = object_config.watermark_column of the table (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE);
+    a value passed in must be the same column.
+    Returns a summary dict: rows_read, rows_loaded, rows_filtered, watermark_before/after, batch_id, status,
+    delta_column, execution_id.
     """
     from pyspark.sql import functions as F
 
     run_date = run_date or date.today()
-    delta_column = delta_column.upper()
     obj = get_object(spark, cfg, object_name)
+    configured = delta_column_of(obj)
+    if delta_column and delta_column.upper() != configured:
+        raise ValueError(f"delta_column {delta_column} does not match object_config.watermark_column {configured} "
+                         f"for '{object_name}'")
+    delta_column = configured
     if not spark.catalog.tableExists(target_table):
         raise ValueError(f"{target_table} does not exist - run its DDL script once in the SQL Editor: "
                          f"sql/stage/{target_table.split('.')[-2]}/{target_table.split('.')[-1]}.sql")
@@ -136,14 +173,20 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
             ex.watermark_before, ex.watermark_after = epoch_to_datetime(watermark), epoch_to_datetime(wm_after)
             ex.message = (f"{rows_new} of {rows_read} rows with {delta_column} > {watermark} -> {target_table}"
                           + (f" (batch {batch_id})" if batch_id else ""))
-        except Exception:
+        except Exception as e:
             mark_failure(spark, cfg, obj.object_id, ctx.run_id)
+            e.execution_error_id = log_error(                      # metadata.execution_error, linked to the execution
+                spark, cfg, run_ctx, error_type=ErrorType.RUNTIME, error_code=type(e).__name__,
+                error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL,
+                execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
+                layer=Layer.STAGE, source_file=source_file)
             raise
     mark_success(spark, cfg, obj.object_id, ctx.run_id, "incremental", run_date, ex.watermark_after,
-                 watermark_epoch=wm_after)
+                 watermark_epoch=wm_after, watermark_column=delta_column)
     return {"object_name": object_name, "target_table": target_table, "status": ex.status, "batch_id": batch_id,
             "rows_read": rows_read, "rows_loaded": rows_new, "rows_filtered": rows_read - rows_new,
-            "watermark_before": watermark, "watermark_after": wm_after, "source_file": source_file}
+            "watermark_before": watermark, "watermark_after": wm_after, "source_file": source_file,
+            "delta_column": delta_column, "execution_id": ex.execution_id}
 
 
 # ---------------------------------------------------------------------------- source files

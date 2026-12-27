@@ -39,8 +39,8 @@ COMMENT 'Stage: returns from ORACLE_XSTORE, INCREMENTAL (LH columns + business c
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'returns', 'retail_insights.source_system' = 'ORACLE_XSTORE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (23 rules: HEADER 3, COLUMN 10, ROW 3, TABLE 3, RECONCILIATION 4;
--- 16 ERROR, 7 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (25 rules: HEADER 3, COLUMN 11, ROW 4, TABLE 3, RECONCILIATION 4;
+-- 18 ERROR, 7 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'returns' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_oracle_xstore/returns.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -59,7 +59,8 @@ USING (
     ('returns.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
     -- COLUMN
     ('returns.not_null.RETURN_ID', 'COLUMN', 'not_null', 'RETURN_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'RETURN_ID is not null or blank (business key)'),
-    ('returns.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('returns.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('returns.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('returns.unique.RETURN_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'RETURN_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per RETURN_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('returns.not_null.ORDER_ITEM_ID', 'COLUMN', 'not_null', 'ORDER_ITEM_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'ORDER_ITEM_ID is not null or blank'),
     ('returns.relationships.ORDER_ID', 'COLUMN', 'relationships', 'ORDER_ID', NULL, 'retail_insights.stage_oracle_xstore.orders', 'ORDER_ID', NULL, NULL, 'ERROR', 'every ORDER_ID exists in orders.ORDER_ID'),
@@ -69,7 +70,8 @@ USING (
     ('returns.accepted_values.RETURN_STATUS', 'COLUMN', 'accepted_values', 'RETURN_STATUS', array('REQUESTED', 'APPROVED', 'REFUNDED', 'REJECTED'), NULL, NULL, NULL, NULL, 'WARN', 'RETURN_STATUS is one of the accepted values'),
     ('returns.accepted_values.RETURN_REASON', 'COLUMN', 'accepted_values', 'RETURN_REASON', array('Damaged on arrival', 'Wrong size', 'Not as described', 'Changed mind', 'Better price elsewhere', 'Defective', 'Arrived late', 'Wrong item shipped'), NULL, NULL, NULL, NULL, 'WARN', 'RETURN_REASON is one of the accepted values'),
     -- ROW
-    ('returns.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('returns.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('returns.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('returns.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('returns.expression.return_quantity_positive', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(RETURN_QUANTITY AS INT) > 0', NULL, 'WARN', 'RETURN_QUANTITY > 0'),
     -- TABLE

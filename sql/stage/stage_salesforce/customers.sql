@@ -42,8 +42,8 @@ COMMENT 'Stage: customers from SALESFORCE, INCREMENTAL (LH columns + business co
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'customers', 'retail_insights.source_system' = 'SALESFORCE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (19 rules: HEADER 4, COLUMN 6, ROW 3, TABLE 3, RECONCILIATION 3;
--- 10 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (21 rules: HEADER 4, COLUMN 7, ROW 4, TABLE 3, RECONCILIATION 3;
+-- 12 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'customers' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_salesforce/customers.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -63,13 +63,15 @@ USING (
     ('customers.header_order', 'HEADER', 'header_order', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'csv columns are in the column order of the table'),
     -- COLUMN
     ('customers.not_null.CUSTOMER_ID', 'COLUMN', 'not_null', 'CUSTOMER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'CUSTOMER_ID is not null or blank (business key)'),
-    ('customers.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('customers.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('customers.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('customers.unique.CUSTOMER_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'CUSTOMER_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per CUSTOMER_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('customers.not_null.EMAIL', 'COLUMN', 'not_null', 'EMAIL', NULL, NULL, NULL, NULL, NULL, 'WARN', 'EMAIL is not null or blank (dirty rows are cleaned in Silver)'),
     ('customers.accepted_values.GENDER', 'COLUMN', 'accepted_values', 'GENDER', array('F', 'M', 'X'), NULL, NULL, NULL, NULL, 'WARN', 'GENDER is one of the accepted values'),
     ('customers.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
     -- ROW
-    ('customers.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('customers.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('customers.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('customers.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('customers.expression.email_format', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'EMAIL RLIKE \'^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$\'', NULL, 'WARN', 'EMAIL is a lower-case address without spaces (dirty rows are cleaned in Silver)'),
     -- TABLE
