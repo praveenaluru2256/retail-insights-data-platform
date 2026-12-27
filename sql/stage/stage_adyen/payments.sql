@@ -3,7 +3,7 @@
 -- Loaded by: notebooks/stage/stage_adyen/payments.py -> get_increment_stage(df, 'payments')
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
--- Config   : metadata.object_config WHERE object_name = 'payments' (keys, format, delta column, exclusions)
+-- Config   : metadata.object_config WHERE object_name = 'payments' (source system, format, delta column)
 -- Layout   : 11 LH columns first, then 10 business columns (STRING, as delivered, UPPER CASE)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (e.g. a new source
 --            column: ALTER TABLE ... ADD COLUMNS (NEW_COL STRING)). The load stops on a column it does not know.
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.stage_adyen.payments (
   `LH_SRC_CHANGE_DTS` TIMESTAMP COMMENT 'When the record changed in the source (cdc_ts, else updated_at)',
   `LH_DELETE_FLAG` BOOLEAN COMMENT 'false by default; true when the source deleted the record',
   `LH_DELIVERY_MODE` STRING COMMENT 'Delivery mode of the table: INCREMENTAL (every delivery is incremental; the first is the baseline)',
-  `LH_SOURCE_FILE_PATH` STRING COMMENT 'Archive path of the delivery the row came from: archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext> (same as execution_log.source_file)',
+  `LH_SOURCE_FILE_PATH` STRING COMMENT 'Archive path of the delivery the row came from: archive/<system>/<YYYY>/<MM>/<DD>/<object>.<ext> (same as dq_results.source_file)',
   `LH_LOAD_DATE` DATE COMMENT 'Processing date of the delivery (the YYYY/MM/DD of its archive folder)',
   `LH_LOADED_DTS` TIMESTAMP COMMENT 'Current timestamp when the row was loaded into Stage',
   `PAYMENT_ID` STRING COMMENT 'Business column (as delivered)',
@@ -77,7 +77,7 @@ USING (
     -- RECONCILIATION
     ('payments.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
     ('payments.stage_to_source', 'RECONCILIATION', 'stage_to_source', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: the archived file exists, has the rows read, and every stage row points to a file row'),
-    ('payments.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = execution_log.rows_inserted, totals match'),
+    ('payments.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = source rows recorded by source_to_stage in dq_results, totals match'),
     ('payments.sum_match.AMOUNT', 'RECONCILIATION', 'sum_match', 'AMOUNT', NULL, NULL, NULL, NULL, 0.01, 'ERROR', 'SUM(AMOUNT) of the new source rows = SUM(AMOUNT) in stage for the file')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
 ) AS s

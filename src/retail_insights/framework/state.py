@@ -1,4 +1,9 @@
-"""Watermark and progress management in metadata.object_state."""
+"""Watermark and progress management in metadata.object_state (one row per object).
+
+Columns: object_id, object_name, watermark_column, watermark_epoch, watermark_ts, last_load_date,
+last_loaded_run_id, last_success_at, consecutive_failures, updated_at.
+The outcome of the last execution (SUCCESS / FAILED / ERROR / RELOAD) lives in object_config.last_execution_status.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +17,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> dict[str, Any]:
-    """Return the state row for an object (empty NEVER_RUN state if missing)."""
+    """Return the state row for an object (an empty state if the object has never been loaded)."""
     rows = spark.sql(
         f"SELECT * FROM {cfg.table('object_state')} WHERE object_id = :object_id",
         args={"object_id": object_id},
@@ -20,11 +25,16 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> di
     if rows:
         return rows[0].asDict()
     return {
-        "object_id": object_id, "last_processed_load_date": None,
-        "last_watermark_value": None, "last_watermark_epoch": None, "last_watermark_column": None,
-        "last_load_type": None, "last_run_id": None,
-        "last_status": "NEVER_RUN", "last_success_at": None, "consecutive_failures": 0,
+        "object_id": object_id, "object_name": None, "watermark_column": None, "watermark_epoch": None,
+        "watermark_ts": None, "last_load_date": None, "last_loaded_run_id": None, "last_success_at": None,
+        "consecutive_failures": 0,
     }
+
+
+def _source(cfg: FrameworkConfig) -> str:
+    """MERGE source: the object's id and name from object_config."""
+    return (f"(SELECT object_id, object_name FROM {cfg.table('object_config')} "
+            f"WHERE object_id = :object_id) AS s")
 
 
 def mark_success(
@@ -32,79 +42,72 @@ def mark_success(
     cfg: FrameworkConfig,
     object_id: int,
     run_id: str,
-    load_type: str,
     load_date: date | None,
-    watermark_value: datetime | None,
+    watermark_ts: datetime | None,
     watermark_epoch: int | None = None,
     watermark_column: str | None = None,
 ) -> None:
-    """Advance watermarks after a successful load.
+    """Record a successful load and move the watermark.
 
-    Without watermark_epoch: watermarks only move forward - GREATEST() keeps the higher value, so
-    re-running an old load_date can never move the watermark backwards.
+    With watermark_epoch (the stage delta-column watermark): watermark_epoch is SET to it, watermark_ts to the same
+    moment as a timestamp, and watermark_column to the delta column it came from. The stage load computes it from
+    the table it is filling (0 for an empty or reloaded table, then the max delta column loaded), so the state always
+    matches what the stage table holds.
 
-    With watermark_epoch (stage delta-column watermark): last_watermark_epoch and last_watermark_value
-    are SET to it, and last_watermark_column to the delta column it came from. The stage load computes it from the table it is filling (0 for an empty / rebuilt
-    table, then the max delta column loaded), so state always matches what the stage table holds.
+    Without watermark_epoch: watermark_ts only moves forward - GREATEST() keeps the higher value, so re-running an
+    old load date can never move the watermark backwards.
     """
     if watermark_epoch is not None:
-        wm_sql = ("t.last_watermark_epoch = CAST(:epoch AS BIGINT),\n"
-                  "          t.last_watermark_value = timestamp_seconds(CAST(:epoch AS BIGINT)),\n"
-                  "          t.last_watermark_column = coalesce(:wm_column, t.last_watermark_column),")
-        ins_cols, ins_vals = ", last_watermark_epoch, last_watermark_column", ", CAST(:epoch AS BIGINT), :wm_column"
-        ins_wm = "timestamp_seconds(CAST(:epoch AS BIGINT))"
+        wm_sql = ("t.watermark_epoch = CAST(:epoch AS BIGINT),\n"
+                  "          t.watermark_ts = timestamp_seconds(CAST(:epoch AS BIGINT)),\n"
+                  "          t.watermark_column = coalesce(:wm_column, t.watermark_column),")
+        ins_epoch, ins_ts, ins_col = ("CAST(:epoch AS BIGINT)", "timestamp_seconds(CAST(:epoch AS BIGINT))",
+                                      ":wm_column")
     else:
-        wm_sql = "t.last_watermark_value = greatest(t.last_watermark_value, CAST(:watermark AS TIMESTAMP)),"
-        ins_cols = ins_vals = ""
-        ins_wm = "CAST(:watermark AS TIMESTAMP)"
+        wm_sql = "t.watermark_ts = greatest(t.watermark_ts, CAST(:watermark AS TIMESTAMP)),"
+        ins_epoch, ins_ts, ins_col = "NULL", "CAST(:watermark AS TIMESTAMP)", "NULL"
     spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t
-        USING (SELECT :object_id AS object_id) AS s
+        USING {_source(cfg)}
         ON t.object_id = s.object_id
         WHEN MATCHED THEN UPDATE SET
-          t.last_processed_load_date = greatest(t.last_processed_load_date, CAST(:load_date AS DATE)),
+          t.object_name = s.object_name,
           {wm_sql}
-          t.last_load_type = :load_type,
-          t.last_run_id = :run_id,
-          t.last_status = 'SUCCEEDED',
+          t.last_load_date = greatest(t.last_load_date, CAST(:load_date AS DATE)),
+          t.last_loaded_run_id = :run_id,
           t.last_success_at = current_timestamp(),
           t.consecutive_failures = 0,
           t.updated_at = current_timestamp()
         WHEN NOT MATCHED THEN INSERT (
-          object_id, last_processed_load_date, last_watermark_value,
-          last_load_type, last_run_id, last_status, last_success_at, consecutive_failures, updated_at{ins_cols})
+          object_id, object_name, watermark_column, watermark_epoch, watermark_ts, last_load_date,
+          last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
         VALUES (
-          s.object_id,
-          CAST(:load_date AS DATE), {ins_wm},
-          :load_type, :run_id, 'SUCCEEDED', current_timestamp(), 0, current_timestamp(){ins_vals})
+          s.object_id, s.object_name, {ins_col}, {ins_epoch}, {ins_ts}, CAST(:load_date AS DATE),
+          :run_id, current_timestamp(), 0, current_timestamp())
         """,
         args={
             "object_id": object_id,
-            "run_id": run_id,
-            "load_type": load_type,
+            "run_id": str(run_id),
             "load_date": load_date.isoformat() if load_date else None,
-            "watermark": watermark_value.isoformat(sep=" ") if watermark_value else None,
+            "watermark": watermark_ts.isoformat(sep=" ") if watermark_ts else None,
             **({"epoch": int(watermark_epoch), "wm_column": watermark_column} if watermark_epoch is not None else {}),
         },
     )
 
 
-def mark_failure(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, run_id: str) -> None:
-    """Record a failed load. Watermarks are NOT moved, so the next run retries the same data."""
+def mark_failure(spark: "SparkSession", cfg: FrameworkConfig, object_id: int) -> None:
+    """Record a failed load. The watermark is NOT moved, so the next run retries the same data."""
     spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t
-        USING (SELECT :object_id AS object_id) AS s
+        USING {_source(cfg)}
         ON t.object_id = s.object_id
         WHEN MATCHED THEN UPDATE SET
-          t.last_run_id = :run_id,
-          t.last_status = 'FAILED',
           t.consecutive_failures = t.consecutive_failures + 1,
           t.updated_at = current_timestamp()
-        WHEN NOT MATCHED THEN INSERT (
-          object_id, last_run_id, last_status, consecutive_failures, updated_at)
-        VALUES (s.object_id, :run_id, 'FAILED', 1, current_timestamp())
+        WHEN NOT MATCHED THEN INSERT (object_id, object_name, consecutive_failures, updated_at)
+        VALUES (s.object_id, s.object_name, 1, current_timestamp())
         """,
-        args={"object_id": object_id, "run_id": run_id},
+        args={"object_id": object_id},
     )

@@ -12,118 +12,77 @@
 --   object_config 1──1 object_state
 --   object_config 1──* execution_log 1──* execution_error
 --                                    1──* error_notification
---   batch_log     1──* execution_log (batch_id)   - one 5-digit batch per run that loaded new records
+--   batch_log                                     - one 5-digit batch per run that loaded new records (= LH_BATCH_ID)
 --   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage DDL script (sql/stage/...)
 --   dq_logs                                       - one summary row per stage table per run
 --
--- Columns added after the first release are at the END of their table. To add one to an existing table,
--- add it here and run the matching ALTER TABLE ... ADD COLUMNS yourself:
---   object_config.delivery_mode, stage_table, change_ts_columns   (Phase 4.1)
---   object_config.excluded_columns                               (Phase 4.4)
---   execution_log.batch_id                                        (Phase 4.3)
---   execution_log.watermark_epoch_before/after, rows_filtered     (Phase 4.4c)
---   object_state.last_watermark_epoch                             (Phase 4.4c)
+-- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql,
+-- then 05_rename_object_state_columns.sql.
 -- =============================================================
 
 CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
   COMMENT 'Metadata framework - config, state, logs';
 
 -- -------------------------------------------------------------
--- 1. object_config: one row per source object; drives every pipeline
+-- 1. object_config: one row per source object (what to load + its last execution)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_id                 INT            NOT NULL COMMENT 'Surrogate id of the source object',
-  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (matches landing folder and file prefix)',
-  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM)',
+  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (file prefix and stage table name)',
+  source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM, stage_<system> schema, raw/<system>/ folder)',
   source_format             STRING         NOT NULL COMMENT 'csv | json | parquet',
-  source_options            MAP<STRING, STRING>     COMMENT 'Reader options, e.g. {header: true}',
-  landing_subpath           STRING         NOT NULL COMMENT 'Folder of the system of record under landing_root, e.g. raw/salesforce (files: <object>.<ext>)',
-  file_name_regex           STRING         NOT NULL COMMENT 'Expected file name pattern; non-matching files go to error/',
-  primary_keys              ARRAY<STRING>  NOT NULL COMMENT 'Business key columns used for MERGE / dedup',
-  watermark_column          STRING                  COMMENT 'Delta column per table: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE. Stage loads only rows with epoch(delta column) > object_state.last_watermark_epoch',
-  cdc_op_column             STRING                  COMMENT 'CDC operation column in incremental files (I/U/D)',
-  cdc_delete_value          STRING                  COMMENT 'Value of cdc_op_column that means delete',
-  bronze_table              STRING         NOT NULL COMMENT 'Target Bronze table (schema.table)',
-  silver_table              STRING         NOT NULL COMMENT 'Target Silver table (schema.table)',
-  gold_table                STRING                  COMMENT 'Main Gold table fed by this object',
-  gold_scd_type             STRING                  COMMENT 'SCD1 | SCD2 | FACT | NONE',
-  load_order                INT            NOT NULL COMMENT 'Processing order (dimensions before facts)',
+  watermark_column          STRING         NOT NULL COMMENT 'Delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE. Stage loads only rows with epoch(delta column) > object_state.last_watermark_epoch',
   is_active                 BOOLEAN        NOT NULL COMMENT 'Only active objects are processed',
-  max_retries               INT            NOT NULL COMMENT 'Retries after the first failed attempt',
-  retry_delay_seconds       INT            NOT NULL COMMENT 'Initial wait between retries (doubles each retry)',
-  notify_on_failure         BOOLEAN        NOT NULL COMMENT 'Write a notification when a load fails',
-  notification_recipients   ARRAY<STRING>           COMMENT 'Who to notify (placeholder; real emails set on the job)',
-  dq_enabled                BOOLEAN        NOT NULL COMMENT 'Apply Silver data-quality rules',
-  description               STRING                  COMMENT 'Business description',
-  created_at                TIMESTAMP      NOT NULL,
-  updated_at                TIMESTAMP      NOT NULL,
-  delivery_mode             STRING                  COMMENT 'Delivery mode of the stage table: INCREMENTAL (the first delivery is the baseline, later ones CDC changes)',
-  stage_table               STRING                  COMMENT 'Target Stage table: stage_<system_of_record>.<object>, e.g. stage_salesforce.customers',
-  change_ts_columns         ARRAY<STRING>           COMMENT 'Source columns for LH_SRC_CHANGE_DTS, first non-null wins (e.g. [cdc_ts, updated_at])',
-  excluded_columns          ARRAY<STRING>           COMMENT 'Source columns never loaded into stage (and so never into bronze / silver / gold), e.g. [loyalty_tier]',
+  updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row (config or last execution)',
+  delivery_mode             STRING         NOT NULL COMMENT 'INCREMENTAL (the first delivery is the baseline, later ones the changes)',
+  last_run_id               STRING                  COMMENT 'Job run id of the last execution of the object (any layer)',
+  last_layer                STRING                  COMMENT 'Layer of the last execution: STAGE | BRONZE | SILVER | GOLD',
+  last_execution_status     STRING                  COMMENT 'Outcome of the last execution: SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run empties the stage table and reloads every archived file)',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id)
 )
-COMMENT 'Framework configuration: one row per source object';
+COMMENT 'Framework configuration: one row per source object, with its last execution';
 
 -- -------------------------------------------------------------
--- 2. object_state: current watermark / progress per object (1 row per object)
+-- 2. object_state: where each object's load has got to (1 row per object; the stage watermark)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
-  last_processed_load_date  DATE                    COMMENT 'Most recent load_date folder fully processed (file watermark)',
-  last_watermark_value      TIMESTAMP               COMMENT 'Max watermark_column value loaded (record watermark)',
-  last_load_type            STRING                  COMMENT 'incremental (the only delivery type)',
-  last_run_id               STRING                  COMMENT 'Run that last changed this row',
-  last_status               STRING         NOT NULL COMMENT 'NEVER_RUN | SUCCEEDED | FAILED',
-  last_success_at           TIMESTAMP,
-  consecutive_failures      INT            NOT NULL COMMENT 'Reset to 0 on success',
-  updated_at                TIMESTAMP      NOT NULL,
-  last_watermark_epoch      BIGINT                  COMMENT 'Max delta column (object_config.watermark_column) loaded into stage, as epoch seconds (UTC); the next load reads only rows above it',
-  last_watermark_column     STRING                  COMMENT 'Delta column last_watermark_epoch was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.watermark_column no longer matches)',
+  object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
+  watermark_column          STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.watermark_column no longer matches)',
+  watermark_epoch           BIGINT                  COMMENT 'Highest delta column value loaded into stage, as epoch seconds (UTC); the next load reads only rows above it (0 = load everything)',
+  watermark_ts              TIMESTAMP               COMMENT 'watermark_epoch as a timestamp (UTC), for reading',
+  last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
+  last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
+  last_success_at           TIMESTAMP               COMMENT 'When the last successful load finished',
+  consecutive_failures      INT            NOT NULL COMMENT 'Failed loads in a row since the last success (reset to 0 on success)',
+  updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row',
   CONSTRAINT pk_object_state PRIMARY KEY (object_id),
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
 )
-COMMENT 'Framework state: watermarks and last run outcome per object';
+COMMENT 'Framework state: the stage watermark and load progress per object';
 
 -- -------------------------------------------------------------
--- 3. execution_log: one row per object, per layer, per attempt
+-- 3. execution_log: one row per object, per layer, per execution (stage: per file)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.execution_log (
-  execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (one attempt of one object in one layer)',
-  run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL,
+  execution_id              STRING         NOT NULL COMMENT 'UUID of this execution (stage: one file of one object)',
+  run_id                    STRING         NOT NULL COMMENT 'Workflow / notebook run id shared by all objects in the run',
   layer                     STRING         NOT NULL COMMENT 'STAGE | BRONZE | SILVER | GOLD',
-  load_type                 STRING                  COMMENT 'incremental (the only delivery type)',
-  load_date                 DATE                    COMMENT 'load_date folder of the file being processed',
-  source_file               STRING                  COMMENT 'File processed (Stage, path under the landing volume) or source table (Bronze/Silver/Gold)',
-  attempt                   INT            NOT NULL COMMENT '1 = first try; >1 = retry',
   status                    STRING         NOT NULL COMMENT 'RUNNING | SUCCEEDED | FAILED | SKIPPED',
   start_ts                  TIMESTAMP      NOT NULL,
   end_ts                    TIMESTAMP,
-  duration_seconds          DOUBLE,
-  rows_read                 BIGINT,
   rows_inserted             BIGINT,
   rows_updated              BIGINT,
   rows_deleted              BIGINT                  COMMENT 'Stage: rows the source flagged as deleted (LH_DELETE_FLAG)',
-  rows_rejected             BIGINT,
-  watermark_before          TIMESTAMP,
-  watermark_after           TIMESTAMP,
-  message                   STRING                  COMMENT 'Skip reason or error summary',
-  job_id                    STRING,
-  task_key                  STRING,
-  executed_by               STRING,
-  batch_id                  INT                     COMMENT '5-digit batch number of the run (metadata.batch_log, = LH_BATCH_ID); NULL when nothing was loaded',
-  watermark_epoch_before    BIGINT                  COMMENT 'Stage: watermark (epoch seconds) the file was filtered with',
-  watermark_epoch_after     BIGINT                  COMMENT 'Stage: watermark (epoch seconds) after the file = max delta column loaded',
-  rows_filtered             BIGINT                  COMMENT 'Stage: rows of the file not loaded because their delta column <= watermark',
   CONSTRAINT pk_execution_log PRIMARY KEY (execution_id),
   CONSTRAINT fk_execution_log_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
 )
 CLUSTER BY (run_id, object_id)
-COMMENT 'Framework audit: one row per object, layer and attempt';
+COMMENT 'Framework audit: one row per object, layer and execution';
 
 -- -------------------------------------------------------------
 -- 4. execution_error: file-level, data-quality and runtime errors (one row per error)

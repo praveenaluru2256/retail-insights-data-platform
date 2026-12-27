@@ -83,7 +83,7 @@ def run_object_load(
                   object_id=obj.object_id, object_name=obj.object_name, layer=layer,
                   source_file=source_file)
         if update_state:
-            mark_failure(spark, cfg, obj.object_id, ctx.run_id)
+            mark_failure(spark, cfg, obj.object_id)
         if obj.notify_on_failure:
             notify(spark, cfg, ctx, severity="ERROR", recipients=obj.notification_recipients,
                    execution_id=exec_id, object_id=obj.object_id,
@@ -94,6 +94,6 @@ def run_object_load(
         return LoadOutcome(obj.object_name, Status.FAILED, exec_id, failure.attempts, str(failure.last_exception))
 
     if update_state and ex.status == Status.SUCCEEDED:
-        mark_success(spark, cfg, obj.object_id, ctx.run_id, load_type or "incremental", load_date, ex.watermark_after,
+        mark_success(spark, cfg, obj.object_id, ctx.run_id, load_date, ex.watermark_after,
                      watermark_epoch=ex.watermark_epoch_after)
     return LoadOutcome(obj.object_name, ex.status, ex.execution_id, ex.attempt, ex.message)
