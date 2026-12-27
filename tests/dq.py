@@ -1,4 +1,4 @@
-"""Data-quality runner used by every stage notebook.
+"""Data-quality runner used by every stage and bronze notebook (layer = STAGE | BRONZE).
 
 Rules live in metadata.dq_rules (written by the MERGE block of each stage DDL script, sql/stage/<schema>/<table>.sql).
 Every check writes one row to metadata.dq_results.
@@ -19,6 +19,8 @@ Every check writes one row to metadata.dq_results.
 
 Severity: ERROR fails the task after the results are saved (the loaded rows stay in stage); WARN is only logged.
 The delta column is the table's object_config.delta_column (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE).
+
+Bronze notebooks use the same runner with layer="BRONZE" and their own checks (tests/validation/bronze_checks.py).
 
 The checks themselves are in:
     tests/schema/header_checks.py      file name, empty file, header columns (before the load)
@@ -97,10 +99,12 @@ def sample_text(values) -> str | None:
     return ", ".join(vals) if vals else None
 
 
-def load_rules(spark: "SparkSession", rules_table: str, object_name: str) -> list[Rule]:
-    rows = (spark.table(rules_table)
-            .where(f"object_name = '{object_name}' AND is_active")
-            .collect())
+def load_rules(spark: "SparkSession", rules_table: str, object_name: str, target_table: str | None = None) -> list[Rule]:
+    """Active rules of one object; with target_table only that table's rules (stage and bronze share object_name)."""
+    df = spark.table(rules_table).where(f"object_name = '{object_name}' AND is_active")
+    if target_table:
+        df = df.where(f"target_table = '{target_table}'")
+    rows = df.collect()
     return sorted((Rule.from_row(r.asDict()) for r in rows), key=lambda r: r.rule_id)
 
 
@@ -126,6 +130,7 @@ class DQRun:
     rules: list[Rule] | None = None   # None = read metadata.dq_rules
     excluded_columns: tuple[str, ...] | None = None   # None = read object_config
     read_table: Callable[[str], "DataFrame"] | None = None   # how tables are read (tests pass their own)
+    layer: str = "STAGE"              # STAGE | BRONZE: object_config.last_layer, execution_error.layer
 
     results: list[dict] = field(default_factory=list)
     loaded: list[LoadedFile] = field(default_factory=list)
@@ -139,7 +144,7 @@ class DQRun:
     def __post_init__(self) -> None:
         self.read_table = self.read_table or self.spark.table
         if self.rules is None:
-            self.rules = load_rules(self.spark, self.cfg.table("dq_rules"), self.object_name)
+            self.rules = load_rules(self.spark, self.cfg.table("dq_rules"), self.object_name, self.target_table)
         if self.excluded_columns is None or self.delta_column is None:
             from retail_insights.macros import delta_column_of, get_object
             obj = get_object(self.spark, self.cfg, self.object_name)
@@ -301,10 +306,10 @@ class DQRun:
         return [r for r in self.results if r["status"] == FAILED]
 
     def finish(self, run_error: BaseException | None = None) -> None:
-        """End of the stage notebook: record the status, log what failed, then fail the task.
+        """End of the stage / bronze notebook: record the status, log what failed, then fail the task.
 
         object_config      last_execution_status = SUCCESS | FAILED (the load crashed) | ERROR (loaded, but an ERROR
-                           rule failed or a file was rejected), last_layer = STAGE, last_run_id
+                           rule failed or a file was rejected), last_layer = self.layer, last_run_id
 
         execution_error    one row per problem: the load error (RUNTIME, unless the load already logged it with its
                            execution_id), the rejected file (FILE_VALIDATION) and each failed ERROR rule (DATA_QUALITY)
@@ -312,18 +317,17 @@ class DQRun:
         Nothing is written when everything passed (WARN rules only go to dq_results / dq_logs).
         """
         from retail_insights.framework.errors import ErrorType, Severity, log_error
-        from retail_insights.framework.execution import Layer
         from retail_insights.framework.notifications import Channel, notify
         from retail_insights.macros import set_last_execution
 
         status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
         try:                                    # object_config.last_layer / last_run_id / last_execution_status
-            set_last_execution(self.spark, self.cfg, self.object_name, layer=Layer.STAGE, run_id=self.ctx.run_id,
+            set_last_execution(self.spark, self.cfg, self.object_name, layer=self.layer, run_id=self.ctx.run_id,
                                status=status)
         except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error
             print(f"object_config status not updated: {type(e).__name__}: {e}")
 
-        common = dict(object_id=self.object_id, object_name=self.object_name, layer=Layer.STAGE)
+        common = dict(object_id=self.object_id, object_name=self.object_name, layer=self.layer)
         lines: list[str] = []
         if run_error is not None:
             lines.append(f"load error: {type(run_error).__name__}: {run_error}")
@@ -349,7 +353,7 @@ class DQRun:
         if lines:
             notify(self.spark, self.cfg, self.ctx, channel=Channel.EMAIL, severity="ERROR",
                    recipients=self.recipients,
-                   subject=f"Stage load failed: {self.target_table} (run {self.ctx.run_id})",
+                   subject=f"{self.layer.title()} load failed: {self.target_table} (run {self.ctx.run_id})",
                    message="\n".join(lines)[:4000], object_id=self.object_id)
         if run_error is not None:
             raise run_error
@@ -365,5 +369,5 @@ class DQRun:
             if r["severity"] == WARN:
                 print(f"WARN {r['rule_id']}: {r['message']}")
         if lines:
-            raise RuntimeError(f"Data quality failed for {self.target_table} (rows already loaded stay in stage; "
+            raise RuntimeError(f"Data quality failed for {self.target_table} (rows already loaded stay in the table; "
                                f"see metadata.dq_results, run_id {self.ctx.run_id}):\n" + "\n".join(lines))

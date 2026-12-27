@@ -205,7 +205,8 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
     """object_config.last_layer / last_run_id / last_execution_status / updated_at for the object.
 
     status: SUCCESS (loaded, or nothing new) | FAILED (the load crashed) | ERROR (loaded, but an ERROR data-quality
-    rule or a rejected file failed the task) | RELOAD (set by hand: the next run reloads the table).
+    rule or a rejected file failed the task) | RELOAD (set by hand: the next stage run reloads the table).
+    A RELOAD waiting for stage is never overwritten by another layer (bronze running first must not cancel it).
     """
     status = status.upper()
     if status not in LAST_EXECUTION_STATUSES:
@@ -215,8 +216,9 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
         UPDATE {cfg.table('object_config')}
         SET last_layer = :layer, last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
         WHERE object_name = :object_name
+          AND NOT (coalesce(last_execution_status, '') = 'RELOAD' AND :layer <> 'STAGE')
         """,
-        args={"layer": layer, "run_id": str(run_id), "status": status, "object_name": object_name},
+        args={"layer": layer.upper(), "run_id": str(run_id), "status": status, "object_name": object_name},
     )
 
 

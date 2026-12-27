@@ -57,8 +57,8 @@ Derived in code, not stored: stage table `stage_<lower(source_system)>.<object_n
 | `object_id` | `5` | FK to object_config (PK with `layer`) |
 | `object_name` | `customers` | same as object_config, for readability |
 | `layer` | `STAGE` | layer the watermark belongs to: STAGE now; BRONZE / SILVER / GOLD get their own rows |
-| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: a load stops if `object_config.delta_column` no longer matches) |
-| `watermark` | `1769035764000` | highest delta column value loaded into the layer, epoch **milliseconds** (UTC); the next load reads only rows above it (0 = everything). Read it with `timestamp_millis(watermark)` |
+| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column – a load stops if `object_config.delta_column` no longer matches; BRONZE: `LH_BATCH_ID`) |
+| `watermark` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC), read it with `timestamp_millis(watermark)`; BRONZE: the last stage batch merged. The next load reads only rows above it (0 = everything) |
 | `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
 | `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
 | `last_success_at` | | when the last successful load finished |

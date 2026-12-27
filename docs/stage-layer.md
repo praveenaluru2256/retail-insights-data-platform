@@ -63,7 +63,7 @@ business columns as delivered. **Every stage column name is UPPER CASE** (LH and
 | 4 | `LH_SOURCE_SYSTEM` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `LH_SOURCE_FILE_NAME` | STRING | Source feed (object) the row came from | `customers`, `products`, `orders` |
 | 6 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
-| 7 | `LH_DELETE_FLAG` | BOOLEAN | `false`; deletes are handled in a later layer (only older files with `cdc_op = D` set it) | `false` |
+| 7 | `LH_DELETE_FLAG` | BOOLEAN | true when the source deleted the record: business `IS_DELETED = true` (older files: `cdc_op = D`) | `false` |
 | 8 | `LH_DELIVERY_MODE` | STRING | Delivery mode of the table: always `INCREMENTAL` | `INCREMENTAL` |
 | 9 | `LH_SOURCE_FILE_PATH` | STRING | The delivery's archive path (= `dq_results.source_file`). Also how the load knows which files a table already holds | `archive/salesforce/2026/01/08/customers.csv` |
 | 10 | `LH_LOAD_DATE` | DATE | Processing date (`run_date`; the date folder in `archive/`) | `2026-01-08` |
@@ -137,7 +137,7 @@ deleted rows (`cdc_op`, `cdc_ts`).
 
 | Mode | Files accepted | Stage load | Bronze (later) |
 |---|---|---|---|
-| `INCREMENTAL` | every delivery | append under the run's batch | upsert by business key, apply deletes (`LH_DELETE_FLAG`) |
+| `INCREMENTAL` | every delivery | append under the run's batch | MERGE by business key, soft deletes (`LH_DELETE_FLAG`) – see [bronze-layer.md](bronze-layer.md) |
 
 - `object_config.delivery_mode` = `INCREMENTAL` for every table (aliases `CDC` / `DELTA`); every row
   carries `LH_DELIVERY_MODE = INCREMENTAL`. The FULL_SNAPSHOT mode was removed (ADR-019).
@@ -153,7 +153,8 @@ when they are read again from `archive/`. All stage names are UPPER CASE; source
 |---|---|---|
 | `updated_at` | `LASTMODIFIEDDATE` | rename |
 | `cdc_ts`, else `updated_at` | `SYSTEMMODIFIEDDATE` | new column, placed right before `LASTMODIFIEDDATE` |
-| `cdc_op` | – | removed; `cdc_op = 'D'` → `LH_DELETE_FLAG = true` (older files only – new files carry no deletes) |
+| `IS_DELETED` | `IS_DELETED` | as delivered (`true` = deleted in the source), placed right before `SYSTEMMODIFIEDDATE`; files without it: `true` when `cdc_op = 'D'`, else `false` |
+| `cdc_op` | – | removed; `cdc_op = 'D'` → `IS_DELETED = true`, `LH_DELETE_FLAG = true` (older files only) |
 | `cdc_ts` | – | removed; feeds `SYSTEMMODIFIEDDATE` and `LH_SRC_CHANGE_DTS` |
 | `object_config.excluded_columns` | – | removed, never loaded (customers: `loyalty_tier`, ADR-021) |
 
@@ -240,7 +241,7 @@ per-table notebook above.)*
 | `LH_SOURCE_SYSTEM` | `object_config.source_system` |
 | `LH_SOURCE_FILE_NAME` | object name (`customers`, …) |
 | `LH_SRC_CHANGE_DTS` | first parseable of `change_ts_columns` (`cdc_ts`, then `updated_at`) |
-| `LH_DELETE_FLAG` | `cdc_op = 'D'` (any case), otherwise false |
+| `LH_DELETE_FLAG` | `IS_DELETED` is true (or `cdc_op = 'D'` in older files), otherwise false |
 | `LH_DELIVERY_MODE` | the table's single mode (`object_config.delivery_mode`) |
 | `LH_SOURCE_FILE_PATH` | the file's archive path |
 | `LH_LOAD_DATE` | `load_date` folder of the file |
