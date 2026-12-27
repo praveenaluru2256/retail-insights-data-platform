@@ -41,8 +41,8 @@ COMMENT 'Stage: orders from ORACLE_XSTORE, INCREMENTAL (LH columns + business co
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'orders', 'retail_insights.source_system' = 'ORACLE_XSTORE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (24 rules: HEADER 3, COLUMN 11, ROW 3, TABLE 3, RECONCILIATION 4;
--- 15 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (26 rules: HEADER 3, COLUMN 12, ROW 4, TABLE 3, RECONCILIATION 4;
+-- 17 ERROR, 9 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'orders' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_oracle_xstore/orders.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -61,7 +61,8 @@ USING (
     ('orders.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
     -- COLUMN
     ('orders.not_null.ORDER_ID', 'COLUMN', 'not_null', 'ORDER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'ORDER_ID is not null or blank (business key)'),
-    ('orders.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('orders.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('orders.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('orders.unique.ORDER_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'ORDER_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per ORDER_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('orders.not_null.CUSTOMER_ID', 'COLUMN', 'not_null', 'CUSTOMER_ID', NULL, NULL, NULL, NULL, NULL, 'WARN', 'CUSTOMER_ID is not null or blank (dirty rows are cleaned in Silver)'),
     ('orders.not_null.STORE_ID', 'COLUMN', 'not_null', 'STORE_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'STORE_ID is not null or blank'),
@@ -72,7 +73,8 @@ USING (
     ('orders.accepted_values.ORDER_STATUS', 'COLUMN', 'accepted_values', 'ORDER_STATUS', array('PLACED', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED'), NULL, NULL, NULL, NULL, 'WARN', 'ORDER_STATUS is one of the accepted values'),
     ('orders.accepted_values.CURRENCY', 'COLUMN', 'accepted_values', 'CURRENCY', array('USD'), NULL, NULL, NULL, NULL, 'WARN', 'CURRENCY is one of the accepted values'),
     -- ROW
-    ('orders.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('orders.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('orders.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('orders.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('orders.expression.total_amount_adds_up', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'abs(try_cast(TOTAL_AMOUNT AS DOUBLE) - (try_cast(SUBTOTAL_AMOUNT AS DOUBLE) - try_cast(DISCOUNT_AMOUNT AS DOUBLE) + try_cast(TAX_AMOUNT AS DOUBLE))) <= 0.01', NULL, 'WARN', 'TOTAL_AMOUNT = SUBTOTAL_AMOUNT - DISCOUNT_AMOUNT + TAX_AMOUNT'),
     -- TABLE

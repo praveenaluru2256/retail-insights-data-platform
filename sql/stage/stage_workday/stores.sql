@@ -40,8 +40,8 @@ COMMENT 'Stage: stores from WORKDAY, INCREMENTAL (LH columns + business columns 
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'stores', 'retail_insights.source_system' = 'WORKDAY', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (20 rules: HEADER 4, COLUMN 7, ROW 3, TABLE 3, RECONCILIATION 3;
--- 10 ERROR, 10 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (22 rules: HEADER 4, COLUMN 8, ROW 4, TABLE 3, RECONCILIATION 3;
+-- 12 ERROR, 10 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'stores' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_workday/stores.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -61,14 +61,16 @@ USING (
     ('stores.header_order', 'HEADER', 'header_order', NULL, NULL, NULL, NULL, NULL, NULL, 'WARN', 'csv columns are in the column order of the table'),
     -- COLUMN
     ('stores.not_null.STORE_ID', 'COLUMN', 'not_null', 'STORE_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'STORE_ID is not null or blank (business key)'),
-    ('stores.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('stores.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('stores.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('stores.unique.STORE_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'STORE_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per STORE_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('stores.not_null.STORE_NAME', 'COLUMN', 'not_null', 'STORE_NAME', NULL, NULL, NULL, NULL, NULL, 'WARN', 'STORE_NAME is not null or blank'),
     ('stores.accepted_values.STORE_TYPE', 'COLUMN', 'accepted_values', 'STORE_TYPE', array('Flagship', 'Standard', 'Outlet', 'Online'), NULL, NULL, NULL, NULL, 'WARN', 'STORE_TYPE is one of the accepted values'),
     ('stores.accepted_values.REGION', 'COLUMN', 'accepted_values', 'REGION', array('Midwest', 'Northeast', 'South', 'West', 'Online'), NULL, NULL, NULL, NULL, 'WARN', 'REGION is one of the accepted values'),
     ('stores.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
     -- ROW
-    ('stores.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('stores.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('stores.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('stores.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('stores.expression.square_feet_not_negative', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(SQUARE_FEET AS INT) >= 0', NULL, 'WARN', 'SQUARE_FEET >= 0'),
     -- TABLE

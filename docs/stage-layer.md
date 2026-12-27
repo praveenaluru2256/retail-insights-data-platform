@@ -200,14 +200,14 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
    (3) not empty. Every failed rule is reported.
 3. **Route** – a bad file moves to `error/<system>/YYYY/MM/DD/` (processing date `run_date`); good files stay
    in `raw/` for the Stage load.
-4. **Log** – one `metadata.error_log` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
+4. **Log** – one `metadata.execution_error` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
    `source_file` = original path; `object_name = unrecognised` for files that match no object).
 5. **S3** – the next `put_delivery_s3` applies the same moves in S3.
 
 | Setting | Effect |
 |---|---|
 | `dry_run = true` (default) | Report only: nothing moved, nothing logged |
-| `dry_run = false` | Move bad files, write error_log and notification_log |
+| `dry_run = false` | Move bad files, write execution_error and error_notification |
 
 Expected result on the generated data (5 bad files):
 
@@ -280,13 +280,15 @@ Every stage table is incremental on two levels:
 
 ```sql
 SELECT * FROM <file as stage layout>
-WHERE unix_timestamp(try_cast(LASTMODIFIEDDATE AS TIMESTAMP)) > <object_state.last_watermark_epoch>
+WHERE unix_timestamp(try_cast(<delta column> AS TIMESTAMP)) > <object_state.last_watermark_epoch>
+--    <delta column> = object_config.watermark_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (per table)
 ```
 
 | Setting | Where | Value |
 |---|---|---|
-| Delta column | `object_config.watermark_column` | `LASTMODIFIEDDATE` (source `updated_at`) for all 10 tables |
+| Delta column | `object_config.watermark_column` | `SYSTEMMODIFIEDDATE` (when the source system changed the row) or `LASTMODIFIEDDATE` (when the record was last modified), chosen per table (customers: SYSTEMMODIFIEDDATE; the other 9: LASTMODIFIEDDATE). The stage notebook reads it; nothing is hard-coded |
 | Watermark | `object_state.last_watermark_epoch` | epoch **seconds** (UTC) of the max delta column loaded |
+| Watermark column | `object_state.last_watermark_column` | the delta column the epoch came from |
 | Readable copy | `object_state.last_watermark_value` | `timestamp_seconds(last_watermark_epoch)` |
 | Per file | `execution_log.watermark_epoch_before / _after`, `rows_filtered` | filter used, new value, rows skipped |
 
@@ -296,14 +298,34 @@ Rules:
 * `>` not `>=`: a row whose delta column equals the watermark was already loaded.
 * Empty delta column → the row is kept (it cannot be compared).
 * Empty or rebuilt table (`reload_all`, layout change) → watermark starts at **0**, so the archive replays fully.
-* First run after this change (`last_watermark_epoch` still NULL) → the stage table's own max `LASTMODIFIEDDATE`.
+* First run after this change (`last_watermark_epoch` still NULL) → the stage table's own max delta column.
+* `object_config.watermark_column` must be `SYSTEMMODIFIEDDATE` or `LASTMODIFIEDDATE`; anything else stops the load.
 * A file whose rows are all at or below the watermark (e.g. the same day delivered twice) loads **0 rows**:
   it is archived and logged (`rows_inserted = 0`) but does not create a batch.
+
+### Changing the delta column of a table
+
+`SYSTEMMODIFIEDDATE` is never later than `LASTMODIFIEDDATE`, so a watermark taken from one column cannot be compared
+with the other: rows could be skipped. When `object_config.watermark_column` no longer matches
+`object_state.last_watermark_column`, the load **stops** before reading any rows and prints the reset to run:
+
+```sql
+-- 1. choose the new delta column (also change it in sql/metadata/02_seed_object_config.sql)
+UPDATE retail_insights.metadata.object_config SET watermark_column = 'SYSTEMMODIFIEDDATE', updated_at = current_timestamp()
+WHERE object_name = 'customers';
+-- 2. take the watermark from that column, from what the stage table already holds
+UPDATE retail_insights.metadata.object_state s
+SET last_watermark_column = 'SYSTEMMODIFIEDDATE',
+    last_watermark_epoch  = (SELECT max(unix_timestamp(try_to_timestamp(SYSTEMMODIFIEDDATE)))
+                             FROM retail_insights.stage_salesforce.customers)
+WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
+-- 3. re-run the table's task (Repair run)
+```
 
 Check:
 
 ```sql
-SELECT c.object_name, c.watermark_column, s.last_watermark_epoch,
+SELECT c.object_name, c.watermark_column, s.last_watermark_column, s.last_watermark_epoch,
        timestamp_seconds(s.last_watermark_epoch) AS last_watermark_ts
 FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
 ORDER BY c.object_id;
@@ -335,7 +357,7 @@ volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves
    identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). The next `put_delivery_s3` makes the same move in S3.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
 6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
-   (`error_log` WARNING per attempt + CRITICAL, `notification_log`); the file **stays in `raw/`**, the object's
+   (`execution_error` WARNING per attempt + CRITICAL, `error_notification`); the file **stays in `raw/`**, the object's
    later files wait, other objects carry on. A run that loads nothing releases its batch id.
 7. **Recovery** – fix or re-deliver the file and run its table notebook again: it loads under the next batch id.
 8. **Rebuild** – an empty table starts from watermark 0 and reloads every file put back in `raw/`; `through_load_date`
