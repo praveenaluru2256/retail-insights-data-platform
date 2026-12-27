@@ -57,6 +57,43 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-033 – Pre-bronze cleanup: layer-aware object_state, no upgrade scripts, no dead code
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Decision.**
+- `object_state` key is `(object_id, layer)`: each layer keeps its own watermark (STAGE now; BRONZE / SILVER / GOLD
+  add their rows). `get_state` / `mark_success` / `mark_failure` take the layer.
+- The one-time upgrade scripts (`sql/metadata/03`–`07`) are deleted: the workspace is upgraded and
+  `01_create_metadata_tables.sql` / `02_seed_object_config.sql` are the DDL for a fresh environment. Their history
+  is in git and ADR-029 to ADR-032.
+- Unused framework code is removed: `pipeline.py` / `retry.py` (generic loader with retries, superseded by the
+  per-table notebooks and `max_retries: 0`), `sql_runner.py` (ran SQL from Python, against the no-DDL-from-code rule),
+  the old file discovery / validation in `landing.py` (replaced by the HEADER data-quality rules), and unused
+  config attributes and helpers.
+
+**Why.** Bronze needs its own watermark per object; and the repo should hold only what runs, so the next layer is
+built on code that is used and tested.
+
+---
+
+## ADR-032 – delta_column and a millisecond watermark
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Decision.**
+- `object_config.watermark_column` → `delta_column` (it names the table's delta column; the watermark is the value).
+- `object_state.watermark_epoch` → `watermark`, stored in epoch **milliseconds** (UTC), e.g. `1798388994000`.
+  The load compares `unix_millis(<delta column>) > watermark`. `watermark_ts` is dropped: `timestamp_millis(watermark)`
+  shows it as a timestamp.
+- `object_state.watermark_column` → `delta_column` too, so both tables name the delta column the same way
+  (`07_object_state_delta_column.sql`).
+- `sql/metadata/06_delta_column_watermark_ms.sql` renames in place and multiplies existing values by 1000 (the
+  source delta columns hold whole seconds, so nothing is reloaded or skipped).
+
+**Why.** Milliseconds are the common epoch unit of source systems and APIs and keep sub-second changes apart; one
+column per fact.
+
+---
+
 ## ADR-031 – Meaningful object_config / object_state column names
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 
