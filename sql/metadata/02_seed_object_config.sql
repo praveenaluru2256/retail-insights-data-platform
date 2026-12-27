@@ -14,13 +14,13 @@
 --   MANHATTAN_WMS  warehouse management - inventory
 --
 -- Columns: object_id, object_name, source_system, source_format, watermark_column, is_active, updated_at,
---          delivery_mode, run_id, layer, last_execution_status
+--          delivery_mode, last_run_id, last_layer, last_execution_status
 --   watermark_column = delta column per table: SYSTEMMODIFIEDDATE (when the source system changed the row) or
 --     LASTMODIFIEDDATE (when the record was last modified). Stage loads only rows with
---     epoch(<watermark_column>) > object_state.last_watermark_epoch. customers uses SYSTEMMODIFIEDDATE, the other
+--     epoch(<watermark_column>) > object_state.watermark_epoch. customers uses SYSTEMMODIFIEDDATE, the other
 --     9 tables LASTMODIFIEDDATE. Switching a table that already has a watermark: docs/stage-layer.md
 --     "Changing the delta column" (the load stops until the watermark is reset, so no rows are skipped).
---   run_id, layer, last_execution_status are written by the pipelines after each run (this MERGE never touches
+--   last_run_id, last_layer, last_execution_status are written by the pipelines after each run (this MERGE never touches
 --     them). Set last_execution_status = 'RELOAD' by hand to reload a table on its next run.
 --   Derived, not stored: stage table = stage_<lower(source_system)>.<object_name>; files = raw/<lower(source_system)>/
 --     <object_name>_<YYYYMMDD>.<source_format>.
@@ -47,14 +47,14 @@ WHEN MATCHED THEN UPDATE SET
   t.object_name = s.object_name, t.source_system = s.source_system, t.source_format = s.source_format,
   t.watermark_column = s.watermark_column, t.delivery_mode = s.delivery_mode, t.updated_at = current_timestamp()
 WHEN NOT MATCHED THEN INSERT (object_id, object_name, source_system, source_format, watermark_column, is_active,
-  updated_at, delivery_mode, run_id, layer, last_execution_status)
+  updated_at, delivery_mode, last_run_id, last_layer, last_execution_status)
 VALUES (s.object_id, s.object_name, s.source_system, s.source_format, s.watermark_column, true,
   current_timestamp(), s.delivery_mode, NULL, NULL, NULL);
 
 -- Initialise state for any object that has none yet (never overwrites progress)
 INSERT INTO retail_insights.metadata.object_state
-  (object_id, last_processed_load_date, last_watermark_value, last_load_type,
-   last_run_id, last_status, last_success_at, consecutive_failures, updated_at)
-SELECT c.object_id, NULL, NULL, NULL, NULL, 'NEVER_RUN', NULL, 0, current_timestamp()
+  (object_id, object_name, watermark_column, watermark_epoch, watermark_ts, last_load_date,
+   last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
+SELECT c.object_id, c.object_name, c.watermark_column, NULL, NULL, NULL, NULL, NULL, 0, current_timestamp()
 FROM retail_insights.metadata.object_config c
 LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id;
