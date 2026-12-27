@@ -137,7 +137,7 @@ deleted rows (`cdc_op`, `cdc_ts`).
 
 | Mode | Files accepted | Stage load | Bronze (later) |
 |---|---|---|---|
-| `INCREMENTAL` | `load_type=incremental` only | append under the run's batch | upsert by `primary_keys`, apply deletes (`LH_DELETE_FLAG`) |
+| `INCREMENTAL` | every delivery | append under the run's batch | upsert by business key, apply deletes (`LH_DELETE_FLAG`) |
 
 - `object_config.delivery_mode` = `INCREMENTAL` for every table (aliases `CDC` / `DELTA`); every row
   carries `LH_DELIVERY_MODE = INCREMENTAL`. The FULL_SNAPSHOT mode was removed (ADR-019).
@@ -317,7 +317,8 @@ UPDATE retail_insights.metadata.object_state s
 SET delta_column     = 'SYSTEMMODIFIEDDATE',
     watermark        = (SELECT max(unix_millis(try_cast(SYSTEMMODIFIEDDATE AS TIMESTAMP)))
                              FROM retail_insights.stage_salesforce.customers)
-WHERE s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
+WHERE s.layer = 'STAGE'
+  AND s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
 -- 3. re-run the table's task (Repair run)
 ```
 
@@ -327,6 +328,7 @@ Check:
 SELECT c.object_name, c.delta_column AS config_delta_column, s.delta_column AS state_delta_column, s.watermark,
        timestamp_millis(s.watermark) AS watermark_as_ts
 FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
+WHERE s.layer = 'STAGE'
 ORDER BY c.object_id;
 
 SELECT object_name, run_id, status, start_ts, end_ts, rows_inserted, rows_deleted
@@ -380,12 +382,12 @@ volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
    identity (`LH_SOURCE_FILE_PATH`). The next `put_delivery_s3` makes the same move in S3.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
-6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
-   (`execution_error` WARNING per attempt + CRITICAL, `error_notification`); the file **stays in `raw/`**, the object's
-   later files wait, other objects carry on. A run that loads nothing releases its batch id.
-7. **Recovery** – fix or re-deliver the file and run its table notebook again: it loads under the next batch id.
-8. **Rebuild** – an empty table starts from watermark 0 and reloads every file put back in `raw/`; `through_load_date`
-   replays history in its original batches.
+6. **Failure** – a file that fails a HEADER rule moves to `error/`; a load error fails the task (no retries) and is
+   logged (`execution_error`, `error_notification`). Either way the table's later files wait in `raw/`, tasks that
+   depend on it show "Upstream failed", and independent tables carry on. A run that loads nothing uses no batch id.
+7. **Recovery** – fix or re-deliver the file, then Repair run: it loads under the next batch id.
+8. **Rebuild** – `object_config.last_execution_status = 'RELOAD'`: the next run empties the stage table, sets the
+   watermark to 0 and reloads every archived file in delivery order (see "Last execution status and RELOAD").
 
 See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in step and the external-location design.
 

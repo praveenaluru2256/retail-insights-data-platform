@@ -9,19 +9,15 @@
 --         dq_rules, dq_results, dq_logs
 --
 -- Relationships (informational constraints, enforced by the framework):
---   object_config 1──1 object_state
+--   object_config 1──* object_state  (one row per object and layer: STAGE now, BRONZE / SILVER / GOLD later)
 --   object_config 1──* execution_log 1──* execution_error
 --                                    1──* error_notification
 --   batch_log                                     - one 5-digit batch per run that loaded new records (= LH_BATCH_ID)
 --   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage DDL script (sql/stage/...)
 --   dq_logs                                       - one summary row per stage table per run
---
--- An existing workspace upgrades with 03_upgrade_metadata_v2.sql, then 04_slim_object_config_execution_log.sql,
--- then 05_rename_object_state_columns.sql, then 06_delta_column_watermark_ms.sql, then 07_object_state_delta_column.sql.
 -- =============================================================
 
-CREATE SCHEMA IF NOT EXISTS retail_insights.metadata
-  COMMENT 'Metadata framework - config, state, logs';
+-- The metadata schema is created by sql/setup/01_create_catalog_schemas.sql (run that first).
 
 -- -------------------------------------------------------------
 -- 1. object_config: one row per source object (what to load + its last execution)
@@ -43,23 +39,24 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
 COMMENT 'Framework configuration: one row per source object, with its last execution';
 
 -- -------------------------------------------------------------
--- 2. object_state: where each object's load has got to (1 row per object; the stage watermark)
+-- 2. object_state: where each object's load has got to, per layer (its watermark)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   object_id                 INT            NOT NULL COMMENT 'FK to object_config',
   object_name               STRING         NOT NULL COMMENT 'Entity name (= object_config.object_name), for readability',
-  delta_column              STRING                  COMMENT 'Delta column the watermark was taken from: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (a load stops if object_config.delta_column no longer matches)',
-  watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into stage, in epoch milliseconds (UTC), e.g. 1798388994000; the next load reads only rows above it (0 = load everything)',
+  layer                     STRING         NOT NULL COMMENT 'Layer the watermark belongs to: STAGE | BRONZE | SILVER | GOLD',
+  delta_column              STRING                  COMMENT 'Column the watermark was taken from (STAGE: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE; a load stops if object_config.delta_column no longer matches)',
+  watermark                 BIGINT                  COMMENT 'Highest delta column value loaded into the layer, in epoch milliseconds (UTC), e.g. 1798388994000; the next load reads only rows above it (0 = load everything)',
   last_load_date            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
   last_loaded_run_id        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
   last_success_at           TIMESTAMP               COMMENT 'When the last successful load finished',
   consecutive_failures      INT            NOT NULL COMMENT 'Failed loads in a row since the last success (reset to 0 on success)',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row',
-  CONSTRAINT pk_object_state PRIMARY KEY (object_id),
+  CONSTRAINT pk_object_state PRIMARY KEY (object_id, layer),
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id)
     REFERENCES retail_insights.metadata.object_config (object_id)
 )
-COMMENT 'Framework state: the stage watermark and load progress per object';
+COMMENT 'Framework state: watermark and load progress per object and layer';
 
 -- -------------------------------------------------------------
 -- 3. execution_log: one row per object, per layer, per execution (stage: per file)
