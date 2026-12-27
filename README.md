@@ -26,8 +26,9 @@ rows in metadata tables, instead of one hardcoded pipeline per table.
  │                                                                           │
  │  landing.raw_files ─▶ stage ─▶ bronze ─▶ silver ─▶ gold ─▶ views/aggs       │
  │                                                                           │
- │  metadata: object_config · object_state · execution_log · error_log ·     │
- │           notification_log                                                │
+ │  metadata: object_config · object_state · execution_log · execution_error · │
+ │           error_notification · batch_log · delivery_log · dq_rules ·        │
+ │           dq_results · dq_logs                                              │
  │                                                                           │
  │  Orchestration: Databricks Workflows (Jobs)                               │
  └───────────────────────────────────────────────┬───────────────────────────┘
@@ -121,9 +122,13 @@ Run order for a fresh environment (all files are safe to re-run):
 | # | File | Creates |
 |---|---|---|
 | 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, layer schemas, 8 stage schemas, landing volume |
-| 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, error_log, notification_log, batch_log, delivery_log |
+| 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs |
 | 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects + their state rows |
-| 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file – run each file on its own (10 files) |
+| 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file + its data-quality rules – run each file on its own (10 files) |
+
+An **existing** workspace (created before Dec 27, 2026) runs `sql/metadata/03_upgrade_metadata_v2.sql` once instead:
+it renames `error_log` → `execution_error` and `notification_log` → `error_notification`, adds
+`object_state.last_watermark_column` and creates `dq_logs`.
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
@@ -170,15 +175,18 @@ result = get_increment_stage(spark, df, object_name="customers",       # 2. inse
 archive_file(cfg, SOURCE_PATH, archive_rel)                             # 3. move the file to archive/
 ```
 
-`get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it reads the
-watermark from `metadata.object_state.last_watermark_epoch`, adds the LH columns, keeps only rows whose delta
-column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the new
-watermark. See [`docs/stage-layer.md`](docs/stage-layer.md).
+`get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it takes the table's
+delta column from `metadata.object_config.watermark_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
+table), reads the watermark from `metadata.object_state.last_watermark_epoch`, adds the LH columns, keeps only rows
+whose delta column (epoch seconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
+new watermark and its column (`last_watermark_column`). A failure writes `metadata.execution_error`; a failed task
+writes one `metadata.error_notification` row (the job's on-failure email delivers it). See [`docs/stage-layer.md`](docs/stage-layer.md).
 
 **Data quality.** Around the load, the notebook checks each file (name, not empty, columns – a bad file goes to
 `error/`), reconciles it after archiving (source → stage, stage → source, sums), then runs the column, row and
 table rules on the rows it loaded (`not_null`, `unique`, `accepted_values`, `relationships`, expressions,
-row count, freshness, total records). Results → `metadata.dq_results`; a failed `ERROR` rule fails the task,
+row count, freshness, total records). Results → `metadata.dq_results`, one summary per table and run →
+`metadata.dq_logs`; a failed `ERROR` rule fails the task,
 `WARN` is logged. See [`docs/data-quality.md`](docs/data-quality.md).
 
 ### Step 7 – Daily delivery, archive and recovery (Phase 4.4)

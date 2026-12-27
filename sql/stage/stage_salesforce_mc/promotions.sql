@@ -37,8 +37,8 @@ COMMENT 'Stage: promotions from SALESFORCE_MC, INCREMENTAL (LH columns + busines
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'promotions', 'retail_insights.source_system' = 'SALESFORCE_MC', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (18 rules: HEADER 3, COLUMN 5, ROW 4, TABLE 3, RECONCILIATION 3;
--- 10 ERROR, 8 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (20 rules: HEADER 3, COLUMN 6, ROW 5, TABLE 3, RECONCILIATION 3;
+-- 12 ERROR, 8 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
 -- changing a rule: this block is the full rule set of 'promotions' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_salesforce_mc/promotions.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
@@ -57,12 +57,14 @@ USING (
     ('promotions.header_match', 'HEADER', 'header_match', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'file columns = the business columns of the table (none missing, extra or duplicated)'),
     -- COLUMN
     ('promotions.not_null.PROMOTION_ID', 'COLUMN', 'not_null', 'PROMOTION_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'PROMOTION_ID is not null or blank (business key)'),
-    ('promotions.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column)'),
+    ('promotions.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('promotions.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('promotions.unique.PROMOTION_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'PROMOTION_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per PROMOTION_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('promotions.accepted_values.PROMOTION_TYPE', 'COLUMN', 'accepted_values', 'PROMOTION_TYPE', array('PERCENT_OFF', 'FLAT_OFF', 'BOGO'), NULL, NULL, NULL, NULL, 'WARN', 'PROMOTION_TYPE is one of the accepted values'),
     ('promotions.accepted_values.IS_ACTIVE', 'COLUMN', 'accepted_values', 'IS_ACTIVE', array('True', 'False', 'true', 'false'), NULL, NULL, NULL, NULL, 'WARN', 'IS_ACTIVE is one of the accepted values'),
     -- ROW
-    ('promotions.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (the watermark depends on it)'),
+    ('promotions.expression.lastmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(LASTMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'LASTMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
+    ('promotions.expression.systemmodifieddate_is_timestamp', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) IS NOT NULL', NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is a valid timestamp (it can be the delta column)'),
     ('promotions.expression.systemmodified_before_lastmodified', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_to_timestamp(SYSTEMMODIFIEDDATE) <= try_to_timestamp(LASTMODIFIEDDATE)', NULL, 'WARN', 'SYSTEMMODIFIEDDATE is not later than LASTMODIFIEDDATE'),
     ('promotions.expression.end_date_after_start_date', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(END_DATE AS DATE) >= try_cast(START_DATE AS DATE)', NULL, 'WARN', 'END_DATE is not before START_DATE (dirty rows are cleaned in Silver)'),
     ('promotions.expression.discount_pct_range', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'try_cast(DISCOUNT_PCT AS DOUBLE) BETWEEN 0 AND 100', NULL, 'WARN', 'DISCOUNT_PCT between 0 and 100'),

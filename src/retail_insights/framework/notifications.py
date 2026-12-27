@@ -1,9 +1,9 @@
-"""Notifications recorded in metadata.notification_log.
+"""Failure alerts recorded in metadata.error_notification.
 
 Free Edition serverless has restricted outbound network access, so the framework does not
-send email itself. Every alert is written to notification_log (channel LOG). Real delivery is
-done by Databricks Workflows job notifications (email on failure) in Phase 7, and a SQL alert
-on notification_log can page on ERROR rows.
+send email itself. Every alert is written to error_notification (status LOGGED). Real delivery is
+done by the daily_load job's on-failure email, and a SQL alert on error_notification can page on
+ERROR rows.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def notify(
     print(f"[NOTIFY][{severity}] {subject} :: {message}")
     spark.sql(
         f"""
-        INSERT INTO {cfg.table('notification_log')}
+        INSERT INTO {cfg.table('error_notification')}
           (notification_id, run_id, execution_id, object_id, channel, severity, recipients,
            subject, message, status, created_at)
         SELECT :notification_id, :run_id, :execution_id, :object_id, :channel, :severity,

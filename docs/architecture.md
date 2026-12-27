@@ -67,7 +67,7 @@ Every file is validated **before** its rows are read. The result decides where i
 ```
                      ┌── all checks pass ──▶ load into Stage ──▶ success ──▶ archive/<system>/YYYY/MM/DD/
 raw/<system>/<file> ─┤                                         └─ failure ─▶ stays in raw/ (retried next run)
-                     └── any check fails ─▶ error/<system>/YYYY/MM/DD/  + row in metadata.error_log
+                     └── any check fails ─▶ error/<system>/YYYY/MM/DD/  + row in metadata.execution_error
 ```
 
 | # | File-level check | Example that fails → `error/` |
@@ -82,7 +82,7 @@ Rules:
 - **`archive/`** receives a file only **after** its load commits successfully. Its archive path is its
   identity: `LH_SOURCE_FILE_PATH` and `execution_log.source_file`.
 - A file whose load **fails at runtime** stays in `raw/` so the next run retries it.
-- Each rejected file gets a `metadata.error_log` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`; files that match no
+- Each rejected file gets a `metadata.execution_error` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`; files that match no
   object are logged as `unrecognised`).
 - To reprocess a fixed file: put the corrected file back under `raw/<system>/` and rerun.
 
@@ -95,7 +95,7 @@ retail_insights                (catalog)
 ├── silver                     (cleansed, conformed, DQ-validated)
 ├── gold                       (dim_*, fact_*, agg_*, vw_*)
 └── metadata                   (object_config, object_state, execution_log,
-                                error_log, notification_log)
+                                execution_error, error_notification)
 ```
 
 **Naming conventions**
