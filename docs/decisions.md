@@ -57,6 +57,31 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-034 – Bronze: one row per key, MERGE with CDC per stage batch, soft deletes
+**Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted
+
+**Context.** Stage keeps every delivered version (append-only). Bronze has to show what each source holds now,
+including deletes; silver will add SCD1 / SCD2 history. Deliveries did not carry deleted records.
+
+**Decision.**
+- `retail_insights.bronze.<table>`: one row per business key (latest version), 17 LH columns + the stage business
+  columns as they are. PK + `CLUSTER BY` on the business key; Change Data Feed on for silver.
+- Load per stage batch (`LH_BATCH_ID > object_state.watermark`, layer BRONZE, `delta_column = LH_BATCH_ID`): newest
+  version per key in the batch, then MERGE: INSERT / UPDATE / soft DELETE (`LH_OPERATION_CHANGE`, `LH_IS_DELETED`,
+  `LH_IS_ACTIVE`, `LH_IS_CURRENT`, `LH_DELETED_DTS`). Same or older versions are ignored, so a re-run or replay is a no-op;
+  the watermark moves after every batch, so a failure resumes from the failed batch (self-healing).
+- Sources deliver deleted records once, with a new business column `IS_DELETED = true` (placed before
+  SYSTEMMODIFIEDDATE); stage maps it (or `cdc_op = D` in older files) to `LH_DELETE_FLAG`.
+- Separate job `bronze_load` (paused schedule 07:30, after daily_load at 06:30), one notebook per table.
+- 7 ERROR rules per bronze table in `dq_rules` (key, flags, stage → bronze reconciliation), checked with the same
+  `DQRun` (now layer-aware); rules are scoped by `target_table`, so stage and bronze rule sets never overwrite each other.
+- `set_last_execution` never overwrites a `RELOAD` waiting for stage from another layer.
+
+**Why.** Merging per stage batch keeps bronze reproducible from stage and restartable at any batch; soft deletes keep
+deleted keys visible for silver SCD2; hash and version columns let silver detect real changes cheaply.
+
+---
+
 ## ADR-033 – Pre-bronze cleanup: layer-aware object_state, no upgrade scripts, no dead code
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 

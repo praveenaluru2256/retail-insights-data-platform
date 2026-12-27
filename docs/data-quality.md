@@ -154,3 +154,14 @@ FROM retail_insights.metadata.dq_rules WHERE object_name = 'orders' ORDER BY rul
 | `... moved to error/...` | bad file; fix it at the source, put the corrected file back in `raw/<system>/`, re-run |
 | `relationships ... orphan row(s)` | a child arrived before its parent; check the parent's file and the job order |
 | `check could not run: ...` | the rule itself is wrong (bad column name or SQL); fix the rule's MERGE line |
+
+## Bronze checks
+
+Each bronze table has 7 ERROR rules of its own (`rule_id = bronze.<table>.<check>`, `target_table =
+retail_insights.bronze.<table>`), written by the MERGE at the end of `sql/bronze/<table>.sql` and checked by
+`tests/validation/bronze_checks.py` with the same `DQRun` (`layer = "BRONZE"`): key filled and unique,
+`LH_OPERATION_CHANGE` values, flags consistent, and stage → bronze reconciliation (row count, latest version, soft
+deletes). Rules are loaded per `target_table`, so the stage and bronze rule sets of a table never mix. See
+[bronze-layer.md](bronze-layer.md).
+
+Stage also checks the new `IS_DELETED` column (`<table>.accepted_values.IS_DELETED`: `true` or `false`, ERROR).

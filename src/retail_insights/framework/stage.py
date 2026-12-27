@@ -60,14 +60,18 @@ LH_STAGE_COLUMN_NAMES = [c.name for c in LH_STAGE_COLUMNS]
 # Applied to every stage table on load. The source files are not changed.
 #   column names          -> UPPER CASE (customer_id -> CUSTOMER_ID)
 #   updated_at            -> LASTMODIFIEDDATE        (rename)
+#   IS_DELETED            =  as delivered (true = the source deleted the record); files without it: true when
+#                            cdc_op = D, else false. Placed right before SYSTEMMODIFIEDDATE. -> LH_DELETE_FLAG
 #   SYSTEMMODIFIEDDATE    =  cdc_ts, else updated_at (new, placed right before LASTMODIFIEDDATE)
 #   cdc_op, cdc_ts        -> dropped from business columns; their information lives in
-#                            LH_DELETE_FLAG (cdc_op = D) and LH_SRC_CHANGE_DTS (cdc_ts)
+#                            IS_DELETED / LH_DELETE_FLAG (cdc_op = D) and LH_SRC_CHANGE_DTS (cdc_ts)
 #   object_config.excluded_columns -> dropped per object (e.g. customers.loyalty_tier): never loaded
 #                            into stage, so they never reach bronze / silver / gold
 # Source column names are matched case-insensitively.
 STAGE_COLUMN_RENAMES: dict[str, str] = {"updated_at": "LASTMODIFIEDDATE"}
 STAGE_DROPPED_COLUMNS: tuple[str, ...] = ("cdc_op", "cdc_ts")
+IS_DELETED_COLUMN = "IS_DELETED"
+DELETED_VALUES: tuple[str, ...] = ("TRUE", "1", "Y", "YES")         # IS_DELETED values that mean deleted
 SYSTEM_MODIFIED_COLUMN = "SYSTEMMODIFIEDDATE"
 SYSTEM_MODIFIED_SOURCES: tuple[str, ...] = ("cdc_ts", "updated_at")   # first non-null wins
 LAST_MODIFIED_COLUMN = "LASTMODIFIEDDATE"
@@ -82,9 +86,24 @@ def stage_business_columns(source_columns: list[str], excluded: Iterable[str] = 
     """Stage business columns (UPPER CASE) for the given source columns, in order.
 
     Drops the CDC columns and the object's excluded columns (object_config.excluded_columns),
-    renames updated_at, and inserts SYSTEMMODIFIEDDATE right before LASTMODIFIEDDATE (at the end
-    when the source has no updated_at but has a CDC timestamp).
+    renames updated_at, inserts SYSTEMMODIFIEDDATE right before LASTMODIFIEDDATE (at the end
+    when the source has no updated_at but has a CDC timestamp), and IS_DELETED right before SYSTEMMODIFIEDDATE
+    when the file does not deliver it (older files: derived from cdc_op).
     """
+    return _with_is_deleted(_business_columns(source_columns, excluded))
+
+
+def _with_is_deleted(cols: list[str]) -> list[str]:
+    if IS_DELETED_COLUMN in cols:
+        return cols
+    for anchor in (SYSTEM_MODIFIED_COLUMN, LAST_MODIFIED_COLUMN):
+        if anchor in cols:
+            i = cols.index(anchor)
+            return [*cols[:i], IS_DELETED_COLUMN, *cols[i:]]
+    return [*cols, IS_DELETED_COLUMN]
+
+
+def _business_columns(source_columns: list[str], excluded: Iterable[str] = ()) -> list[str]:
     out: list[str] = []
     skip = {c.lower() for c in excluded} | set(STAGE_DROPPED_COLUMNS)
     lowered = [c.lower() for c in source_columns]

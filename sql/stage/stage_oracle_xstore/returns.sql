@@ -4,7 +4,7 @@
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Config   : metadata.object_config WHERE object_name = 'returns' (source system, format, delta column)
--- Layout   : 11 LH columns first, then 13 business columns (STRING, as delivered, UPPER CASE)
+-- Layout   : 11 LH columns first, then 14 business columns (STRING, as delivered, UPPER CASE)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (e.g. a new source
 --            column: ALTER TABLE ... ADD COLUMNS (NEW_COL STRING)). The load stops on a column it does not know.
 -- =============================================================
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.stage_oracle_xstore.returns (
   `REFUND_AMOUNT` STRING COMMENT 'Business column (as delivered)',
   `RETURN_STATUS` STRING COMMENT 'Business column (as delivered)',
   `CREATED_AT` STRING COMMENT 'Business column (as delivered)',
+  `IS_DELETED` STRING COMMENT 'true = the record was deleted in the source (delivered once, as its last image); false otherwise -> LH_DELETE_FLAG',
   `SYSTEMMODIFIEDDATE` STRING COMMENT 'When the source system last modified the record (source cdc_ts, else updated_at)',
   `LASTMODIFIEDDATE` STRING COMMENT 'When the record was last modified in the source (source column updated_at)'
 )
@@ -39,9 +40,9 @@ COMMENT 'Stage: returns from ORACLE_XSTORE, INCREMENTAL (LH columns + business c
 TBLPROPERTIES ('retail_insights.layer' = 'stage', 'retail_insights.source_object' = 'returns', 'retail_insights.source_system' = 'ORACLE_XSTORE', 'retail_insights.delivery_mode' = 'INCREMENTAL');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (25 rules: HEADER 3, COLUMN 11, ROW 4, TABLE 3, RECONCILIATION 4;
--- 18 ERROR, 7 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
--- changing a rule: this block is the full rule set of 'returns' (a rule removed here is deleted; is_active set by hand is kept).
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules  (26 rules: HEADER 3, COLUMN 12, ROW 4, TABLE 3, RECONCILIATION 4;
+-- 19 ERROR, 7 WARN). Run once after the metadata tables exist (sql/metadata/01_create_metadata_tables.sql), and again after
+-- changing a rule: this block is the full stage rule set of 'returns' (a rule removed here is deleted; is_active set by hand is kept).
 -- Checked by notebooks/stage/stage_oracle_xstore/returns.py (tests/schema, tests/validation) -> metadata.dq_results.
 -- severity: ERROR fails the stage task after the results are saved (loaded rows stay in stage); WARN is logged only.
 -- =============================================================
@@ -61,6 +62,7 @@ USING (
     ('returns.not_null.RETURN_ID', 'COLUMN', 'not_null', 'RETURN_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'RETURN_ID is not null or blank (business key)'),
     ('returns.not_null.LASTMODIFIEDDATE', 'COLUMN', 'not_null', 'LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LASTMODIFIEDDATE is not null or blank (delta column candidate)'),
     ('returns.not_null.SYSTEMMODIFIEDDATE', 'COLUMN', 'not_null', 'SYSTEMMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'SYSTEMMODIFIEDDATE is not null or blank (delta column candidate)'),
+    ('returns.accepted_values.IS_DELETED', 'COLUMN', 'accepted_values', 'IS_DELETED', array('true', 'false'), NULL, NULL, NULL, NULL, 'ERROR', 'IS_DELETED is one of the accepted values (true = deleted in the source; bronze soft-deletes it)'),
     ('returns.unique.RETURN_ID_LASTMODIFIEDDATE', 'COLUMN', 'unique', 'RETURN_ID,LASTMODIFIEDDATE', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per RETURN_ID and LASTMODIFIEDDATE (the same version is never loaded twice)'),
     ('returns.not_null.ORDER_ITEM_ID', 'COLUMN', 'not_null', 'ORDER_ITEM_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'ORDER_ITEM_ID is not null or blank'),
     ('returns.relationships.ORDER_ID', 'COLUMN', 'relationships', 'ORDER_ID', NULL, 'retail_insights.stage_oracle_xstore.orders', 'ORDER_ID', NULL, NULL, 'ERROR', 'every ORDER_ID exists in orders.ORDER_ID'),
@@ -95,4 +97,4 @@ WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, ru
   ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
 VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
   s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
-WHEN NOT MATCHED BY SOURCE AND t.object_name = 'returns' THEN DELETE;
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'returns' AND t.target_table = 'retail_insights.stage_oracle_xstore.returns' THEN DELETE;

@@ -4,7 +4,7 @@ The generator simulates day after day from one seed, so generating N incremental
 days 1..N-1 byte for byte and adds day N. This module keeps only day N's valid files.
 
 Files are delivered in the source layout (data_generator/source_layout.py): the stage table's business columns,
-UPPER CASE, no LH / CDC columns, no deleted records, named <object>_<YYYYMMDD>.<ext>.
+UPPER CASE, no LH / CDC columns, deleted records flagged IS_DELETED = true, named <object>_<YYYYMMDD>.<ext>.
 
 In Databricks, notebooks/landing/put_delivery_s3 calls build_delivery() and uploads the files to
 s3://<bucket>/raw/<system>/<object>_<YYYYMMDD>.<ext> and the landing volume. Locally it builds the day as a zip:
@@ -52,7 +52,7 @@ def build_delivery(day: int, output_dir: Path, seed: int = 42) -> tuple[Path, Pa
             raise RuntimeError(f"No files generated for {load_date}")
 
         zip_path = output_dir / f"retail_pos_delivery_{stamp}.zip"
-        paths, rows, skipped = [], [], []
+        paths, rows, deleted_rows = [], [], []
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for f in day_files.itertuples():
                 name = f"raw/{f.system}/{dated_name(f.entity, f.format, stamp)}"   # raw/<system>/<object>_<YYYYMMDD>.<ext>
@@ -61,8 +61,8 @@ def build_delivery(day: int, output_dir: Path, seed: int = 42) -> tuple[Path, Pa
                 zf.write(out, name)
                 paths.append(f"{prefix}{name}")
                 rows.append(n)
-                skipped.append(deleted)
-        day_files = day_files.assign(path=paths, rows=rows, deletes_not_sent=skipped).drop(columns=["deletes", "bytes"])
+                deleted_rows.append(deleted)
+        day_files = day_files.assign(path=paths, rows=rows, deleted_records=deleted_rows).drop(columns=["deletes", "bytes"])
         csv_path = output_dir / f"retail_pos_delivery_{stamp}.csv"
         day_files.to_csv(csv_path, index=False)
     return zip_path, csv_path, day_files
