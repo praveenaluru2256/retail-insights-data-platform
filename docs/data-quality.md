@@ -168,8 +168,8 @@ Stage also checks the new `IS_DELETED` column (`<table>.accepted_values.IS_DELET
 
 ## Silver and gold checks
 
-Silver tables have 9–12 rules each (`silver.<table>.<check>`, `tests/validation/silver_checks.py`): key filled, one
-current row per key, unique `LH_SK`, SCD columns consistent, every reject rule holds for rows that are not deleted,
+Silver tables have 10–13 rules each (`silver.<table>.<check>`, `tests/validation/silver_checks.py`): key filled, one
+current row per key, unique `LH_SK`, one row per key and `LH_VERSION`, SCD columns consistent, every reject rule holds for rows that are not deleted,
 `bronze_to_silver`, `latest_version` and `quarantine` (WARN). Gold tables have 3–6 (`gold.<table>.<check>`,
 `tests/validation/gold_checks.py`): key filled and unique, dimension keys filled, amounts sane,
 `no_unknown_members` (WARN) and `row_count_match` against silver. See [silver-layer.md](silver-layer.md) and

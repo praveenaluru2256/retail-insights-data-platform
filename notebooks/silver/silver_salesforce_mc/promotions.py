@@ -8,12 +8,12 @@
 # MAGIC | Step | What happens |
 # MAGIC |---|---|
 # MAGIC | 0. Reload | SILVER row `last_execution_status` = RELOAD → empty the table, clear its quarantine, watermark 0 |
-# MAGIC | 1. Retry | **self-healing (record level)**: rows waiting in `metadata.silver_quarantine` are tried again with their current bronze version |
-# MAGIC | 2. Batches | bronze batches not loaded yet: bronze `LH_BATCH_ID` > `object_state.watermark` (layer SILVER), oldest first |
+# MAGIC | 1. Changes | bronze **Change Data Feed**: commits with `_commit_version` > `object_state.watermark` (layer SILVER; from version 0 when silver is empty), `insert` / `update_postimage` rows only, **one row per key and commit** (no duplicates); feed not readable (VACUUM) → snapshot of bronze |
+# MAGIC | 2. Retry | **self-healing (record level)**: rows waiting in `metadata.silver_quarantine` (keys without a new commit) are tried again with their current bronze version |
 # MAGIC | 3. Transform | parse each column into its type, clean it, add the business columns (`SPEC.columns`, `SPEC.derived`) |
 # MAGIC | 4. Validate | empty key, invalid number / date / boolean, `SPEC.reject_rules`, missing parent in silver (`SPEC.parents`) → quarantine with the reasons |
 # MAGIC | 5. Merge | SCD1: a business change updates the row in place (`LH_VERSION` + 1); rows that load resolve their quarantine entry |
-# MAGIC | 6. Watermark | after each batch: `object_state` (SILVER) watermark = that bronze `LH_BATCH_ID` — **self-healing (batch level)**: a failure resumes from that batch |
+# MAGIC | 6. Watermark | after each commit: `object_state` (SILVER) watermark = that bronze commit version — **self-healing**: a failure resumes from that commit; a commit read twice changes nothing (same `LH_ROW_HASH` → no new row) |
 # MAGIC | 7. Checks | `tests/validation/silver_checks.py` → `metadata.dq_results` / `dq_logs` |
 # MAGIC
 # MAGIC Rebuild: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'promotions' AND layer = 'SILVER'`.
@@ -91,7 +91,7 @@ print(f"{BRONZE_TABLE} -> {SILVER_TABLE}  key={BUSINESS_KEY}  SCD{OBJ.scd_type} 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Retry the quarantine, load each new bronze batch, then check silver against bronze
+# MAGIC ## Read the bronze Change Data Feed, retry the quarantine, load each new commit, then check silver against bronze
 
 # COMMAND ----------
 
@@ -101,8 +101,8 @@ dq.object_id, dq.recipients = OBJ.object_id, list(OBJ.notification_recipients or
 run_error = None
 try:
     results = get_increment_silver(spark, object_name=OBJECT_NAME, spec=SPEC, cfg=cfg, ctx=ctx)
-    for r in results:                                                 # one entry per pass (retry, bronze batch)
-        dq.loaded.append(LoadedFile(archive_rel=f"bronze batch {r['pass_']}", source_name=BRONZE_TABLE,
+    for r in results:                                                 # one entry per pass (retry, bronze commit)
+        dq.loaded.append(LoadedFile(archive_rel=f"bronze {r['pass_']}", source_name=BRONZE_TABLE,
                                     rows_read=r["rows"], rows_loaded=r["inserted"] + r["updated"] + r["deleted"],
                                     batch_id=r["silver_batch"], watermark_before=r["watermark"]))
     dq.files_checked = len(results)                                  # dq_logs.files_checked = passes
@@ -117,7 +117,8 @@ dq.finish(run_error)      # object_config status (SILVER row); failures -> execu
 # COMMAND ----------
 
 display(spark.sql(f"""
-    SELECT LH_IS_CURRENT, LH_OPERATION_CHANGE, LH_IS_DELETED, count(*) AS rows, max(LH_VERSION) AS max_version
+    SELECT LH_IS_CURRENT, LH_OPERATION_CHANGE, LH_IS_DELETED, count(*) AS rows, max(LH_VERSION) AS max_version,
+           max(LH_BRONZE_COMMIT_VERSION) AS last_bronze_commit
     FROM {SILVER_TABLE} GROUP BY ALL ORDER BY ALL"""))
 display(spark.sql(f"""
     SELECT status, count(*) AS rows, max(attempts) AS max_attempts, min(reasons) AS example_reason

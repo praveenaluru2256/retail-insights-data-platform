@@ -4,16 +4,24 @@
 
 Configuration: the object's SILVER row in metadata.object_config:
     source_location = the bronze table, target_table = silver_<system>.<object>, business_key,
-    delta_column = LH_BATCH_ID (bronze batch), scd_type = 1 (latest value) or 2 (history).
+    delta_column = _commit_version (bronze Delta commit version, read with Change Data Feed),
+    scd_type = 1 (latest value) or 2 (history).
 The table's business logic (types, cleaning, business columns, reject rules, parents) is the SilverSpec in its
 notebook (notebooks/silver/silver_<system>/<table>.py).
 
 Steps of one run:
 
     0. reload     SILVER row last_execution_status = RELOAD: empty the silver table, clear its quarantine, watermark 0
-    1. retry      self-healing, record level: the rows in metadata.silver_quarantine (OPEN or EXHAUSTED) are tried
-                  again first, with their current bronze version - e.g. an order whose customer arrived since
-    2. batches    then every bronze batch not loaded yet: bronze LH_BATCH_ID > object_state.watermark, oldest first
+    1. changes    the bronze commits not loaded yet, from the bronze Change Data Feed (CDF):
+                  _commit_version > object_state.watermark (from version 0 when silver is empty), up to the latest.
+                  Only insert and update_postimage rows are read (the pre-images are skipped; bronze deletes are
+                  soft, so they arrive as updates) and each key is kept once per commit (latest LH_DELTA_MS, then
+                  LH_ROW_ID) - no duplicates. If the feed is not available for that range (e.g. VACUUM removed the
+                  old files, or the bronze table was re-created), the run loads a snapshot of bronze at its latest
+                  version instead (self-healing: same result, only intermediate SCD2 versions are skipped)
+    2. retry      self-healing, record level: the rows in metadata.silver_quarantine (OPEN or EXHAUSTED) whose key
+                  has no new commit are tried again first, with their current bronze version - e.g. an order whose
+                  customer arrived since (a key with a new commit is retried by that commit)
     3. transform  per row: parse the bronze STRING into its type (DECIMAL, INT, DATE (2 formats), TIMESTAMP, BOOLEAN),
                   clean it (trim, upper / lower / initcap, digits only, defaults), add the business columns
     4. validate   a row is rejected when: the business key is empty, a value is not a valid number / date / boolean,
@@ -27,8 +35,10 @@ Steps of one run:
                   Change detection: LH_ROW_HASH = md5 of the business columns except SYSTEMMODIFIEDDATE /
                   LASTMODIFIEDDATE; a bronze update with no business change only refreshes the tracking columns.
                   Rows that load fix their quarantine entries (status RESOLVED).
-    6. state      after each bronze batch: object_state (layer SILVER) watermark = that bronze LH_BATCH_ID
-                  (self-healing, batch level: a failure stops there and the next run starts from that batch)
+    6. state      after each bronze commit: object_state (layer SILVER) watermark = that commit version, then the
+                  latest bronze version (commits without rows, e.g. OPTIMIZE) - self-healing, batch level: a failure
+                  stops there and the next run starts again from that commit. Re-loading a commit adds nothing:
+                  rows whose LH_ROW_HASH has not changed are SAME, so silver never gets a duplicate row or version
 
 The silver tables are created by sql/silver/silver_<system>/<table>.sql (run once in the SQL Editor).
 """
@@ -49,12 +59,13 @@ from .stage import get_object
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
 
-SILVER_DELTA_COLUMN = "LH_BATCH_ID"     # object_config / object_state delta_column of the SILVER rows (bronze batch)
+SILVER_DELTA_COLUMN = "_commit_version"   # object_config / object_state delta_column of the SILVER rows (bronze CDF)
+CDF_ROW_TYPES = ("insert", "update_postimage")   # change types read from the bronze feed (pre-images skipped)
 MAX_ATTEMPTS = 3                       # quarantine: attempts before a row is marked EXHAUSTED (it is still retried)
 LOW_DATE = "1900-01-01 00:00:00"       # LH_EFFECTIVE_FROM of version 1 (valid for all history)
 HIGH_DATE = "9999-12-31 00:00:00"      # LH_EFFECTIVE_TO of the current version
 NOT_HASHED = ("SYSTEMMODIFIEDDATE", "LASTMODIFIEDDATE")   # change only, never a new version
-TRACKING_COLUMNS = ("LH_BRONZE_BATCH_ID", "LH_BRONZE_ROW_ID", "LH_SRC_CHANGE_DTS")
+TRACKING_COLUMNS = ("LH_BRONZE_BATCH_ID", "LH_BRONZE_ROW_ID", "LH_BRONZE_COMMIT_VERSION", "LH_SRC_CHANGE_DTS")
 TRUE_VALUES = ("TRUE", "T", "1", "Y", "YES")
 FALSE_VALUES = ("FALSE", "F", "0", "N", "NO")
 
@@ -73,6 +84,7 @@ LH_SILVER_COLUMNS: list[tuple[str, str, str]] = [
     ("LH_BATCH_ID", "INT", "5-digit batch of the silver run that last changed the row (metadata.batch_log)"),
     ("LH_BRONZE_BATCH_ID", "INT", "Bronze LH_BATCH_ID of the version loaded (lineage)"),
     ("LH_BRONZE_ROW_ID", "BIGINT", "Bronze LH_ROW_ID of the record (lineage)"),
+    ("LH_BRONZE_COMMIT_VERSION", "BIGINT", "Bronze Delta commit version the row was read from (Change Data Feed _commit_version)"),
     ("LH_SOURCE_SYSTEM", "STRING", "System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA"),
     ("LH_SRC_CHANGE_DTS", "TIMESTAMP", "When the record changed in the source (bronze LH_SRC_CHANGE_DTS)"),
     ("LH_CREATED_DTS", "TIMESTAMP", "When the row was inserted into silver"),
@@ -188,7 +200,7 @@ def transform_sql(source_view: str, spec: SilverSpec, business_key: list[str], p
     return f"""
         WITH cleaned AS (
           SELECT b.LH_KEY_HASH, b.LH_BATCH_ID AS LH_BRONZE_BATCH_ID, b.LH_ROW_ID AS LH_BRONZE_ROW_ID,
-                 b.LH_SOURCE_SYSTEM, b.LH_SRC_CHANGE_DTS, b.LH_DELTA_MS,
+                 CAST(b._commit_version AS BIGINT) AS LH_BRONZE_COMMIT_VERSION, b.LH_SOURCE_SYSTEM, b.LH_SRC_CHANGE_DTS, b.LH_DELTA_MS,
                  coalesce(b.LH_IS_DELETED, false) AS LH_IS_DELETED,
                  {_reasons_array(invalid)} AS _invalid,
                  {", ".join(cleaned)}
@@ -205,7 +217,8 @@ def transform_sql(source_view: str, spec: SilverSpec, business_key: list[str], p
         derived AS (
           SELECT *{"".join(", " + x for x in derived)} FROM checked
         )
-        SELECT LH_KEY_HASH, LH_BRONZE_BATCH_ID, LH_BRONZE_ROW_ID, LH_SOURCE_SYSTEM, LH_SRC_CHANGE_DTS, LH_DELTA_MS,
+        SELECT LH_KEY_HASH, LH_BRONZE_BATCH_ID, LH_BRONZE_ROW_ID, LH_BRONZE_COMMIT_VERSION, LH_SOURCE_SYSTEM,
+               LH_SRC_CHANGE_DTS, LH_DELTA_MS,
                LH_IS_DELETED, {active} AS LH_IS_ACTIVE,
                md5(concat_ws('||', {hashed})) AS LH_ROW_HASH,
                CAST({int(batch_id)} AS INT) AS LH_BATCH_ID, _reasons, {business}
@@ -220,7 +233,8 @@ def classify_sql(source_view: str, target_table: str) -> str:
                t.LH_IS_DELETED AS _t_deleted, t.LH_CREATED_DTS AS _t_created,
                CASE WHEN t.LH_KEY_HASH IS NULL THEN 'NEW'
                     WHEN t.LH_ROW_HASH <> s.LH_ROW_HASH THEN 'CHANGED'
-                    WHEN s.LH_BRONZE_BATCH_ID > t.LH_BRONZE_BATCH_ID THEN 'TOUCH'
+                    WHEN coalesce(s.LH_BRONZE_COMMIT_VERSION, -1) > coalesce(t.LH_BRONZE_COMMIT_VERSION, -1)
+                         THEN 'TOUCH'
                     ELSE 'SAME' END AS _action
         FROM {source_view} s
         LEFT JOIN (SELECT * FROM {target_table} WHERE LH_IS_CURRENT) t ON t.LH_KEY_HASH = s.LH_KEY_HASH
@@ -249,8 +263,8 @@ def final_rows(cls: "DataFrame", *, scd_type: int, sk_offset: int, business_colu
         F.to_timestamp(F.lit(HIGH_DATE)).alias("LH_EFFECTIVE_TO"),
         F.lit(True).alias("LH_IS_CURRENT"),
         "LH_IS_DELETED", "LH_IS_ACTIVE", op.alias("LH_OPERATION_CHANGE"),
-        "LH_BATCH_ID", "LH_BRONZE_BATCH_ID", "LH_BRONZE_ROW_ID", "LH_SOURCE_SYSTEM", "LH_SRC_CHANGE_DTS",
-        F.coalesce(F.col("_t_created"), F.current_timestamp()).alias("LH_CREATED_DTS"),
+        "LH_BATCH_ID", "LH_BRONZE_BATCH_ID", "LH_BRONZE_ROW_ID", "LH_BRONZE_COMMIT_VERSION", "LH_SOURCE_SYSTEM",
+        "LH_SRC_CHANGE_DTS", F.coalesce(F.col("_t_created"), F.current_timestamp()).alias("LH_CREATED_DTS"),
         F.current_timestamp().alias("LH_UPDATED_DTS"),
         *[F.col(_q(c)) for c in business_columns],
         "_action",
@@ -314,10 +328,71 @@ def quarantine_merge_sql(quarantine_table: str, source_view: str) -> str:
 
 
 def silver_watermark(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, target_table: str) -> int:
-    """The last bronze LH_BATCH_ID loaded into silver (0 = start from the first batch; also for an empty table)."""
-    if spark.table(target_table).limit(1).count() == 0:
-        return 0
+    """The last bronze commit version loaded into silver (object_state, layer SILVER; 0 = nothing loaded yet)."""
     return int(get_state(spark, cfg, object_id, Layer.SILVER).get("watermark") or 0)
+
+
+def bronze_latest_version(spark: "SparkSession", table: str) -> int:
+    """The latest Delta commit version of a table."""
+    return int(spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").first()["version"])
+
+
+def cdf_enabled(spark: "SparkSession", table: str) -> bool:
+    props = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {table}").collect()}
+    return str(props.get("delta.enableChangeDataFeed", "false")).lower() == "true"
+
+
+def one_row_per_key(rows: "DataFrame", *, per_commit: bool = True) -> "DataFrame":
+    """Keep one row per LH_KEY_HASH (and commit): the latest LH_DELTA_MS, then the highest LH_ROW_ID."""
+    from pyspark.sql import Window
+    from pyspark.sql import functions as F
+
+    keys = ["LH_KEY_HASH"] + (["_commit_version"] if per_commit else [])
+    w = Window.partitionBy(*keys).orderBy(F.col("_commit_version").desc(), F.col("LH_DELTA_MS").desc_nulls_last(),
+                                          F.col("LH_ROW_ID").desc())
+    return rows.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn")
+
+
+def read_bronze_changes(spark: "SparkSession", table: str, first: int, last: int) -> "DataFrame":
+    """Bronze Change Data Feed of commits first..last: insert and update_postimage rows only, one per key and commit,
+    with the bronze columns + _commit_version."""
+    from pyspark.sql import functions as F
+
+    feed = (spark.read.option("readChangeFeed", "true").option("startingVersion", int(first))
+            .option("endingVersion", int(last)).table(table))
+    feed = feed.where(F.col("_change_type").isin(*CDF_ROW_TYPES)).drop("_change_type", "_commit_timestamp")
+    return one_row_per_key(feed)
+
+
+def read_bronze_snapshot(spark: "SparkSession", table: str, version: int) -> "DataFrame":
+    """Bronze as of a commit version (one row per key) + _commit_version = that version."""
+    from pyspark.sql import functions as F
+
+    return spark.read.option("versionAsOf", int(version)).table(table).withColumn(
+        "_commit_version", F.lit(int(version)).cast("bigint"))
+
+
+FEED_UNAVAILABLE = ("VERSION", "CHANGE_DATA", "CHANGE DATA", "CDF", "FILENOTFOUND", "FILE_NOT_FOUND",
+                    "NOT ENABLED", "DELTA_MISSING", "DELTA_CHANGE_TABLE_FEED_DISABLED", "VACUUM")
+
+
+def bronze_commits(spark: "SparkSession", table: str, first: int, last: int) -> list[int] | None:
+    """The commit versions first..last that changed rows (ascending), or None when the feed cannot be read for that
+    range (files removed by VACUUM, Change Data Feed not on yet at that version, table re-created)."""
+    from pyspark.sql import functions as F
+
+    try:
+        feed = (spark.read.option("readChangeFeed", "true").option("startingVersion", int(first))
+                .option("endingVersion", int(last)).table(table))
+        return [int(r[0]) for r in feed.where(F.col("_change_type").isin(*CDF_ROW_TYPES))
+                .select("_commit_version").distinct().orderBy("_commit_version").collect()]
+    except Exception as e:  # noqa: BLE001 - only a missing feed falls back; anything else is raised
+        text = f"{type(e).__name__} {e}".upper()
+        if any(k in text for k in FEED_UNAVAILABLE):
+            print(f"  Change Data Feed of {table} is not readable for versions {first}..{last} "
+                  f"({type(e).__name__}): loading a snapshot of bronze at version {last} instead")
+            return None
+        raise
 
 
 def start_silver_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig) -> None:
@@ -343,45 +418,71 @@ def _check_columns(spark: "SparkSession", target_table: str, spec: SilverSpec) -
 
 def get_increment_silver(spark: "SparkSession", *, object_name: str, spec: SilverSpec, cfg: FrameworkConfig,
                          ctx: RunContext) -> list[dict]:
-    """Retry the quarantine, then load every bronze batch after the silver watermark. One dict per pass."""
+    """Read the bronze commits after the silver watermark (Change Data Feed), retry the quarantine, load each commit.
+    One dict per pass (retry, commit version or snapshot)."""
     from pyspark.sql import functions as F
 
     obj = get_object(spark, cfg, object_name, Layer.SILVER)
     bronze_table, target, key = obj.source_location, obj.target_table, obj.business_key_columns
     scd_type = int(obj.scd_type or 1)
-    if (obj.delta_column or "").upper() != SILVER_DELTA_COLUMN:
-        raise ValueError(f"object_config SILVER delta_column for '{object_name}' must be {SILVER_DELTA_COLUMN}")
+    if (obj.delta_column or "") != SILVER_DELTA_COLUMN:
+        raise ValueError(f"object_config SILVER delta_column for '{object_name}' must be {SILVER_DELTA_COLUMN} "
+                         f"(run sql/metadata/02_seed_object_config.sql again)")
     if scd_type not in (1, 2):
         raise ValueError(f"object_config SILVER scd_type for '{object_name}' must be 1 or 2, not {obj.scd_type}")
     for t in (bronze_table, target, cfg.table("silver_quarantine")):
         if not spark.catalog.tableExists(t):
             raise ValueError(f"{t} does not exist - run its DDL script once in the SQL Editor")
+    if not cdf_enabled(spark, bronze_table):
+        raise ValueError(f"Change Data Feed is off on {bronze_table}: run ALTER TABLE {bronze_table} SET "
+                         "TBLPROPERTIES ('delta.enableChangeDataFeed' = 'true') (its DDL script sets it)")
     _check_columns(spark, target, spec)
     parent_tables = {p: get_object(spark, cfg, p, Layer.SILVER).target_table
                      for p in {x[1] for x in spec.parents} | {x[0] for x in spec.enrich}}
 
     if obj.wants_reload:
         start_silver_reload(spark, cfg, obj)
-    watermark = silver_watermark(spark, cfg, obj.object_id, target)
-    bronze = spark.table(bronze_table)
-    batches = [int(r["b"]) for r in bronze.where(F.col("LH_BATCH_ID") > F.lit(watermark))
-               .select(F.col("LH_BATCH_ID").alias("b")).distinct().orderBy("b").collect()]
-    waiting = (spark.table(cfg.table("silver_quarantine"))
-               .where((F.col("object_name") == object_name) & (F.col("status") != "RESOLVED"))
+    quarantine = spark.table(cfg.table("silver_quarantine"))
+    waiting = (quarantine.where((F.col("object_name") == object_name) & (F.col("status") != "RESOLVED"))
                .select("LH_KEY_HASH").distinct())
-    retry_rows = (bronze.where(F.col("LH_BATCH_ID") <= F.lit(watermark))
-                  .join(waiting, "LH_KEY_HASH", "left_semi"))
-    n_retry = retry_rows.count()
-    print(f"{object_name}: {bronze_table} -> {target} (SCD{scd_type}); silver watermark = bronze batch {watermark}; "
-          f"{n_retry} quarantined row(s) to retry; {len(batches)} bronze batch(es) to load: {batches}")
-    passes = ([("retry", retry_rows)] if n_retry else []) + \
-             [(b, bronze.where(F.col("LH_BATCH_ID") == F.lit(b))) for b in batches]
+    watermark = silver_watermark(spark, cfg, obj.object_id, target)
+    latest = bronze_latest_version(spark, bronze_table)
+    # nothing loaded yet (new table, RELOAD, or emptied by hand): read the whole feed from version 0
+    fresh = spark.table(target).limit(1).count() == 0 and waiting.limit(1).count() == 0
+    if not fresh and watermark > latest:                               # bronze was re-created: versions restart
+        print(f"{object_name}: silver watermark {watermark} is after the latest bronze version {latest} "
+              f"(bronze re-created) - reading the whole feed again")
+        fresh = True
+    first = 0 if fresh else watermark + 1
+    commits = bronze_commits(spark, bronze_table, first, latest) if first <= latest else []
+    if commits is None:                                                # feed not readable -> snapshot (self-heal)
+        commit_passes = [(f"snapshot@{latest}", latest, read_bronze_snapshot(spark, bronze_table, latest))]
+        changed = None
+    else:
+        commit_passes = [(f"commit {v}", v, read_bronze_changes(spark, bronze_table, v, v)) for v in commits]
+        changed = (read_bronze_changes(spark, bronze_table, first, latest).select("LH_KEY_HASH").distinct()
+                   if commits else None)
+    retry_rows = None
+    if commits is not None:                       # (a snapshot pass already holds every key, so no retry pass then)
+        # a waiting key with no new commit has the same bronze row at every version since the watermark
+        retry_rows = read_bronze_snapshot(spark, bronze_table, latest).join(waiting, "LH_KEY_HASH", "left_semi")
+        if changed is not None:                   # a waiting key with a new commit is retried by that commit
+            retry_rows = retry_rows.join(changed, "LH_KEY_HASH", "left_anti")
+        retry_rows = retry_rows.withColumn("_commit_version", F.lit(int(min(watermark, latest))).cast("bigint"))
+    n_retry = retry_rows.count() if retry_rows is not None else 0
+    print(f"{object_name}: {bronze_table} -> {target} (SCD{scd_type}); silver watermark = bronze version {watermark}, "
+          f"latest bronze version {latest}; {n_retry} quarantined row(s) to retry; "
+          f"{len(commit_passes)} pass(es) to load: {[p[0] for p in commit_passes]}")
+    passes = ([("retry", None, retry_rows)] if n_retry else []) + commit_passes
     if not passes:
+        if latest > watermark and not fresh:                           # only commits without rows (e.g. OPTIMIZE)
+            mark_success(spark, cfg, obj.object_id, Layer.SILVER, ctx.run_id, None, watermark=latest,
+                         delta_column=SILVER_DELTA_COLUMN)
         return []
     silver_batch = allocate_batch(spark, cfg, ctx).batch_id       # one batch id per silver run (batch_log)
     run_ctx = ctx.with_batch(silver_batch)
-    results = []
-    for label, rows in passes:
+    results, done = [], watermark
+    for label, version, rows in passes:
         with ExecutionLogger(spark, cfg, run_ctx, obj, Layer.SILVER) as ex:
             try:
                 result = _load_pass(spark, cfg, obj, spec, rows, key=key, target=target, scd_type=scd_type,
@@ -396,15 +497,18 @@ def get_increment_silver(spark: "SparkSession", *, object_name: str, spec: Silve
                     execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                     layer=Layer.SILVER)
                 raise
-        if label != "retry":
-            mark_success(spark, cfg, obj.object_id, Layer.SILVER, ctx.run_id, None, watermark=label,
+        if version is not None:
+            done = int(version)
+            mark_success(spark, cfg, obj.object_id, Layer.SILVER, ctx.run_id, None, watermark=done,
                          delta_column=SILVER_DELTA_COLUMN)
-        result.update(pass_=label, silver_batch=silver_batch, execution_id=ex.execution_id,
-                      watermark=label if label != "retry" else watermark)
-        print(f"  {'quarantine retry' if label == 'retry' else f'bronze batch {label}'}: {result['rows']} row(s) -> "
+        result.update(pass_=label, silver_batch=silver_batch, execution_id=ex.execution_id, watermark=done)
+        print(f"  {'quarantine retry' if label == 'retry' else 'bronze ' + label}: {result['rows']} row(s) -> "
               f"inserted {result['inserted']}, updated {result['updated']}, deleted {result['deleted']}, "
               f"unchanged {result['unchanged']}, quarantined {result['quarantined']}, healed {result['healed']}")
         results.append(result)
+    if latest > done:                                                  # trailing commits without rows
+        mark_success(spark, cfg, obj.object_id, Layer.SILVER, ctx.run_id, None, watermark=latest,
+                     delta_column=SILVER_DELTA_COLUMN)
     return results
 
 
@@ -425,7 +529,7 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
 
     # 4. rejected rows -> quarantine
     if n_bad:
-        raw_cols = [c for c in rows.columns if not c.startswith("LH_")]
+        raw_cols = [c for c in rows.columns if not c.startswith(("LH_", "_"))]
         bad_src = (bad.join(rows.select("LH_KEY_HASH", F.to_json(F.struct(*[F.col(_q(c)) for c in raw_cols]))
                                          .alias("record")), "LH_KEY_HASH")
                    .select(F.lit(name).alias("object_name"), F.lit(target).alias("target_table"),
