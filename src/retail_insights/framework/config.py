@@ -71,7 +71,7 @@ class ObjectConfig:
     source_location: str | None = None           # STAGE: landing folder raw/<system>; BRONZE: the stage table
     target_table: str | None = None              # the table the layer writes
     business_key: str | None = None              # comma-separated key column(s), e.g. STORE_ID,PRODUCT_ID
-    delta_column: str | None = None              # STAGE: SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE; BRONZE: LH_LOADED_DTS
+    delta_column: str | None = None              # STAGE: SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE; BRONZE: LH_BATCH_ID
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
     last_run_id: str | None = None               # job run id of the last execution of the object in this layer

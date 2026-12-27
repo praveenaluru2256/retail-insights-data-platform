@@ -228,8 +228,8 @@ orders ──► payments
 
 ### Step 9 – Bronze layer
 `bronze_load` runs the 10 notebooks in `notebooks/bronze/bronze_<system>/`. Each reads its BRONZE row in
-`object_config` (stage table, bronze table, business key) and MERGEs the stage rows loaded after its watermark
-(epoch ms of stage `LH_LOADED_DTS`), batch by batch, into `bronze_<system>.<table>`: one row per business key,
+`object_config` (stage table, bronze table, business key) and MERGEs the stage batches after its watermark
+(stage `LH_BATCH_ID` > last batch merged), oldest first, into `bronze_<system>.<table>`: one row per business key,
 `LH_ROW_ID`, `LH_KEY_HASH` (md5 of the key), `LH_ROW_HASH` (md5 of the business columns), `LH_OPERATION_CHANGE` =
 INSERT / UPDATE / DELETE, soft deletes, then 9 data-quality checks. Details: [docs/bronze-layer.md](docs/bronze-layer.md).
 
