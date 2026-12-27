@@ -1,27 +1,30 @@
 -- =============================================================
--- Bronze table DDL: retail_insights.bronze.suppliers
--- Loaded by: notebooks/bronze/suppliers.py -> get_increment_bronze(...) from retail_insights.stage_sap_ariba.suppliers
+-- Bronze table DDL: retail_insights.bronze_sap_ariba.suppliers
+-- Loaded by: notebooks/bronze/bronze_sap_ariba/suppliers.py -> get_increment_bronze(...) from retail_insights.stage_sap_ariba.suppliers
 -- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
 --            data-quality MERGE at the end (rules -> metadata.dq_rules)
 -- Grain    : one row per business key (SUPPLIER_ID) - the latest version; deletes are soft (LH_IS_DELETED)
--- Load     : MERGE per stage batch (stage LH_BATCH_ID > object_state.watermark, layer BRONZE), oldest first
--- Layout   : 17 LH columns first, then 13 business columns (STRING, as in stage)
+-- Load     : MERGE per stage batch (LH_BATCH_ID), of the stage rows with epoch ms(LH_LOADED_DTS) > object_state.watermark
+--            (layer BRONZE), oldest first; config in metadata.object_config (layer BRONZE)
+-- Hashes   : LH_KEY_HASH = md5 of the business key, LH_ROW_HASH = md5 of the business columns; LH_ROW_ID = record sequence
+-- Layout   : 18 LH columns first, then 13 business columns (STRING, as in stage)
 -- Change it: edit this file and run the matching ALTER TABLE in the SQL Editor (a new stage column:
---            ALTER TABLE retail_insights.bronze.suppliers ADD COLUMNS (NEW_COL STRING)). The load stops on a column it does not know.
+--            ALTER TABLE retail_insights.bronze_sap_ariba.suppliers ADD COLUMNS (NEW_COL STRING)). The load stops on a column it does not know.
 -- Change Data Feed is on, so silver can read only the rows bronze changed.
 -- =============================================================
 
-CREATE TABLE IF NOT EXISTS retail_insights.bronze.suppliers (
-  `LH_BUSINESS_KEY` STRING NOT NULL COMMENT 'Business key value(s), joined with | (e.g. S001|P0042 for inventory)',
+CREATE TABLE IF NOT EXISTS retail_insights.bronze_sap_ariba.suppliers (
+  `LH_ROW_ID` BIGINT NOT NULL COMMENT 'Record sequence number 1, 2, 3 ... unique within the table; given when the key is first inserted and kept on every update',
+  `LH_KEY_HASH` STRING NOT NULL COMMENT 'MD5 of the business key value(s) joined with | (e.g. md5(''C000123''))',
+  `LH_ROW_HASH` STRING NOT NULL COMMENT 'MD5 of all business columns joined with || : changes when any business value changes',
   `LH_BATCH_ID` INT COMMENT '5-digit batch of the bronze run that last changed the row (metadata.batch_log)',
-  `LH_STAGE_BATCH_ID` INT COMMENT 'Stage LH_BATCH_ID of the version held (the bronze watermark counts these)',
+  `LH_STAGE_BATCH_ID` INT COMMENT 'Stage LH_BATCH_ID of the version held',
   `LH_STAGE_ROW_ID` BIGINT COMMENT 'Stage LH_ROW_ID of the version held (lineage back to the stage row)',
   `LH_SOURCE_SYSTEM` STRING COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA',
   `LH_SOURCE_FILE_NAME` STRING COMMENT 'Source feed (object), e.g. customers',
   `LH_SOURCE_FILE_PATH` STRING COMMENT 'Archive path of the delivery the version came from (stage LH_SOURCE_FILE_PATH)',
   `LH_SRC_CHANGE_DTS` TIMESTAMP COMMENT 'When the record changed in the source (stage LH_SRC_CHANGE_DTS)',
-  `LH_DELTA_MS` BIGINT COMMENT 'Version: the delta column (object_config.delta_column) in epoch milliseconds',
-  `LH_HASH_DIFF` STRING COMMENT 'SHA-256 of all business columns: changes when any business value changes',
+  `LH_DELTA_MS` BIGINT COMMENT 'Version: the source delta column (object_config STAGE delta_column) in epoch milliseconds',
   `LH_OPERATION_CHANGE` STRING COMMENT 'Last change applied by the MERGE: INSERT | UPDATE | DELETE',
   `LH_IS_DELETED` BOOLEAN COMMENT 'true = deleted in the source (soft delete: the row is kept)',
   `LH_IS_ACTIVE` BOOLEAN COMMENT 'true = not deleted and the business IS_ACTIVE (when the table has one) is not false',
@@ -51,14 +54,14 @@ TBLPROPERTIES ('retail_insights.layer' = 'bronze', 'retail_insights.source_objec
                'delta.enableChangeDataFeed' = 'true');
 
 -- =============================================================
--- Data-quality rules for this table -> retail_insights.metadata.dq_rules (7 rules, all ERROR).
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules (9 rules, all ERROR).
 -- Run once after the metadata tables exist, and again after changing a rule: this block is the full bronze rule set
 -- of 'suppliers' (a rule removed here is deleted; is_active set by hand is kept; the stage rules are not touched).
--- Checked by notebooks/bronze/suppliers.py (tests/validation/bronze_checks.py) -> metadata.dq_results.
+-- Checked by notebooks/bronze/bronze_sap_ariba/suppliers.py (tests/validation/bronze_checks.py) -> metadata.dq_results.
 -- =============================================================
 MERGE INTO retail_insights.metadata.dq_rules AS t
 USING (
-  SELECT rule_id, 'suppliers' AS object_name, 'retail_insights.bronze.suppliers' AS target_table, rule_group, rule_type,
+  SELECT rule_id, 'suppliers' AS object_name, 'retail_insights.bronze_sap_ariba.suppliers' AS target_table, rule_group, rule_type,
          CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
          CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
          CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
@@ -66,10 +69,12 @@ USING (
     -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
     ('bronze.suppliers.not_null.SUPPLIER_ID', 'COLUMN', 'not_null', 'SUPPLIER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'business key SUPPLIER_ID is filled'),
     ('bronze.suppliers.unique.SUPPLIER_ID', 'COLUMN', 'unique', 'SUPPLIER_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per SUPPLIER_ID'),
+    ('bronze.suppliers.unique.LH_ROW_ID', 'COLUMN', 'unique', 'LH_ROW_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per LH_ROW_ID (record sequence)'),
     ('bronze.suppliers.accepted_values.LH_OPERATION_CHANGE', 'COLUMN', 'accepted_values', 'LH_OPERATION_CHANGE', array('INSERT', 'UPDATE', 'DELETE'), NULL, NULL, NULL, NULL, 'ERROR', 'LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE'),
     ('bronze.suppliers.expression.flags_consistent', 'ROW', 'expression', NULL, NULL, NULL, NULL, '(NOT LH_IS_DELETED OR (NOT LH_IS_ACTIVE AND LH_DELETED_DTS IS NOT NULL)) AND (LH_IS_DELETED OR LH_DELETED_DTS IS NULL) AND LH_IS_CURRENT', NULL, 'ERROR', 'flags agree: a deleted row is not active and has LH_DELETED_DTS; LH_IS_CURRENT is true'),
-    ('bronze.suppliers.stage_to_bronze', 'RECONCILIATION', 'stage_to_bronze', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'bronze rows = distinct business keys in the stage batches merged (LH_BATCH_ID <= the bronze watermark)'),
-    ('bronze.suppliers.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every key holds the newest stage version (same LH_HASH_DIFF as the latest stage row)'),
+    ('bronze.suppliers.expression.key_hash', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'LH_KEY_HASH = md5(concat_ws(''|'', SUPPLIER_ID))', NULL, 'ERROR', 'LH_KEY_HASH is the md5 of SUPPLIER_ID'),
+    ('bronze.suppliers.stage_to_bronze', 'RECONCILIATION', 'stage_to_bronze', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'bronze rows = distinct business keys in the stage rows merged (epoch ms of LH_LOADED_DTS <= the bronze watermark)'),
+    ('bronze.suppliers.latest_version', 'RECONCILIATION', 'latest_version', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'every key holds the newest stage version (same LH_ROW_HASH as the latest stage row)'),
     ('bronze.suppliers.soft_deletes', 'RECONCILIATION', 'soft_deletes', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'LH_IS_DELETED = the latest stage version''s LH_DELETE_FLAG for every key')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
 ) AS s
@@ -83,4 +88,4 @@ WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, ru
   ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
 VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
   s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
-WHEN NOT MATCHED BY SOURCE AND t.object_name = 'suppliers' AND t.target_table = 'retail_insights.bronze.suppliers' THEN DELETE;
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'suppliers' AND t.target_table = 'retail_insights.bronze_sap_ariba.suppliers' THEN DELETE;

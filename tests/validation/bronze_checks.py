@@ -1,15 +1,16 @@
 """Bronze data-quality checks: is bronze exactly the latest stage version of every key?
 
 Run by every bronze notebook after its MERGE (DQRun with layer="BRONZE"); rules come from the MERGE block at the
-end of sql/bronze/<table>.sql. Every check looks at the whole bronze table against the stage batches it has merged
-(stage LH_BATCH_ID <= the bronze watermark):
+end of sql/bronze/bronze_<system>/<table>.sql. Every check looks at the whole bronze table against the stage rows
+it has merged (epoch ms of stage LH_LOADED_DTS <= the bronze watermark):
 
     not_null          the business key column(s) are filled
-    unique            one row per business key
+    unique            one row per business key; one row per LH_ROW_ID
     accepted_values   LH_OPERATION_CHANGE is INSERT, UPDATE or DELETE
-    expression        the flags agree: a deleted row is not active and has LH_DELETED_DTS; LH_IS_CURRENT is true
-    stage_to_bronze   bronze rows = distinct business keys in the merged stage batches
-    latest_version    every key holds the newest stage version (same LH_HASH_DIFF as the latest stage row)
+    expression        the flags agree (a deleted row is not active and has LH_DELETED_DTS; LH_IS_CURRENT is true)
+                      and LH_KEY_HASH = md5 of the business key
+    stage_to_bronze   bronze rows = distinct business keys in the merged stage rows
+    latest_version    every key holds the newest stage version (same LH_ROW_HASH as the latest stage row)
     soft_deletes      LH_IS_DELETED = the latest stage version's LH_DELETE_FLAG for every key
 """
 
@@ -34,7 +35,7 @@ def _latest_stage(dq: "DQRun", stage_table: str, business_key: list[str], waterm
 
     from retail_insights.framework.stage_load import epoch_millis
     from retail_insights.macros import LH_BRONZE_COLUMN_NAMES, stage_versions
-    stage = dq.read_table(stage_table).where(F.col("LH_BATCH_ID") <= F.lit(watermark))
+    stage = dq.read_table(stage_table).where(epoch_millis("LH_LOADED_DTS") <= F.lit(watermark))
     business = [c for c in dq.read_table(dq.target_table).columns if c not in LH_BRONZE_COLUMN_NAMES]
     w = Window.partitionBy(*[F.col(f"`{k}`") for k in business_key]).orderBy(
         F.coalesce(epoch_millis(delta_column), F.lit(-1)).desc(), F.col("LH_BATCH_ID").desc(),
@@ -45,7 +46,9 @@ def _latest_stage(dq: "DQRun", stage_table: str, business_key: list[str], waterm
 
 
 def run(dq: "DQRun", *, stage_table: str, business_key: list[str], watermark: int, delta_column: str) -> None:
-    """Record every BRONZE rule of the table in dq (dq.results). delta_column = object_config.delta_column."""
+    """Record every BRONZE rule of the table in dq (dq.results).
+
+    watermark = the bronze watermark (epoch ms of stage LH_LOADED_DTS); delta_column = the STAGE delta column."""
     from pyspark.sql import functions as F
 
     bronze = dq.read_table(dq.target_table)
@@ -58,11 +61,11 @@ def run(dq: "DQRun", *, stage_table: str, business_key: list[str], watermark: in
         return latest
 
     def joined():
-        b = bronze.select("LH_BUSINESS_KEY", F.col("LH_HASH_DIFF").alias("b_hash"),
+        b = bronze.select("LH_KEY_HASH", F.col("LH_ROW_HASH").alias("b_hash"),
                           F.col("LH_IS_DELETED").alias("b_deleted"))
-        s = latest_stage().select("LH_BUSINESS_KEY", F.col("LH_HASH_DIFF").alias("s_hash"),
+        s = latest_stage().select("LH_KEY_HASH", F.col("LH_ROW_HASH").alias("s_hash"),
                                   F.col("LH_IS_DELETED").alias("s_deleted"))
-        return s.join(b, "LH_BUSINESS_KEY", "full_outer")
+        return s.join(b, "LH_KEY_HASH", "full_outer")
 
     for rule in dq.rules:
         dq._run(rule, lambda rule=rule: _check(rule, dq, bronze, latest_stage, joined, business_key, watermark),
@@ -104,12 +107,13 @@ def _check(rule: Rule, dq: "DQRun", bronze, latest_stage, joined, business_key: 
         keys = latest_stage().count()
         return Outcome.check(keys == total, checked=keys, failed=abs(keys - total),
                              expected=f"stage keys = {keys}", actual=f"bronze rows = {total}",
-                             message=f"{keys} distinct keys in stage batches <= {watermark}, {total} rows in bronze")
+                             message=f"{keys} distinct keys in stage rows loaded up to {watermark} (epoch ms), "
+                                     f"{total} rows in bronze")
     if t == "latest_version":
         j = joined()
         bad = j.where(F.col("b_hash").isNull() | F.col("s_hash").isNull() | (F.col("b_hash") != F.col("s_hash")))
         n = bad.count()
-        sample = sample_text(r[0] for r in bad.select("LH_BUSINESS_KEY").limit(5).collect())
+        sample = sample_text(r[0] for r in bad.select("LH_KEY_HASH").limit(5).collect())
         return Outcome.check(n == 0, checked=total, failed=n, expected="bronze = latest stage version",
                              actual=f"{n} key(s) differ", sample=sample,
                              message=f"{n} key(s) do not hold the latest stage version" if n else
@@ -119,7 +123,7 @@ def _check(rule: Rule, dq: "DQRun", bronze, latest_stage, joined, business_key: 
         deleted = j.where(F.col("s_deleted")).count()
         bad = j.where(F.coalesce(F.col("b_deleted"), F.lit(False)) != F.coalesce(F.col("s_deleted"), F.lit(False)))
         n = bad.count()
-        sample = sample_text(r[0] for r in bad.select("LH_BUSINESS_KEY").limit(5).collect())
+        sample = sample_text(r[0] for r in bad.select("LH_KEY_HASH").limit(5).collect())
         return Outcome.check(n == 0, checked=total, failed=n, expected=f"{deleted} deleted key(s)",
                              actual=f"{n} mismatch(es)", sample=sample,
                              message=f"{n} key(s) with LH_IS_DELETED different from the latest stage version" if n
