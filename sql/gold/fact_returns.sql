@@ -1,0 +1,69 @@
+-- =============================================================
+-- Gold table DDL: retail_insights.gold.fact_returns  (fact: one row per return)
+-- Loaded by: notebooks/gold/fact_returns.py -> get_increment_gold(...) from retail_insights.silver_oracle_xstore.returns
+-- Run      : once, in the Databricks SQL Editor (never from a notebook): the CREATE TABLE, then the
+--            data-quality MERGE at the end (rules -> metadata.dq_rules)
+-- Key      : RETURN_ID
+-- Load     : the silver rows with LH_BATCH_ID > object_state.watermark (layer GOLD), MERGE on the key
+-- Layout   : business columns first (for Power BI), then 5 LH columns
+-- =============================================================
+
+CREATE TABLE IF NOT EXISTS retail_insights.gold.fact_returns (
+  `RETURN_ID` STRING NOT NULL COMMENT 'Return (grain)',
+  `ORDER_ID` STRING COMMENT 'Order',
+  `ORDER_ITEM_ID` STRING COMMENT 'Order line returned',
+  `DATE_KEY` INT COMMENT 'Return date -> dim_date',
+  `CUSTOMER_SK` BIGINT COMMENT 'Customer version at return time',
+  `PRODUCT_SK` BIGINT COMMENT 'Product version at order time (as sold)',
+  `STORE_SK` BIGINT COMMENT 'Store of the order, version at order time',
+  `RETURN_TS` TIMESTAMP COMMENT 'When the return was made',
+  `RETURN_REASON` STRING COMMENT 'Reason',
+  `RETURN_STATUS` STRING COMMENT 'REQUESTED | APPROVED | REFUNDED | REJECTED',
+  `RETURN_QUANTITY` INT COMMENT 'Units returned',
+  `REFUND_AMOUNT` DECIMAL(18,2) COMMENT 'Refund',
+  `DAYS_TO_RETURN` INT COMMENT 'Days between order and return',
+  `REFUND_EXCEEDS_LINE_TOTAL` BOOLEAN COMMENT 'Refund greater than the line total (review)',
+  `IS_DELETED` BOOLEAN COMMENT 'Deleted in the source',
+  `LH_SOURCE_BATCH_ID` INT COMMENT 'Highest silver LH_BATCH_ID the row was built from (lineage)',
+  `LH_ROW_HASH` STRING NOT NULL COMMENT 'MD5 of the gold business columns (change detection)',
+  `LH_BATCH_ID` INT COMMENT '5-digit batch of the gold run that last changed the row (metadata.batch_log)',
+  `LH_CREATED_DTS` TIMESTAMP COMMENT 'When the row was inserted into gold',
+  `LH_UPDATED_DTS` TIMESTAMP COMMENT 'When the row was last changed in gold',
+  CONSTRAINT pk_gold_fact_returns PRIMARY KEY (RETURN_ID)
+)
+CLUSTER BY (RETURN_ID)
+COMMENT 'Gold fact: one row per return'
+TBLPROPERTIES ('retail_insights.layer' = 'gold', 'retail_insights.gold_type' = 'fact',
+               'delta.enableChangeDataFeed' = 'true');
+
+-- =============================================================
+-- Data-quality rules for this table -> retail_insights.metadata.dq_rules (6 rules).
+-- Checked by notebooks/gold/fact_returns.py (tests/validation/gold_checks.py) -> metadata.dq_results.
+-- =============================================================
+MERGE INTO retail_insights.metadata.dq_rules AS t
+USING (
+  SELECT rule_id, 'fact_returns' AS object_name, 'retail_insights.gold.fact_returns' AS target_table, rule_group, rule_type,
+         CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
+         CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
+         CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
+  FROM VALUES
+    -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
+    ('gold.fact_returns.not_null.RETURN_ID', 'COLUMN', 'not_null', 'RETURN_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'grain key is filled'),
+    ('gold.fact_returns.unique.RETURN_ID', 'COLUMN', 'unique', 'RETURN_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'one row per grain key'),
+    ('gold.fact_returns.expression.keys_filled', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'CUSTOMER_SK IS NOT NULL AND PRODUCT_SK IS NOT NULL AND STORE_SK IS NOT NULL AND DATE_KEY IS NOT NULL', NULL, 'ERROR', 'every dimension key is filled (-1 when unknown)'),
+    ('gold.fact_returns.expression.amounts', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'IS_DELETED OR (RETURN_QUANTITY > 0 AND REFUND_AMOUNT >= 0)', NULL, 'ERROR', 'returns that are not deleted have RETURN_QUANTITY > 0 and REFUND_AMOUNT >= 0'),
+    ('gold.fact_returns.expression.no_unknown_members', 'ROW', 'expression', NULL, NULL, NULL, NULL, 'CUSTOMER_SK <> -1 AND PRODUCT_SK <> -1 AND STORE_SK <> -1 AND DATE_KEY <> -1', NULL, 'WARN', 'no row points to an unknown member (-1); such rows are re-resolved by every run'),
+    ('gold.fact_returns.row_count_match', 'RECONCILIATION', 'row_count_match', NULL, NULL, NULL, NULL, 'SELECT count(*) FROM retail_insights.silver_oracle_xstore.returns WHERE LH_IS_CURRENT', NULL, 'ERROR', 'one row per current silver row of the grain')
+  AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
+) AS s
+ON t.rule_id = s.rule_id
+WHEN MATCHED THEN UPDATE SET
+  object_name = s.object_name, target_table = s.target_table, rule_group = s.rule_group, rule_type = s.rule_type,
+  column_name = s.column_name, accepted_values = s.accepted_values, ref_table = s.ref_table, ref_column = s.ref_column,
+  expression = s.expression, threshold = s.threshold, severity = s.severity, description = s.description,
+  updated_at = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, rule_type, column_name, accepted_values,
+  ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
+VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
+  s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
+WHEN NOT MATCHED BY SOURCE AND t.object_name = 'fact_returns' AND t.target_table = 'retail_insights.gold.fact_returns' THEN DELETE;

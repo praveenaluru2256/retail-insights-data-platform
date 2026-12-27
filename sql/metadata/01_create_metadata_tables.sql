@@ -6,15 +6,16 @@
 -- Safe to re-run: yes (IF NOT EXISTS)
 --
 -- Tables: object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log,
---         dq_rules, dq_results, dq_logs
+--         dq_rules, dq_results, dq_logs, silver_quarantine
 --
 -- Relationships (informational constraints, enforced by the framework):
---   object_config 1──1 object_state   (both one row per object and layer: STAGE, BRONZE; SILVER / GOLD later)
+--   object_config 1──1 object_state   (both one row per object and layer: STAGE, BRONZE, SILVER, GOLD)
 --   object_config 1──* execution_log 1──* execution_error
 --                                    1──* error_notification
 --   batch_log                                     - one 5-digit batch per run that loaded new records (= LH_BATCH_ID)
 --   dq_rules      1──* dq_results (rule_id)       - rules are written by each stage / bronze DDL script
---   dq_logs                                       - one summary row per stage / bronze table per run
+--   dq_logs                                       - one summary row per stage / bronze / silver / gold table per run
+--   silver_quarantine                             - silver rows that failed validation and wait to be retried
 -- =============================================================
 
 -- The metadata schema is created by sql/setup/01_create_catalog_schemas.sql (run that first).
@@ -27,11 +28,12 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. customers (file prefix and table name)',
   layer                     STRING         NOT NULL COMMENT 'Layer this row configures: STAGE | BRONZE | SILVER | GOLD',
   source_system             STRING         NOT NULL COMMENT 'System of record, e.g. SALESFORCE, WORKDAY, SAP_S4HANA (-> LH_SOURCE_SYSTEM, <layer>_<system> schema, raw/<system>/ folder)',
-  source_format             STRING         NOT NULL COMMENT 'What the layer reads: csv | json | parquet (STAGE: the delivered files) | delta (BRONZE: the stage table)',
-  source_location           STRING         NOT NULL COMMENT 'Where the layer reads from: STAGE = landing folder raw/<system> (FrameworkConfig.landing_root), BRONZE = the stage table',
+  source_format             STRING         NOT NULL COMMENT 'What the layer reads: csv | json | parquet (STAGE: the delivered files) | delta (BRONZE / SILVER / GOLD: tables)',
+  source_location           STRING         NOT NULL COMMENT 'Where the layer reads from: STAGE = landing folder raw/<system>, BRONZE = the stage table, SILVER = the bronze table, GOLD = the main silver table',
   target_table              STRING         NOT NULL COMMENT 'Table the layer writes, e.g. retail_insights.stage_salesforce.customers / retail_insights.bronze_salesforce.customers',
   business_key              STRING         NOT NULL COMMENT 'Business key column(s), comma-separated (bronze MERGE key, uniqueness checks), e.g. CUSTOMER_ID or STORE_ID,PRODUCT_ID',
-  delta_column              STRING         NOT NULL COMMENT 'Column the incremental load compares with object_state.watermark: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = LH_BATCH_ID of the stage table (stage batch id)',
+  scd_type                  INT                     COMMENT 'SILVER and GOLD dimensions: 1 = latest value only (update in place), 2 = full history (new version per change); NULL for STAGE / BRONZE / facts',
+  delta_column              STRING         NOT NULL COMMENT 'Column the incremental load compares with object_state.watermark: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms); BRONZE / SILVER / GOLD = LH_BATCH_ID of the layer below (its batch id)',
   is_active                 BOOLEAN        NOT NULL COMMENT 'Only active rows are processed',
   updated_at                TIMESTAMP      NOT NULL COMMENT 'Last change of this row (config or last execution)',
   delivery_mode             STRING         NOT NULL COMMENT 'INCREMENTAL (the first delivery is the baseline, later ones the changes)',
@@ -157,7 +159,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.delivery_log (
 COMMENT 'Simulated source deliveries written to S3 and the landing volume by put_delivery_s3 (one row per day)';
 
 -- -------------------------------------------------------------
--- 8. dq_rules: data-quality rules, one row per check of one stage or bronze table
+-- 8. dq_rules: data-quality rules, one row per check of one table (any layer)
 --    Written by the MERGE block at the end of each stage / bronze DDL script (sql/stage/<schema>/<table>.sql,
 --    sql/bronze/<table>.sql),
 --    which is the full rule set of that table. Checked by tests/schema and tests/validation.
@@ -181,10 +183,10 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_rules (
   updated_at                TIMESTAMP      NOT NULL,
   CONSTRAINT pk_dq_rules PRIMARY KEY (rule_id)
 )
-COMMENT 'Data-quality rules per stage table (written by the stage DDL scripts)';
+COMMENT 'Data-quality rules per table of every layer (written by the stage, bronze, silver and gold DDL scripts)';
 
 -- -------------------------------------------------------------
--- 9. dq_results: one row per rule, per checked file or run (written by the stage and bronze notebooks)
+-- 9. dq_results: one row per rule, per checked file or run (written by the stage, bronze, silver and gold notebooks)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_results (
   result_id                 STRING         NOT NULL COMMENT 'UUID of this result',
@@ -213,7 +215,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_results (
 COMMENT 'Data-quality and reconciliation results of the stage loads';
 
 -- -------------------------------------------------------------
--- 10. dq_logs: one summary row per stage table per run (written by the stage notebook; details in dq_results)
+-- 10. dq_logs: one summary row per table per run, any layer (details in dq_results)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_logs (
   dq_log_id                 STRING         NOT NULL COMMENT 'UUID of this summary',
@@ -236,4 +238,33 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.dq_logs (
   ended_at                  TIMESTAMP      NOT NULL,
   CONSTRAINT pk_dq_logs PRIMARY KEY (dq_log_id)
 )
-COMMENT 'Data-quality summary: one row per stage table per run';
+COMMENT 'Data-quality summary: one row per table per run (stage, bronze, silver, gold)';
+
+-- -------------------------------------------------------------
+-- 11. silver_quarantine: silver rows that failed validation (self-healing, record level)
+--     Written by the silver notebooks (get_increment_silver). Every silver run retries the rows that are not
+--     RESOLVED, with their current bronze version, before it loads new bronze batches.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retail_insights.metadata.silver_quarantine (
+  quarantine_id             STRING         NOT NULL COMMENT 'Unique id of the entry (uuid)',
+  object_name               STRING         NOT NULL COMMENT 'Entity name, e.g. order_items',
+  layer                     STRING         NOT NULL COMMENT 'Layer that rejected the row: SILVER',
+  target_table              STRING         NOT NULL COMMENT 'Silver table the row is waiting for',
+  business_key              STRING         NOT NULL COMMENT 'Business key value(s) joined with |, e.g. OI000123',
+  LH_KEY_HASH               STRING         NOT NULL COMMENT 'MD5 of the business key (= bronze / silver LH_KEY_HASH); one open entry per key',
+  bronze_batch_id           INT                     COMMENT 'Bronze LH_BATCH_ID of the version that was rejected',
+  bronze_row_id             BIGINT                  COMMENT 'Bronze LH_ROW_ID of the record',
+  reasons                   STRING         NOT NULL COMMENT 'Why the row was rejected, separated by ; (bad value, reject rule, missing parent)',
+  record                    STRING                  COMMENT 'The bronze business columns of the rejected version as JSON',
+  status                    STRING         NOT NULL COMMENT 'OPEN (retried every run) | EXHAUSTED (still retried, failed 3 tries or more: needs attention) | RESOLVED (loaded into silver)',
+  attempts                  INT            NOT NULL COMMENT 'Tries of this bronze version (back to 1 when a newer version arrives)',
+  first_seen_dts            TIMESTAMP      NOT NULL COMMENT 'When the key was first rejected',
+  last_attempt_dts          TIMESTAMP      NOT NULL COMMENT 'When the row was last tried',
+  resolved_dts              TIMESTAMP               COMMENT 'When the row loaded into silver',
+  last_run_id               STRING                  COMMENT 'Job run id of the last try',
+  resolved_run_id           STRING                  COMMENT 'Job run id that loaded it',
+  resolved_batch_id         INT                     COMMENT 'Silver LH_BATCH_ID that loaded it',
+  CONSTRAINT pk_silver_quarantine PRIMARY KEY (quarantine_id)
+)
+CLUSTER BY (object_name, status)
+COMMENT 'Self-healing: silver rows that failed validation, retried by every silver run until they load';
