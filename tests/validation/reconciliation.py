@@ -1,17 +1,17 @@
 """RECONCILIATION rules - do the rows in stage add up to the source files?
 
 Per loaded file (after it is archived; the source side is re-read from archive/<system>/YYYY/MM/DD/<file>):
-    source_to_stage  source rows with LASTMODIFIEDDATE > watermark (recounted from the file)
-                     = stage rows with LH_SOURCE_FILE_PATH = that file  = rows_loaded in execution_log,
+    source_to_stage  source rows with delta column > watermark (recounted from the file)
+                     = stage rows with LH_SOURCE_FILE_PATH = that file = rows loaded,
                      and rows read = rows loaded + rows filtered
     stage_to_source  the archived file exists, still has the rows that were read, and every stage row of the
                      file points to a real file row (max LH_SOURCE_ROW_NUM <= rows in the file)
     sum_match        SUM(column) of the new source rows = SUM(column) of the file's stage rows (within threshold)
 
 Whole table (once per run):
-    total_records    stage rows per (LH_BATCH_ID, LH_SOURCE_FILE_PATH) = execution_log.rows_inserted for that
-                     batch and file, for every file in the table, and the totals match. A file that is in one
-                     and not in the other also fails.
+    total_records    stage rows per (LH_BATCH_ID, LH_SOURCE_FILE_PATH) = the source rows recorded for that batch and
+                     file by its source_to_stage result in dq_results, and the totals match. Files loaded before the
+                     checks existed are reported, not failed.
 """
 
 from __future__ import annotations
@@ -112,29 +112,51 @@ def run_file(dq: "DQRun", f: "LoadedFile", read: Callable[[str], "DataFrame"]) -
 
 
 def total_records(dq: "DQRun") -> Outcome:
+    """Whole table: stage rows per (LH_BATCH_ID, LH_SOURCE_FILE_PATH) = the source rows that file should have loaded,
+    as recorded by its source_to_stage result in dq_results ("source new rows = N", latest result per batch and file).
+
+    Files loaded before the data-quality checks existed have no source_to_stage result: they are counted and named in
+    the message but are not failures. A reconciled file whose stage rows are gone fails.
+    """
+    from pyspark.sql import Window
     from pyspark.sql import functions as F
     stage = (dq.read_table(dq.target_table)
              .groupBy(F.col("LH_BATCH_ID").alias("b"), F.col("LH_SOURCE_FILE_PATH").alias("f"))
              .agg(F.count(F.lit(1)).alias("stage_rows")))
-    batches = [r["b"] for r in stage.select("b").distinct().collect()]
-    log = (dq.read_table(dq.cfg.table("execution_log"))
-           .where((F.col("object_name") == dq.object_name) & (F.col("status") == "SUCCEEDED")
-                  & (F.col("rows_inserted") > 0) & F.col("batch_id").isin(batches))
-           .groupBy(F.col("batch_id").alias("b"), F.col("source_file").alias("f"))
-           .agg(F.sum("rows_inserted").alias("log_rows")))
-    both = stage.join(log, ["b", "f"], "full_outer")
-    diff = both.where(~F.col("stage_rows").eqNullSafe(F.col("log_rows")))
-    r = both.agg(F.count(F.lit(1)).alias("files"), F.sum("stage_rows").alias("s"), F.sum("log_rows").alias("l")).first()
+    w = Window.partitionBy("b", "f").orderBy(F.desc("checked_at"))
+    recon = (dq.read_table(dq.cfg.table("dq_results"))
+             .where((F.col("object_name") == dq.object_name) & (F.col("rule_type") == "source_to_stage")
+                    & F.col("batch_id").isNotNull())
+             .select(F.col("batch_id").alias("b"), F.col("source_file").alias("f"), "checked_at",
+                     F.regexp_extract("expected_value", r"=\s*(\d+)", 1).cast("bigint").alias("source_rows"))
+             .withColumn("_n", F.row_number().over(w)).where("_n = 1").drop("_n", "checked_at"))
+    # results written by this run are not saved yet: add them from memory
+    mine = [(r["batch_id"], r["source_file"], int(r["expected_value"].split("=")[-1].strip()))
+            for r in dq.results if r["rule_type"] == "source_to_stage" and r["batch_id"] and r["expected_value"]]
+    if mine:
+        recon = recon.join(dq.spark.createDataFrame(mine, "b INT, f STRING, source_rows BIGINT")
+                           .select("b", "f"), ["b", "f"], "left_anti") \
+                     .unionByName(dq.spark.createDataFrame(mine, "b INT, f STRING, source_rows BIGINT"))
+    both = stage.join(recon, ["b", "f"], "full_outer")
+    checked = both.where(F.col("source_rows").isNotNull())
+    diff = checked.where(~F.col("stage_rows").eqNullSafe(F.col("source_rows"))
+                         & ~(F.col("stage_rows").isNull() & (F.col("source_rows") == 0)))
+    r = both.agg(F.count(F.lit(1)).alias("files"), F.count("source_rows").alias("checked_files"),
+                 F.sum(F.when(F.col("source_rows").isNotNull(), F.col("stage_rows"))).alias("s"),
+                 F.sum("source_rows").alias("src"),
+                 F.sum(F.when(F.col("source_rows").isNull(), F.col("stage_rows"))).alias("older")).first()
     n_bad = diff.count()
     sample = None
     if n_bad:
-        sample = sample_text(f"{x['b']} {x['f']}: stage {x['stage_rows']} / log {x['log_rows']}"
+        sample = sample_text(f"{x['b']} {x['f']}: stage {x['stage_rows']} / source {x['source_rows']}"
                              for x in diff.limit(5).collect())
-    s, l = int(r["s"] or 0), int(r["l"] or 0)
-    return Outcome.check(n_bad == 0, checked=int(r["files"]), failed=n_bad,
-                         expected=f"execution_log rows = {l:,}", actual=f"stage rows = {s:,}", sample=sample,
-                         message=f"{r['files']} file(s) in the table, {n_bad} not matching execution_log; "
-                                 f"total stage {s:,} vs log {l:,}")
+    s, src, older = int(r["s"] or 0), int(r["src"] or 0), int(r["older"] or 0)
+    unchecked = int(r["files"]) - int(r["checked_files"])
+    note = f"; {unchecked} older file(s) ({older:,} rows) loaded before the checks existed" if unchecked else ""
+    return Outcome.check(n_bad == 0, checked=int(r["checked_files"]), failed=n_bad,
+                         expected=f"source rows = {src:,}", actual=f"stage rows = {s:,}", sample=sample,
+                         message=f"{r['checked_files']} reconciled file(s), {n_bad} not matching; "
+                                 f"stage {s:,} vs source {src:,}{note}")
 
 
 def run_table(dq: "DQRun") -> None:

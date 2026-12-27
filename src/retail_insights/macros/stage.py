@@ -28,7 +28,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from ..framework.batch import allocate_batch
-from ..framework.config import FrameworkConfig, ObjectConfig, load_object_configs
+from ..framework.config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectConfig, load_object_configs
 from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
@@ -204,3 +204,66 @@ def archive_file(cfg: FrameworkConfig, source_path: str, archive_rel: str) -> st
         raise FileExistsError(f"Not overwriting {archive_rel}")
     shutil.move(source_path, dest)
     return dest
+
+
+# ---------------------------------------------------------------------------- last execution + reload
+def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name: str, *, layer: str, run_id: str,
+                       status: str) -> None:
+    """object_config.layer / run_id / last_execution_status / updated_at for the object.
+
+    status: SUCCESS (loaded, or nothing new) | FAILED (the load crashed) | ERROR (loaded, but an ERROR data-quality
+    rule or a rejected file failed the task) | RELOAD (set by hand: the next run reloads the table).
+    """
+    status = status.upper()
+    if status not in LAST_EXECUTION_STATUSES:
+        raise ValueError(f"last_execution_status must be one of {LAST_EXECUTION_STATUSES}, not {status}")
+    spark.sql(
+        f"""
+        UPDATE {cfg.table('object_config')}
+        SET layer = :layer, run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
+        WHERE object_name = :object_name
+        """,
+        args={"layer": layer, "run_id": str(run_id), "status": status, "object_name": object_name},
+    )
+
+
+def archived_files(cfg: FrameworkConfig, obj: ObjectConfig) -> list[str]:
+    """Every archived file of the object (archive/<system>/YYYY/MM/DD/), in delivery order.
+
+    Older undated files (<object>.<ext>, or <object>_<HHMMSS>.<ext> when that name was taken that day) come first,
+    in archive-folder order; then the dated files <object>_<YYYYMMDD>.<ext> by their date.
+    """
+    import glob
+    import re
+
+    root = f"{cfg.landing_root.rstrip('/')}/{cfg.archive_prefix}/{(obj.source_system or '').lower()}"
+    ext = obj.source_format
+    found = {p for pattern in (f"{obj.object_name}.{ext}", f"{obj.object_name}_*.{ext}")
+             for p in glob.glob(f"{root}/*/*/*/{pattern}")}
+    dated = re.compile(rf"^{re.escape(obj.object_name)}_(\d{{8}})\.{re.escape(ext)}$")
+
+    def key(path: str) -> tuple[str, str]:
+        m = dated.match(os.path.basename(path))
+        return (m.group(1) if m else "", path)
+
+    return sorted(found, key=key)
+
+
+def start_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, target_table: str) -> list[str]:
+    """object_config.last_execution_status = RELOAD: empty the stage table, set the watermark back to 0 and return
+    every archived file of the object (delivery order) to load again. Their rows get this run's batch id; the
+    files stay where they are in archive/ (LH_SOURCE_FILE_PATH = the archive path, as before).
+    """
+    files = archived_files(cfg, obj)
+    spark.sql(f"TRUNCATE TABLE {target_table}")
+    spark.sql(
+        f"""
+        UPDATE {cfg.table('object_state')}
+        SET last_watermark_epoch = 0, last_watermark_value = NULL, last_watermark_column = :col,
+            updated_at = current_timestamp()
+        WHERE object_id = :object_id
+        """,
+        args={"col": delta_column_of(obj), "object_id": obj.object_id},
+    )
+    print(f"RELOAD {obj.object_name}: {target_table} emptied, watermark 0, {len(files)} archived file(s) to load")
+    return files

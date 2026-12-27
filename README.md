@@ -128,7 +128,8 @@ Run order for a fresh environment (all files are safe to re-run):
 
 An **existing** workspace (created before Dec 27, 2026) runs `sql/metadata/03_upgrade_metadata_v2.sql` once instead:
 it renames `error_log` → `execution_error` and `notification_log` → `error_notification`, adds
-`object_state.last_watermark_column` and creates `dq_logs`.
+`object_state.last_watermark_column` and creates `dq_logs`; then `sql/metadata/04_slim_object_config_execution_log.sql`
+(object_config and execution_log down to their current columns).
 
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).

@@ -1,4 +1,4 @@
-"""Execution logging: one metadata.execution_log row per object, layer and attempt."""
+"""Execution logging: one metadata.execution_log row per object, layer and file / attempt (11 columns)."""
 
 from __future__ import annotations
 
@@ -77,32 +77,23 @@ class ExecutionLogger:
     _t0: float = 0.0
 
     # ------------------------------------------------------------------ lifecycle
+    # metadata.execution_log columns: object_id, object_name, execution_id, run_id, layer, status, start_ts, end_ts,
+    # rows_inserted, rows_updated, rows_deleted. Everything else on this object (source file, batch, watermarks,
+    # rows read / filtered, message) stays in memory for the caller; files are reconciled in dq_results.
     def __enter__(self) -> "ExecutionLogger":
         self._t0 = time.monotonic()
         self.spark.sql(
             f"""
             INSERT INTO {self.cfg.table('execution_log')}
-              (execution_id, run_id, batch_id, object_id, object_name, layer, load_type, load_date, source_file,
-               attempt, status, start_ts, watermark_before, job_id, task_key, executed_by)
-            VALUES (:execution_id, :run_id, :batch_id, :object_id, :object_name, :layer, :load_type,
-                    CAST(:load_date AS DATE), :source_file, :attempt, 'RUNNING', current_timestamp(),
-                    CAST(:watermark_before AS TIMESTAMP), :job_id, :task_key, :executed_by)
+              (object_id, object_name, execution_id, run_id, layer, status, start_ts)
+            VALUES (:object_id, :object_name, :execution_id, :run_id, :layer, 'RUNNING', current_timestamp())
             """,
             args={
-                "execution_id": self.execution_id,
-                "run_id": self.ctx.run_id,
-                "batch_id": self.ctx.batch_id,
                 "object_id": self.obj.object_id,
                 "object_name": self.obj.object_name,
+                "execution_id": self.execution_id,
+                "run_id": self.ctx.run_id,
                 "layer": self.layer,
-                "load_type": self.load_type,
-                "load_date": self.load_date.isoformat() if self.load_date else None,
-                "source_file": self.source_file,
-                "attempt": self.attempt,
-                "watermark_before": _ts(self.watermark_before),
-                "job_id": self.ctx.job_id,
-                "task_key": self.ctx.task_key,
-                "executed_by": self.ctx.executed_by,
             },
         )
         return self
@@ -123,40 +114,18 @@ class ExecutionLogger:
     # ------------------------------------------------------------------ internals
     def _finish(self) -> None:
         c = self.counts
-        # Stage-only columns (added by get_increment_stage); written only when set, so other layers are unaffected.
-        sets, extra_args = [], {}
-        if self.watermark_epoch_before is not None or self.watermark_epoch_after is not None:
-            sets += ["watermark_before = coalesce(CAST(:watermark_before AS TIMESTAMP), watermark_before)",
-                     "watermark_epoch_before = :wm_epoch_before", "watermark_epoch_after = :wm_epoch_after"]
-            extra_args.update(watermark_before=_ts(self.watermark_before),
-                              wm_epoch_before=self.watermark_epoch_before, wm_epoch_after=self.watermark_epoch_after)
-        if self.rows_filtered is not None:
-            sets.append("rows_filtered = :rows_filtered")
-            extra_args["rows_filtered"] = self.rows_filtered
-        if not self.batch_used:
-            sets.append("batch_id = NULL")
-        extra = "".join(f",\n              {x}" for x in sets)
         self.spark.sql(
             f"""
             UPDATE {self.cfg.table('execution_log')} SET
               status = :status,
               end_ts = current_timestamp(),
-              duration_seconds = :duration,
-              rows_read = :rows_read, rows_inserted = :rows_inserted, rows_updated = :rows_updated,
-              rows_deleted = :rows_deleted, rows_rejected = :rows_rejected,
-              watermark_after = CAST(:watermark_after AS TIMESTAMP),
-              message = :message{extra}
+              rows_inserted = :rows_inserted, rows_updated = :rows_updated, rows_deleted = :rows_deleted
             WHERE execution_id = :execution_id
             """,
             args={
                 "status": self.status,
-                "duration": round(time.monotonic() - self._t0, 3),
-                "rows_read": c.read, "rows_inserted": c.inserted, "rows_updated": c.updated,
-                "rows_deleted": c.deleted, "rows_rejected": c.rejected,
-                "watermark_after": _ts(self.watermark_after),
-                "message": self.message,
+                "rows_inserted": c.inserted, "rows_updated": c.updated, "rows_deleted": c.deleted,
                 "execution_id": self.execution_id,
-                **extra_args,
             },
         )
 

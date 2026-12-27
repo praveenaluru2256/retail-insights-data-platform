@@ -1,6 +1,7 @@
 """HEADER rules - checks on a source file before it is loaded.
 
     file_name_pattern  the file name matches the rule's regex (e.g. ^stores(_[0-9]{8})?[.]csv$) and its date is real
+                       (an archive time suffix _<HHMMSS> is ignored: a RELOAD reads archived files)
     not_empty          the file has bytes and a header (a header-only file passes: it means "no changes")
     header_match       the file's columns = the stage table's business columns (none missing, none extra, no duplicates)
     header_order       csv only: the columns are in the table's order (JSON readers sort keys, parquet is by name)
@@ -31,6 +32,9 @@ if TYPE_CHECKING:  # pragma: no cover
 def file_name_pattern(rule: Rule, file_name: str) -> Outcome:
     if not rule.expression:
         return Outcome.skipped("no regex in dq_rules.expression")
+    # archived copies may carry a time suffix (<name>_<HHMMSS>.<ext>, the name was taken that day): check the name
+    # as delivered (a RELOAD reads files from archive/)
+    file_name = re.sub(r"_\d{6}(?=\.[^.]+$)", "", file_name)
     ok = re.fullmatch(rule.expression, file_name) is not None
     stamp = re.search(r"_(\d{8})\.", file_name)
     if ok and stamp:

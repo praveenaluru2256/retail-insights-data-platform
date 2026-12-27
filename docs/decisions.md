@@ -57,6 +57,32 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-030 – Slim object_config (with last execution + RELOAD) and execution_log
+**Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
+
+**Context.** object_config carried settings for layers that do not exist yet (bronze/silver/gold targets, retries,
+regexes, options) and no view of what last happened to an object. execution_log had grown per-file stage detail
+that is now in dq_results and object_state.
+
+**Decision.**
+- `object_config` = object_id, object_name, source_system, source_format, watermark_column, is_active, updated_at,
+  delivery_mode, run_id, layer, last_execution_status — one row per object. Stage notebooks write layer = STAGE,
+  run_id and last_execution_status (SUCCESS | FAILED = load crashed | ERROR = data-quality ERROR rule or rejected
+  file). RELOAD is set by hand: the next run truncates the stage table, sets the watermark to 0 and reloads every
+  archived file in delivery order.
+- Everything else is derived in code (stage table from source_system, file name pattern, columns never loaded).
+- `execution_log` = object_id, object_name, execution_id, run_id, layer, status, start_ts, end_ts, rows_inserted,
+  rows_updated, rows_deleted.
+- `total_records` now reconciles stage rows per batch and file with the `source_to_stage` results in dq_results
+  (files loaded before the checks existed are reported, not failed).
+- Existing workspace: `sql/metadata/04_slim_object_config_execution_log.sql` (column mapping + DROP COLUMNS, keeps
+  rows and constraints).
+
+**Consequences.** Bronze/silver settings come back as columns when those layers are built. A reload of customers
+or orders ends as ERROR because the baseline holds deliberate duplicates (the unique rule catches them).
+
+---
+
 ## ADR-029 – Delta column per table (SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE); error tables renamed; dq_logs
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 
