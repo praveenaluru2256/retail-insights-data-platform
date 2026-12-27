@@ -2,7 +2,7 @@
 
 Free Edition serverless has restricted outbound network access, so the framework does not
 send email itself. Every alert is written to error_notification (status LOGGED). Real delivery is
-done by the daily_load job's on-failure email, and a SQL alert on error_notification can page on
+done by each job's on-failure email, and a SQL alert on error_notification can page on
 ERROR rows.
 """
 

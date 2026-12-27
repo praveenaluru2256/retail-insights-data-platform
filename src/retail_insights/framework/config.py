@@ -55,11 +55,11 @@ LAST_EXECUTION_STATUSES = ("SUCCESS", "FAILED", "ERROR", "RELOAD")
 
 @dataclass(frozen=True)
 class ObjectConfig:
-    """One row of metadata.object_config (one row per source object).
+    """One row of metadata.object_config (one row per source object and layer).
 
-    Columns of the table: object_id, object_name, source_system, source_format, delta_column, is_active,
-    updated_at, delivery_mode, last_run_id, last_layer, last_execution_status. The other attributes below are code defaults,
-    not columns.
+    Columns of the table: object_id, object_name, layer, source_system, source_format, source_location, target_table,
+    business_key, delta_column, is_active, updated_at, delivery_mode, last_run_id, last_execution_status.
+    The other attributes below are code defaults, not columns.
     """
 
     # ---- metadata.object_config columns
@@ -67,12 +67,15 @@ class ObjectConfig:
     object_name: str
     source_system: str
     source_format: str
-    delta_column: str | None = None              # SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE (stage delta column)
+    layer: str = "STAGE"                         # STAGE | BRONZE | SILVER | GOLD (the layer this row configures)
+    source_location: str | None = None           # STAGE: landing folder raw/<system>; BRONZE: the stage table
+    target_table: str | None = None              # the table the layer writes
+    business_key: str | None = None              # comma-separated key column(s), e.g. STORE_ID,PRODUCT_ID
+    delta_column: str | None = None              # STAGE: SYSTEMMODIFIEDDATE | LASTMODIFIEDDATE; BRONZE: LH_BATCH_ID
     is_active: bool = True
     delivery_mode: str = "INCREMENTAL"
-    last_run_id: str | None = None               # job run id of the last execution of the object
-    last_layer: str | None = None                # layer of the last execution: STAGE | BRONZE | SILVER | GOLD
-    last_execution_status: str | None = None     # SUCCESS | FAILED | ERROR | RELOAD (RELOAD = reload on next run)
+    last_run_id: str | None = None               # job run id of the last execution of the object in this layer
+    last_execution_status: str | None = None     # SUCCESS | FAILED | ERROR | RELOAD (RELOAD = rebuild on next run)
     updated_at: Any = None
 
     # ---- code defaults (not columns)
@@ -93,6 +96,10 @@ class ObjectConfig:
         return list(EXCLUDED_SOURCE_COLUMNS.get(self.object_name, ()))
 
     @property
+    def business_key_columns(self) -> list[str]:
+        return [c.strip().upper() for c in (self.business_key or "").split(",") if c.strip()]
+
+    @property
     def wants_reload(self) -> bool:
         return (self.last_execution_status or "").upper() == "RELOAD"
 
@@ -102,9 +109,12 @@ def load_object_configs(
     cfg: FrameworkConfig,
     object_names: list[str] | None = None,
     only_active: bool = True,
+    layer: str | None = "STAGE",
 ) -> list[ObjectConfig]:
-    """Read object_config, optionally filtered, ordered by object_id."""
+    """Read object_config rows of one layer (None = every layer), optionally filtered, ordered by object_id."""
     df = spark.table(cfg.table("object_config"))
+    if layer:
+        df = df.where(df.layer == layer.upper())
     if only_active:
         df = df.where("is_active")
     if object_names:

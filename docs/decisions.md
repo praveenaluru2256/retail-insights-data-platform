@@ -57,6 +57,60 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-035 – Bronze v2: bronze_<system> schemas, layer-wise object_config, md5 hashes, epoch watermark, three jobs
+**Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted (refines ADR-034)
+
+**Decision.**
+- Bronze tables move to one schema per source system, mirroring stage: `bronze_<system>.<table>`
+  (DDL `sql/bronze/bronze_<system>/<table>.sql`, notebooks `notebooks/bronze/bronze_<system>/<table>.py`).
+  The old `bronze` schema and its tables are dropped.
+- `object_config` holds one row per object **and layer** (PK `object_id, layer`), with `source_location`,
+  `target_table` and `business_key`; `last_layer` is dropped. STAGE rows: landing folder → stage table, delta column
+  SYSTEMMODIFIEDDATE / LASTMODIFIEDDATE. BRONZE rows: stage table → bronze table, delta column `LH_BATCH_ID`.
+  `last_execution_status` (and RELOAD) is per layer: a BRONZE RELOAD truncates bronze and merges stage again.
+  `object_state` and `execution_log` reference `(object_id, layer)`.
+- New bronze LH columns: `LH_ROW_ID` (record sequence, kept on update), `LH_KEY_HASH` = md5 of the business key,
+  `LH_ROW_HASH` = md5 of the business columns (replaces `LH_BUSINESS_KEY` and the SHA-256 `LH_HASH_DIFF`).
+- Bronze increments on the stage load batch: rows with stage `LH_BATCH_ID` > watermark, merged batch by batch, and the
+  watermark is the last stage `LH_BATCH_ID` merged (not `LH_LOADED_DTS`, not a timestamp).
+- `daily_load` is split into `landing_load` (06:00), `stage_load` (06:30) and `bronze_load` (07:30), each with its own
+  paused schedule and serverless `PERFORMANCE_OPTIMIZED`.
+- Two new bronze rules: `unique.LH_ROW_ID` and `expression.key_hash` (9 per table).
+
+**Why.** Each layer is configured and tracked on its own row, so the notebooks read source, target and key from
+metadata instead of hard-coding them, and one layer's status never overwrites another's. The batch id is the unit stage loads in, so bronze replays and
+resumes exactly per stage load. md5 keys / row hashes are the usual lakehouse change-detection columns for
+silver SCD. Separate jobs let landing, stage and bronze be run, repaired and scheduled independently. A SQL warehouse
+size does not affect notebook jobs (serverless job compute; Free Edition offers only 2X-Small), so speed comes from
+performance-optimized serverless.
+
+---
+
+## ADR-034 – Bronze: one row per key, MERGE with CDC per stage batch, soft deletes
+**Date:** 2026-12-27 · **Phase:** 5 · **Status:** Accepted
+
+**Context.** Stage keeps every delivered version (append-only). Bronze has to show what each source holds now,
+including deletes; silver will add SCD1 / SCD2 history. Deliveries did not carry deleted records.
+
+**Decision.**
+- `retail_insights.bronze.<table>`: one row per business key (latest version), 17 LH columns + the stage business
+  columns as they are. PK + `CLUSTER BY` on the business key; Change Data Feed on for silver.
+- Load per stage batch (`LH_BATCH_ID > object_state.watermark`, layer BRONZE, `delta_column = LH_BATCH_ID`): newest
+  version per key in the batch, then MERGE: INSERT / UPDATE / soft DELETE (`LH_OPERATION_CHANGE`, `LH_IS_DELETED`,
+  `LH_IS_ACTIVE`, `LH_IS_CURRENT`, `LH_DELETED_DTS`). Same or older versions are ignored, so a re-run or replay is a no-op;
+  the watermark moves after every batch, so a failure resumes from the failed batch (self-healing).
+- Sources deliver deleted records once, with a new business column `IS_DELETED = true` (placed before
+  SYSTEMMODIFIEDDATE); stage maps it (or `cdc_op = D` in older files) to `LH_DELETE_FLAG`.
+- Separate job `bronze_load` (paused schedule 07:30, after daily_load at 06:30), one notebook per table.
+- 7 ERROR rules per bronze table in `dq_rules` (key, flags, stage → bronze reconciliation), checked with the same
+  `DQRun` (now layer-aware); rules are scoped by `target_table`, so stage and bronze rule sets never overwrite each other.
+- `set_last_execution` never overwrites a `RELOAD` waiting for stage from another layer.
+
+**Why.** Merging per stage batch keeps bronze reproducible from stage and restartable at any batch; soft deletes keep
+deleted keys visible for silver SCD2; hash and version columns let silver detect real changes cheaply.
+
+---
+
 ## ADR-033 – Pre-bronze cleanup: layer-aware object_state, no upgrade scripts, no dead code
 **Date:** 2026-12-27 · **Phase:** 4.5 · **Status:** Accepted
 
