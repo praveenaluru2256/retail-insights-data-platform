@@ -19,6 +19,11 @@
 -- =============================================================
 
 -- The metadata schema is created by sql/setup/01_create_catalog_schemas.sql (run that first).
+--
+-- Concurrent writers: the tasks of one job run in parallel and each updates its own row of object_config
+-- (last_execution_status) and object_state (watermark) at the same moment. Both tables use liquid clustering and
+-- deletion vectors, which turns on Delta row-level concurrency: updates of different rows never conflict. The
+-- framework also retries a Delta concurrent-write conflict (src/retail_insights/framework/retry.py).
 
 -- -------------------------------------------------------------
 -- 1. object_config: one row per source object and layer (what the layer loads, from where, into which table)
@@ -41,7 +46,9 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_config (
   last_execution_status     STRING                  COMMENT 'Outcome of the last execution in this layer: SUCCESS | FAILED (load crashed) | ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) | RELOAD (set by hand: the next run of this layer empties its table and loads it again from scratch)',
   CONSTRAINT pk_object_config PRIMARY KEY (object_id, layer)
 )
-COMMENT 'Framework configuration: one row per source object and layer, with the last execution of that layer';
+CLUSTER BY (layer, object_id)
+COMMENT 'Framework configuration: one row per source object and layer, with the last execution of that layer'
+TBLPROPERTIES ('delta.enableDeletionVectors' = 'true');
 
 -- -------------------------------------------------------------
 -- 2. object_state: where each object's load has got to, per layer (its watermark)
@@ -61,7 +68,9 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   CONSTRAINT fk_object_state_config FOREIGN KEY (object_id, layer)
     REFERENCES retail_insights.metadata.object_config (object_id, layer)
 )
-COMMENT 'Framework state: watermark and load progress per object and layer';
+CLUSTER BY (layer, object_id)
+COMMENT 'Framework state: watermark and load progress per object and layer'
+TBLPROPERTIES ('delta.enableDeletionVectors' = 'true');
 
 -- -------------------------------------------------------------
 -- 3. execution_log: one row per object, per layer, per execution (stage: per file)

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import FrameworkConfig
 from .execution import Layer
+from .retry import with_conflict_retry
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -63,7 +64,7 @@ def mark_success(
     from the table it is filling (0 for an empty or reloaded table, then the max delta column loaded), so the state
     always matches what the table holds. watermark None leaves it unchanged.
     """
-    spark.sql(
+    with_conflict_retry(lambda: spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t
         USING {_source(cfg)}
@@ -92,12 +93,12 @@ def mark_success(
             "watermark": int(watermark) if watermark is not None else None,
             "delta_column": delta_column,
         },
-    )
+    ), what=f"object_state watermark of object {object_id} ({_layer(layer)})")
 
 
 def mark_failure(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, layer: str) -> None:
     """Record a failed load into `layer`. The watermark is NOT moved, so the next run retries the same data."""
-    spark.sql(
+    with_conflict_retry(lambda: spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t
         USING {_source(cfg)}
@@ -109,4 +110,4 @@ def mark_failure(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, la
         VALUES (s.object_id, s.object_name, s.layer, 1, current_timestamp())
         """,
         args={"object_id": object_id, "layer": _layer(layer)},
-    )
+    ), what=f"object_state failure count of object {object_id} ({_layer(layer)})")

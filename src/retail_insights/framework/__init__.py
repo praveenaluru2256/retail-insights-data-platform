@@ -7,6 +7,7 @@
     errors          log_error (metadata.execution_error)
     notifications   notify (metadata.error_notification)
     batch           allocate_batch (5-digit batch ids, metadata.batch_log)
+    retry           with_conflict_retry (retry a Delta concurrent-write conflict on a shared metadata table)
     landing         dated_rel_path (archive/ and error/ paths)
     stage           LH columns, delivery mode, business column standard
     stage_load      add_lh_columns, epoch_millis (delta-column comparison)
@@ -22,6 +23,7 @@ from .errors import ErrorType, Severity, log_error
 from .execution import ExecutionLogger, Layer, Status
 from .landing import dated_rel_path
 from .notifications import notify
+from .retry import is_conflict, with_conflict_retry
 from .run_context import RunContext
 from .schema_evolution import ColumnSpec
 from .stage import LH_STAGE_COLUMNS, DeliveryMode, table_delivery_mode
@@ -35,6 +37,7 @@ __all__ = [
     "ExecutionLogger", "Layer", "Status",
     "dated_rel_path",
     "notify",
+    "is_conflict", "with_conflict_retry",
     "RunContext",
     "ColumnSpec",
     "LH_STAGE_COLUMNS", "DeliveryMode", "table_delivery_mode",
