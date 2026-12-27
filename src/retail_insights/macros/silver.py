@@ -520,7 +520,8 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
     name = obj.object_name
     v_in, v_out, v_good, v_final, v_bad = (f"_silver_{x}_{name}" for x in ("in", "out", "good", "final", "bad"))
     rows.createOrReplaceTempView(v_in)
-    out = spark.sql(transform_sql(v_in, spec, key, parent_tables, batch_id)).cache()
+    # no .cache() (serverless: it creates a session volume and counts against the Unity Catalog volume quota)
+    out = spark.sql(transform_sql(v_in, spec, key, parent_tables, batch_id))
     out.createOrReplaceTempView(v_out)
     n_rows = out.count()
     good = out.where(F.size("_reasons") == 0).drop("_reasons")
@@ -545,7 +546,7 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
     good.createOrReplaceTempView(v_good)
     cls = spark.sql(classify_sql(v_good, target))
     sk_offset = int(spark.table(target).agg(F.coalesce(F.max("LH_SK"), F.lit(0))).first()[0])
-    final = final_rows(cls, scd_type=scd_type, sk_offset=sk_offset, business_columns=spec.business_columns).cache()
+    final = final_rows(cls, scd_type=scd_type, sk_offset=sk_offset, business_columns=spec.business_columns)
     final.createOrReplaceTempView(v_final)
     counts = {r["a"]: int(r["n"]) for r in final.groupBy(
         F.when(F.col("_action").isin("NEW", "CHANGED") & (F.col("LH_OPERATION_CHANGE") == "DELETE"), "deleted")
@@ -569,8 +570,6 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
                 WHEN MATCHED THEN UPDATE SET t.status = 'RESOLVED', t.resolved_dts = current_timestamp(),
                   t.resolved_run_id = :run_id, t.resolved_batch_id = :batch_id
             """, args={"o": name, "run_id": run_id, "batch_id": int(batch_id)})
-    out.unpersist()
-    final.unpersist()
     for v in (v_in, v_out, v_good, v_final, v_bad):
         spark.catalog.dropTempView(v)
     return {"rows": n_rows, "inserted": counts.get("inserted", 0), "updated": counts.get("updated", 0),
