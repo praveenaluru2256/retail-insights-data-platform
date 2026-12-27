@@ -56,6 +56,9 @@ Change Data Feed on (`delta.enableChangeDataFeed`), so silver can read only the 
 | 16 | `LH_UPDATED_DTS` | TIMESTAMP | when a MERGE last changed the row |
 | 17 | `LH_DELETED_DTS` | TIMESTAMP | when the source delete was applied (NULL while the key exists) |
 
+Batch ids come from the one `metadata.batch_log` (one number per job run), so stage and bronze runs take turns:
+e.g. stage 10020, bronze 10021, the next stage run 10022. The bronze watermark compares stage batch ids only.
+
 ## Load: `get_increment_bronze` (`src/retail_insights/macros/bronze.py`)
 
 1. **Batches** – stage batches with `LH_BATCH_ID > object_state.watermark` (row `layer = 'BRONZE'`,
