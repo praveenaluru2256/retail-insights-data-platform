@@ -17,9 +17,9 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 
 | Table | Grain | Purpose |
 |---|---|---|
-| `object_config` | one row per source object | what to load, from where, which keys, retries, targets |
+| `object_config` | one row per source object | what to load (system, format, delta column, active) + its last execution (run, layer, status) |
 | `object_state` | one row per source object | stage watermark as epoch seconds (`last_watermark_epoch`) and the delta column it came from (`last_watermark_column`) |
-| `execution_log` | one row per object × layer × file | audit trail with row counts, timings, watermark before/after |
+| `execution_log` | one row per object × layer × file | audit trail: status, start / end, rows inserted / updated / deleted |
 | `execution_error` | one row per error | file validation (rejected file), data quality (failed ERROR rule) and runtime (load exception) errors |
 | `error_notification` | one row per failed task | the alert raised, to whom, and its status (`LOGGED`; the job's on-failure email delivers it) |
 | `batch_log` | one row per run that loaded rows | the 5-digit `LH_BATCH_ID` |
@@ -31,21 +31,30 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 Keys are declared as Unity Catalog `PRIMARY KEY` / `FOREIGN KEY` constraints. They are
 informational (not enforced by Delta); the framework guarantees them.
 
-### object_config – key columns
+### object_config – one row per source object
 
-| Column | Example | Used for |
+| Column | Example | Meaning |
 |---|---|---|
-| `object_name` | `customers` | landing folder, file prefix, logging |
-| `source_format`, `source_options` | `csv`, `{header: true}` | how Bronze reads the file |
-| `landing_subpath` | `raw/retail_pos/customers` | where to look for files |
-| `file_name_regex` | `^customers_(\d{8})\.csv$` | file-level validation (checks 1, 2, 7) |
-| `primary_keys` | `[customer_id]` / `[store_id, product_id]` | MERGE and de-duplication |
-| `watermark_column`, `cdc_op_column`, `cdc_delete_value` | `cdc_ts`, `cdc_op`, `D` | incremental + CDC processing |
-| `bronze_table`, `silver_table`, `gold_table`, `gold_scd_type` | `gold.dim_customer`, `SCD2` | targets per layer |
-| `load_order` | 10 → 40 | dimensions before facts |
-| `max_retries`, `retry_delay_seconds` | 2, 30 | retry policy (30 s, then 60 s) |
-| `notify_on_failure`, `notification_recipients` | true | alerting |
-| `is_active`, `dq_enabled` | true | switches without code changes |
+| `object_id` | `5` | surrogate id (PK) |
+| `object_name` | `customers` | file prefix and stage table name |
+| `source_system` | `SALESFORCE` | system of record → `LH_SOURCE_SYSTEM`, schema `stage_salesforce`, folder `raw/salesforce/` |
+| `source_format` | `csv` | csv / json / parquet |
+| `watermark_column` | `SYSTEMMODIFIEDDATE` | stage delta column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE |
+| `is_active` | `true` | only active objects are processed |
+| `updated_at` | | last change of the row (config or last execution) |
+| `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
+| `run_id` | `354035052200006` | last run that processed the object |
+| `layer` | `STAGE` | last layer that ran: STAGE / BRONZE / SILVER / GOLD |
+| `last_execution_status` | `SUCCESS` | SUCCESS · FAILED (load crashed) · ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) · RELOAD (set by hand: the next run empties the stage table and reloads every archived file) |
+
+Derived in code, not stored: stage table `stage_<lower(source_system)>.<object_name>`, file name
+`<object_name>_<YYYYMMDD>.<source_format>`, columns never loaded (`customers.loyalty_tier`, only in pre-Dec-2026 archives).
+
+### execution_log – one row per object, layer and execution (stage: per file)
+
+`object_id`, `object_name`, `execution_id` (PK), `run_id`, `layer`, `status` (RUNNING / SUCCEEDED / FAILED / SKIPPED),
+`start_ts`, `end_ts`, `rows_inserted`, `rows_updated`, `rows_deleted`. Per-file detail (source file, batch, rows read,
+watermark before / after) is in `dq_results` (reconciliation rules), `object_state` and the stage rows' LH columns.
 
 ## Python modules – `src/retail_insights/framework/`
 
@@ -114,5 +123,5 @@ Databricks Workflows email notifications on task failure (Phase 7).
 ## batch_log (Phase 4.3)
 
 One row per pipeline run: `batch_id` (5 digits, 10001 upward, = `LH_BATCH_ID`), `run_id`, `job_id`,
-`task_key`, `executed_by`, `created_at`. `execution_log.batch_id` links each execution to its batch.
+`task_key`, `executed_by`, `created_at`. `dq_results.batch_id` and `dq_logs.batch_id` link checks to their batch.
 Allocated by `framework.batch.allocate_batch()`; idempotent per run, never reused.

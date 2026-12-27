@@ -44,7 +44,7 @@ Every table notebook does three steps:
    columns dropped) + the 11 LH columns.
 3. **Filter** = `WHERE unix_timestamp(LASTMODIFIEDDATE) > watermark`.
 4. **Insert** = `writeTo(target).append()` under a 5-digit batch id (allocated only when there are new rows).
-5. **Update** = `object_state.last_watermark_epoch` = max `LASTMODIFIEDDATE` loaded; one `execution_log` row
+5. **Update** = `object_state.last_watermark_epoch` = max delta column loaded; one `execution_log` row
    (`rows_read`, `rows_inserted`, `rows_filtered`, `watermark_epoch_before/after`).
 
 Each notebook runs on its own; a run of one table gets its own run id and batch. (A Workflows job can later run
@@ -58,14 +58,14 @@ business columns as delivered. **Every stage column name is UPPER CASE** (LH and
 | # | Column | Type | Value | Example |
 |---|---|---|---|---|
 | 1 | `LH_ROW_ID` | BIGINT | Record sequence 1, 2, 3 … unique within the table; a new batch continues from the current maximum | `1`, `2`, `3` |
-| 2 | `LH_BATCH_ID` | INT | 5-digit batch number, one per pipeline run (10001, 10002, …) from `metadata.batch_log`, which maps it to the run id; also `execution_log.batch_id` | `10001` |
+| 2 | `LH_BATCH_ID` | INT | 5-digit batch number, one per pipeline run (10001, 10002, …) from `metadata.batch_log`, which maps it to the run id; also `dq_results.batch_id` / `dq_logs.batch_id` | `10001` |
 | 3 | `LH_SOURCE_ROW_NUM` | BIGINT | Row number inside the source file (1 = first data row) | `57` |
 | 4 | `LH_SOURCE_SYSTEM` | STRING | System of record (`object_config.source_system`) | `SALESFORCE` |
 | 5 | `LH_SOURCE_FILE_NAME` | STRING | Source feed (object) the row came from | `customers`, `products`, `orders` |
 | 6 | `LH_SRC_CHANGE_DTS` | TIMESTAMP | When the record changed in the source: source `cdc_ts`, else `updated_at` (as a timestamp) | `2026-01-03 14:22:10` |
 | 7 | `LH_DELETE_FLAG` | BOOLEAN | `false`; deletes are handled in a later layer (only older files with `cdc_op = D` set it) | `false` |
 | 8 | `LH_DELIVERY_MODE` | STRING | Delivery mode of the table: always `INCREMENTAL` | `INCREMENTAL` |
-| 9 | `LH_SOURCE_FILE_PATH` | STRING | The delivery's archive path (= `execution_log.source_file`). Also how the load knows which files a table already holds | `archive/salesforce/2026/01/08/customers.csv` |
+| 9 | `LH_SOURCE_FILE_PATH` | STRING | The delivery's archive path (= `dq_results.source_file`). Also how the load knows which files a table already holds | `archive/salesforce/2026/01/08/customers.csv` |
 | 10 | `LH_LOAD_DATE` | DATE | Processing date (`run_date`; the date folder in `archive/`) | `2026-01-08` |
 | 11 | `LH_LOADED_DTS` | TIMESTAMP | Current timestamp when the row was loaded into Stage | `2026-12-21 21:05:00` |
 
@@ -91,7 +91,7 @@ SCD2 `LH_EFFECTIVE_FROM_DTS`, `LH_EFFECTIVE_TO_DTS`, `LH_IS_CURRENT`.
   new records** to load. A run that finds no new files creates no batch id.
 - The new rows are **appended** with that `LH_BATCH_ID`; rows of earlier batches are **never
   replaced**. Stage therefore keeps every batch, and `LH_ROW_ID` keeps counting up across batches.
-- The same number is `execution_log.batch_id`; `batch_log` maps it to the run id.
+- `batch_log` maps the number to the run id.
 - Numbers are never reused and the allocator fails rather than go past 99999.
 - To rebuild a table: empty it (`TRUNCATE TABLE`), copy its archived files back to `raw/` and run its notebook –
   an empty table starts from watermark 0.
@@ -242,7 +242,7 @@ per-table notebook above.)*
 | `LH_SRC_CHANGE_DTS` | first parseable of `change_ts_columns` (`cdc_ts`, then `updated_at`) |
 | `LH_DELETE_FLAG` | `cdc_op = 'D'` (any case), otherwise false |
 | `LH_DELIVERY_MODE` | the table's single mode (`object_config.delivery_mode`) |
-| `LH_SOURCE_FILE_PATH` | the file's `raw/...` path (= `execution_log.source_file`) |
+| `LH_SOURCE_FILE_PATH` | the file's archive path |
 | `LH_LOAD_DATE` | `load_date` folder of the file |
 | `LH_LOADED_DTS` | `current_timestamp()` |
 
@@ -250,9 +250,9 @@ per-table notebook above.)*
    `epoch(LASTMODIFIEDDATE) > object_state.last_watermark_epoch` are kept.
 6. New rows are **appended** under the run's batch id; earlier batches stay. An empty stage
    table (new or rebuilt) is loaded from every valid file. `reload_all` rebuilds explicitly.
-7. One `execution_log` row per file: `rows_read` (file), `rows_inserted` (loaded), `rows_filtered`
-   (at or below the watermark), `rows_deleted` (= rows the source flagged deleted),
-   `watermark_epoch_before` / `watermark_epoch_after`. `object_state.last_watermark_epoch` is set to the new value.
+7. One `execution_log` row per file (status, start / end, `rows_inserted`, `rows_deleted` = rows the source flagged
+   deleted). `object_state.last_watermark_epoch` is set to the new value; the file's rows read / new / in stage are in
+   `dq_results` (`source_to_stage`).
 8. A file that fails after retries stops that object's later files (no out-of-order deliveries);
    other objects carry on and the notebook fails at the end.
 
@@ -275,7 +275,7 @@ Result on the generated data (65 files, 66,241 rows, 43 deletes):
 
 Every stage table is incremental on two levels:
 
-1. **Files** – only files the table has not loaded yet are read (`LH_SOURCE_FILE_PATH`, `execution_log`).
+1. **Files** – only files still waiting in `raw/` are read (loaded files move to `archive/`).
 2. **Rows** – from those files only rows newer than the table's watermark are loaded:
 
 ```sql
@@ -290,7 +290,7 @@ WHERE unix_timestamp(try_cast(<delta column> AS TIMESTAMP)) > <object_state.last
 | Watermark | `object_state.last_watermark_epoch` | epoch **seconds** (UTC) of the max delta column loaded |
 | Watermark column | `object_state.last_watermark_column` | the delta column the epoch came from |
 | Readable copy | `object_state.last_watermark_value` | `timestamp_seconds(last_watermark_epoch)` |
-| Per file | `execution_log.watermark_epoch_before / _after`, `rows_filtered` | filter used, new value, rows skipped |
+| Per file | `dq_results` (`source_to_stage`: source rows newer than the watermark vs stage rows) | rows loaded per file |
 
 Rules:
 
@@ -330,12 +330,37 @@ SELECT c.object_name, c.watermark_column, s.last_watermark_column, s.last_waterm
 FROM retail_insights.metadata.object_config c JOIN retail_insights.metadata.object_state s USING (object_id)
 ORDER BY c.object_id;
 
-SELECT object_name, source_file, batch_id, rows_read, rows_inserted, rows_filtered,
-       watermark_epoch_before, watermark_epoch_after, message
+SELECT object_name, run_id, status, start_ts, end_ts, rows_inserted, rows_deleted
 FROM retail_insights.metadata.execution_log
-WHERE layer = 'STAGE' AND status = 'SUCCEEDED' AND watermark_epoch_after IS NOT NULL
-ORDER BY start_ts DESC;
+WHERE layer = 'STAGE' ORDER BY start_ts DESC;
+
+-- per file: what the source had vs what stage holds
+SELECT object_name, source_file, batch_id, status, expected_value, actual_value
+FROM retail_insights.metadata.dq_results WHERE rule_type = 'source_to_stage' ORDER BY checked_at DESC;
 ```
+
+## Last execution status and RELOAD
+
+After each run the stage notebook writes `object_config.layer = 'STAGE'`, `run_id` and `last_execution_status`:
+
+| Status | Meaning |
+|---|---|
+| `SUCCESS` | loaded (or nothing new) and every ERROR data-quality rule passed |
+| `FAILED` | the load crashed (e.g. a delta-column mismatch, a Spark error) – `execution_error` RUNTIME |
+| `ERROR` | rows loaded, but an ERROR data-quality rule failed or a file was rejected – `execution_error` DATA_QUALITY / FILE_VALIDATION |
+| `RELOAD` | set by hand; the next run reloads the table |
+
+**Reload a stage table**
+
+```sql
+UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'stores';
+```
+
+The next run (job or notebook) empties the stage table (`TRUNCATE`), sets `object_state.last_watermark_epoch = 0`,
+loads every archived file of the object in delivery order (older undated files first, then by the date in the
+name) and then any waiting files, all under the run's batch id. Files stay in `archive/`; `LH_SOURCE_FILE_PATH` is
+the same as before. The status then becomes SUCCESS, FAILED or ERROR. Data-quality rules run on the reloaded rows,
+so known baseline issues (e.g. the deliberate duplicates in customers and orders) end the reload as ERROR.
 
 ## Daily deliveries, archive and recovery (Phase 4.4)
 
@@ -354,7 +379,7 @@ volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves
 3. **Load** – each table notebook loads its file's new rows under a batch id; tables without a new file are
    skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
-   identity (`LH_SOURCE_FILE_PATH`, `execution_log.source_file`). The next `put_delivery_s3` makes the same move in S3.
+   identity (`LH_SOURCE_FILE_PATH`). The next `put_delivery_s3` makes the same move in S3.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
 6. **Failure** – a file that cannot be read is retried (`max_retries`, exponential backoff), then logged
    (`execution_error` WARNING per attempt + CRITICAL, `error_notification`); the file **stays in `raw/`**, the object's

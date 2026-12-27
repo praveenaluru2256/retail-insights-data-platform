@@ -301,7 +301,10 @@ class DQRun:
         return [r for r in self.results if r["status"] == FAILED]
 
     def finish(self, run_error: BaseException | None = None) -> None:
-        """End of the stage notebook: log what failed, then fail the task.
+        """End of the stage notebook: record the status, log what failed, then fail the task.
+
+        object_config      last_execution_status = SUCCESS | FAILED (the load crashed) | ERROR (loaded, but an ERROR
+                           rule failed or a file was rejected), layer = STAGE, run_id
 
         execution_error    one row per problem: the load error (RUNTIME, unless the load already logged it with its
                            execution_id), the rejected file (FILE_VALIDATION) and each failed ERROR rule (DATA_QUALITY)
@@ -311,6 +314,14 @@ class DQRun:
         from retail_insights.framework.errors import ErrorType, Severity, log_error
         from retail_insights.framework.execution import Layer
         from retail_insights.framework.notifications import Channel, notify
+        from retail_insights.macros import set_last_execution
+
+        status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
+        try:                                    # object_config.layer / run_id / last_execution_status
+            set_last_execution(self.spark, self.cfg, self.object_name, layer=Layer.STAGE, run_id=self.ctx.run_id,
+                               status=status)
+        except Exception as e:  # noqa: BLE001 - never hide the real outcome behind a status-update error
+            print(f"object_config status not updated: {type(e).__name__}: {e}")
 
         common = dict(object_id=self.object_id, object_name=self.object_name, layer=Layer.STAGE)
         lines: list[str] = []

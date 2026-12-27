@@ -75,7 +75,7 @@ USING (
     -- RECONCILIATION
     ('inventory.source_to_stage', 'RECONCILIATION', 'source_to_stage', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: source rows newer than the watermark = rows in stage for the file = rows loaded'),
     ('inventory.stage_to_source', 'RECONCILIATION', 'stage_to_source', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'per file: the archived file exists, has the rows read, and every stage row points to a file row'),
-    ('inventory.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = execution_log.rows_inserted, totals match'),
+    ('inventory.total_records', 'RECONCILIATION', 'total_records', NULL, NULL, NULL, NULL, NULL, NULL, 'ERROR', 'whole table: stage rows per batch and file = source rows recorded by source_to_stage in dq_results, totals match'),
     ('inventory.sum_match.QUANTITY_ON_HAND', 'RECONCILIATION', 'sum_match', 'QUANTITY_ON_HAND', NULL, NULL, NULL, NULL, 0.01, 'ERROR', 'SUM(QUANTITY_ON_HAND) of the new source rows = SUM(QUANTITY_ON_HAND) in stage for the file')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
 ) AS s
