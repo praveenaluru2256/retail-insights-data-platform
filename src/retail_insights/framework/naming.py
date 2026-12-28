@@ -2,9 +2,11 @@
 
 Every metadata table (retail_insights.metadata.*) has UPPER CASE column names, and stores names and codes in
 UPPER CASE: object names (PAYMENTS), table names (RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS), rule ids and rule types
-(PAYMENTS.NOT_NULL.PAYMENT_ID, NOT_NULL), task keys, error codes, layers, statuses and severities.
-Kept as they are: file paths (S3 and the volume are case-sensitive), emails, messages, record payloads, SQL
-expressions and accepted values (they are compared with the data).
+(PAYMENTS.NOT_NULL.PAYMENT_ID, NOT_NULL), task keys, error codes, layers, statuses and severities, and also file
+paths (RAW/ADYEN), emails, messages, descriptions, reasons and samples.
+Kept as they are: dq_rules EXPRESSION and ACCEPTED_VALUES (compared with the data and with file names) and
+silver_quarantine RECORD (exact copy of the rejected row). Paths are read back in lower case (S3 and the volume
+are case-sensitive).
 
 Inside the code, object names and table names stay lower case (they name notebooks, files and folders):
     up()          a value written to metadata or compared with it
