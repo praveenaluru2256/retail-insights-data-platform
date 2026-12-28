@@ -16,6 +16,7 @@ from .naming import lower_keys, up
 from .config import FrameworkConfig
 from .execution import Layer
 from .retry import with_conflict_retry
+from .run_context import processing_date
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -64,7 +65,10 @@ def mark_success(
     watermark (epoch milliseconds) is SET as given, and delta_column to the column it came from. The load computes it
     from the table it is filling (0 for an empty or reloaded table, then the max delta column loaded), so the state
     always matches what the table holds. watermark None leaves it unchanged.
+    load_date: STAGE passes the processing date of the delivery (its archive folder); the other layers pass None and
+    get today's date in the platform time zone, so last_load_date is filled in every layer.
     """
+    load_date = load_date or processing_date(None, cfg.timezone)
     with_conflict_retry(lambda: spark.sql(
         f"""
         MERGE INTO {cfg.table('object_state')} AS t

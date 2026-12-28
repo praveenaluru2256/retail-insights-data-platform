@@ -19,7 +19,7 @@ The stage load itself is in retail_insights.macros (get_increment_stage and help
 
 from .batch import Batch, allocate_batch, next_batch_id
 from .config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectConfig, load_object_configs
-from .errors import ErrorType, Severity, log_error
+from .errors import ErrorType, Severity, error_trace, log_error
 from .execution import ExecutionLogger, Layer, Status
 from .landing import dated_rel_path
 from .notifications import notify
@@ -33,7 +33,7 @@ from .state import get_state, mark_failure, mark_success
 __all__ = [
     "Batch", "allocate_batch", "next_batch_id",
     "LAST_EXECUTION_STATUSES", "FrameworkConfig", "ObjectConfig", "load_object_configs",
-    "ErrorType", "Severity", "log_error",
+    "ErrorType", "Severity", "error_trace", "log_error",
     "ExecutionLogger", "Layer", "Status",
     "dated_rel_path",
     "notify",
