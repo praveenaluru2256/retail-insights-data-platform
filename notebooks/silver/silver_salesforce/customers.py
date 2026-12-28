@@ -16,7 +16,7 @@
 # MAGIC | 6. Watermark | after each commit: `object_state` (SILVER) watermark = that bronze commit version — **self-healing**: a failure resumes from that commit; a commit read twice changes nothing (same `LH_ROW_HASH` → no new row) |
 # MAGIC | 7. Checks | `tests/validation/silver_checks.py` → `metadata.dq_results` / `dq_logs` |
 # MAGIC
-# MAGIC Rebuild: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'customers' AND layer = 'SILVER'`.
+# MAGIC Rebuild: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'CUSTOMERS' AND layer = 'SILVER'`.
 # MAGIC The table is created once by running `sql/silver/silver_salesforce/customers.sql` in the SQL Editor (change it together with the `SPEC`).
 
 # COMMAND ----------
@@ -129,4 +129,4 @@ display(spark.sql(f"""
     FROM {SILVER_TABLE} GROUP BY ALL ORDER BY ALL"""))
 display(spark.sql(f"""
     SELECT status, count(*) AS rows, max(attempts) AS max_attempts, min(reasons) AS example_reason
-    FROM {cfg.table("silver_quarantine")} WHERE object_name = '{OBJECT_NAME}' GROUP BY ALL"""))
+    FROM {cfg.table("silver_quarantine")} WHERE OBJECT_NAME = '{OBJECT_NAME.upper()}' GROUP BY ALL"""))

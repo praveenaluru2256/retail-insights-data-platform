@@ -161,7 +161,7 @@ FROM retail_insights.metadata.silver_quarantine ORDER BY object_name, status;
 ```
 
 **Rebuild a table:** `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD'
-WHERE object_name = '<table>' AND layer = 'SILVER'` – the next run empties it, clears its quarantine and reloads.
+WHERE object_name = '<TABLE>' AND layer = 'SILVER'` – the next run empties it, clears its quarantine and reloads.
 
 ## Data quality (`tests/validation/silver_checks.py`)
 

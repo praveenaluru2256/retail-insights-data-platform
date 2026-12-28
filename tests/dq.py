@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Callable
 
+from retail_insights.framework.naming import upper_names
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
 
@@ -68,8 +70,14 @@ class Rule:
 
     @classmethod
     def from_row(cls, row: dict) -> "Rule":
+        """From a dq_rules row (UPPER CASE columns and codes); the checks use lower case rule types."""
+        row = {k.lower(): v for k, v in row.items()}
         names = cls.__dataclass_fields__
         values = {k: row.get(k) for k in names}
+        if values.get("rule_type"):
+            values["rule_type"] = values["rule_type"].lower()
+        if values.get("rule_group"):
+            values["rule_group"] = values["rule_group"].upper()
         if values["accepted_values"] is not None:
             values["accepted_values"] = tuple(values["accepted_values"])
         return cls(**values)
@@ -101,9 +109,9 @@ def sample_text(values) -> str | None:
 
 def load_rules(spark: "SparkSession", rules_table: str, object_name: str, target_table: str | None = None) -> list[Rule]:
     """Active rules of one object; with target_table only that table's rules (stage and bronze share object_name)."""
-    df = spark.table(rules_table).where(f"object_name = '{object_name}' AND is_active")
+    df = spark.table(rules_table).where(f"upper(OBJECT_NAME) = '{object_name.upper()}' AND IS_ACTIVE")
     if target_table:
-        df = df.where(f"target_table = '{target_table}'")
+        df = df.where(f"upper(TARGET_TABLE) = '{target_table.upper()}'")
     rows = df.collect()
     return sorted((Rule.from_row(r.asDict()) for r in rows), key=lambda r: r.rule_id)
 
@@ -159,7 +167,7 @@ class DQRun:
 
     # ------------------------------------------------------------------ helpers
     def rules_of(self, group: str) -> list[Rule]:
-        return [r for r in self.rules if r.rule_group == group]
+        return [r for r in self.rules if (r.rule_group or "").upper() == group.upper()]
 
     def record(self, rule: Rule, outcome: Outcome, *, source_file: str | None = None,
                batch_id: int | None = None) -> Outcome:
@@ -253,7 +261,9 @@ class DQRun:
             ("failed_sample", s), ("source_file", s), ("message", s), ("task_key", s), ("checked_at", ts)]])
         rows = [{**r, "batch_id": r["batch_id"] if r["batch_id"] is None else int(r["batch_id"])}
                 for r in self.results]
-        return self.spark.createDataFrame(rows, schema)
+        return upper_names(self.spark.createDataFrame(rows, schema),          # dq_results: UPPER CASE metadata
+                           "rule_id", "object_name", "target_table", "rule_group", "rule_type", "column_name",
+                           "severity", "status", "task_key")
 
     def save(self, run_error: BaseException | None = None) -> None:
         """Write the results (dq_results) and one summary row for this table and run (dq_logs).
@@ -295,7 +305,8 @@ class DQRun:
                "failed_warn": n[FAILED] - err, "skipped": n[SKIPPED], "dq_status": self.dq_status(),
                "message": message, "task_key": getattr(self.ctx, "task_key", None), "started_at": self.started_at,
                "ended_at": datetime.now(timezone.utc).replace(tzinfo=None)}
-        return self.spark.createDataFrame([row], schema)
+        return upper_names(self.spark.createDataFrame([row], schema),        # dq_logs: UPPER CASE metadata
+                           "object_name", "target_table", "delta_column", "dq_status", "task_key")
 
     def summary(self) -> str:
         n = {k: sum(1 for r in self.results if r["status"] == k) for k in (PASSED, FAILED, SKIPPED)}

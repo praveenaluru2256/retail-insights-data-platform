@@ -349,14 +349,14 @@ with the other: rows could be skipped. When `object_config.delta_column` no long
 ```sql
 -- 1. choose the new delta column (also change it in sql/metadata/02_seed_object_config.sql)
 UPDATE retail_insights.metadata.object_config SET delta_column = 'SYSTEMMODIFIEDDATE', updated_at = current_timestamp()
-WHERE object_name = 'customers';
+WHERE object_name = 'CUSTOMERS';
 -- 2. take the watermark from that column, from what the stage table already holds
 UPDATE retail_insights.metadata.object_state s
 SET delta_column     = 'SYSTEMMODIFIEDDATE',
     watermark        = (SELECT max(unix_millis(try_cast(SYSTEMMODIFIEDDATE AS TIMESTAMP)))
                              FROM retail_insights.stage_salesforce.customers)
 WHERE s.layer = 'STAGE'
-  AND s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'customers');
+  AND s.object_id = (SELECT object_id FROM retail_insights.metadata.object_config WHERE object_name = 'CUSTOMERS');
 -- 3. re-run the table's task (Repair run)
 ```
 
@@ -392,7 +392,7 @@ After each run the stage notebook writes `last_run_id` and `last_execution_statu
 **Reload a stage table**
 
 ```sql
-UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'stores';
+UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'STORES';
 ```
 
 The next run (job or notebook) empties the stage table (`TRUNCATE`), sets `object_state.watermark = 0`,

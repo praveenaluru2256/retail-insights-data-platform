@@ -44,7 +44,7 @@ erDiagram
     }
 ```
 
-| Layer row | `delta_column` | Watermark means |
+| Layer row | `DELTA_COLUMN` | Watermark means |
 |---|---|---|
 | STAGE | `SYSTEMMODIFIEDDATE` / `LASTMODIFIEDDATE` | epoch ms of the newest source change loaded |
 | BRONZE | `LH_LOADED_DTS` | epoch ms of the stage load time of the last stage batch merged |
@@ -56,6 +56,26 @@ erDiagram
 A metadata-driven framework: **one set of reusable PySpark functions processes every table**,
 driven by rows in `retail_insights.metadata`. Adding a new source object means inserting a row
 in `object_config`, not writing a new pipeline.
+
+
+## UPPER CASE metadata
+
+Every table in `retail_insights.metadata` has **UPPER CASE column names** (`OBJECT_NAME`, `WATERMARK`, `RULE_ID`, ...)
+and stores **names and codes in UPPER CASE**: object names (`PAYMENTS`), table names
+(`RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS`), rule ids and types (`PAYMENTS.NOT_NULL.PAYMENT_ID`, `NOT_NULL`), task keys,
+error codes, layers, statuses and severities.
+
+Kept as they are, because they are case-sensitive or free text: file paths (`raw/adyen`, archive paths, S3 keys),
+emails, messages, record payloads and keys, SQL expressions and accepted values of the data-quality rules.
+
+The code keeps lower case names for notebooks, files and tables and converts at the metadata boundary
+(`src/retail_insights/framework/naming.py`: `up()` on write and lookup, `lower_keys()` on read, `upper_names()` for
+DataFrames appended to a metadata table). Lookups compare `upper(...)`, so a query by hand works with
+`WHERE OBJECT_NAME = 'PAYMENTS'`.
+
+An existing workspace is upgraded once with `sql/metadata/upgrade/2026_12_28_upper_case_1_backup.sql`, then
+`01_create_metadata_tables.sql`, then `upgrade/2026_12_28_upper_case_2_restore.sql` (row counts checked, backups
+dropped at the end). A new workspace only runs `01` and `02`.
 
 ## Tables
 
@@ -71,7 +91,7 @@ batch_log: one 5-digit batch per run      delivery_log: one row per simulated de
 | Table | Grain | Purpose |
 |---|---|---|
 | `object_config` | one row per source object | what to load (system, format, delta column, active) + its last execution (run, layer, status) |
-| `object_state` | one row per source object | stage watermark in epoch milliseconds (`watermark`), the delta column it came from (`delta_column`), and load progress |
+| `object_state` | one row per source object | stage watermark in epoch milliseconds (`WATERMARK`), the delta column it came from (`DELTA_COLUMN`), and load progress |
 | `execution_log` | one row per object × layer × file | audit trail: status, start / end, rows inserted / updated / deleted |
 | `execution_error` | one row per error | file validation (rejected file), data quality (failed ERROR rule) and runtime (load exception) errors |
 | `error_notification` | one row per failed task | the alert raised, to whom, and its status (`LOGGED`; the job's on-failure email delivers it) |
@@ -97,21 +117,21 @@ conflict up to 4 times with backoff (`framework/retry.py`). If the status still 
 
 | Column | Example (STAGE / BRONZE) | Meaning |
 |---|---|---|
-| `object_id` | `5` | surrogate id of the object, the same in every layer (PK with `layer`) |
-| `object_name` | `customers` | file prefix and table name |
-| `layer` | `STAGE` / `BRONZE` | layer this row configures: STAGE / BRONZE / SILVER / GOLD (gold tables have object_id 101+) |
-| `source_system` | `SALESFORCE` | system of record → `LH_SOURCE_SYSTEM`, schemas `stage_salesforce` / `bronze_salesforce`, folder `raw/salesforce/` |
-| `source_format` | `csv` / `delta` | what the layer reads: csv / json / parquet files (STAGE), a delta table (BRONZE) |
-| `source_location` | `raw/salesforce` / `retail_insights.stage_salesforce.customers` | where the layer reads from: landing folder (STAGE), stage table (BRONZE) |
-| `target_table` | `retail_insights.stage_salesforce.customers` / `retail_insights.bronze_salesforce.customers` | table the layer writes |
-| `business_key` | `CUSTOMER_ID` | key column(s), comma-separated (inventory: `STORE_ID,PRODUCT_ID`) – MERGE key |
-| `scd_type` | `2` | SILVER and GOLD dimensions: 2 = history (new version per change), 1 = latest value; NULL otherwise |
-| `delta_column` | `SYSTEMMODIFIEDDATE` / `LH_BATCH_ID` | column compared with `object_state.watermark`: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = stage `LH_LOADED_DTS` (epoch ms), SILVER = `_commit_version` (bronze Delta commit version, Change Data Feed), GOLD = silver `LH_BATCH_ID` |
-| `is_active` | `true` | only active rows are processed |
-| `updated_at` | | last change of the row (config or last execution) |
-| `delivery_mode` | `INCREMENTAL` | baseline first, then changes |
-| `last_run_id` | `354035052200006` | job run id of the last execution of this layer |
-| `last_execution_status` | `SUCCESS` | outcome of the last execution of this layer: SUCCESS · FAILED (load crashed) · ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) · RELOAD (set by hand: the next run of this layer rebuilds its table – STAGE reloads every archived file, BRONZE merges every stage row again) |
+| `OBJECT_ID` | `5` | surrogate id of the object, the same in every layer (PK with `LAYER`) |
+| `OBJECT_NAME` | `CUSTOMERS` | object name in UPPER CASE (the code uses it in lower case as file prefix and table name) |
+| `LAYER` | `STAGE` / `BRONZE` | layer this row configures: STAGE / BRONZE / SILVER / GOLD (gold tables have object_id 101+) |
+| `SOURCE_SYSTEM` | `SALESFORCE` | system of record → `LH_SOURCE_SYSTEM`, schemas `stage_salesforce` / `bronze_salesforce`, folder `raw/salesforce/` |
+| `SOURCE_FORMAT` | `CSV` / `DELTA` | what the layer reads: csv / json / parquet files (STAGE), a delta table (BRONZE) |
+| `SOURCE_LOCATION` | `raw/salesforce` / `RETAIL_INSIGHTS.STAGE_SALESFORCE.CUSTOMERS` | where the layer reads from: landing folder (STAGE), stage table (BRONZE) |
+| `TARGET_TABLE` | `RETAIL_INSIGHTS.STAGE_SALESFORCE.CUSTOMERS` / `RETAIL_INSIGHTS.BRONZE_SALESFORCE.CUSTOMERS` | table the layer writes |
+| `BUSINESS_KEY` | `CUSTOMER_ID` | key column(s), comma-separated (inventory: `STORE_ID,PRODUCT_ID`) – MERGE key |
+| `SCD_TYPE` | `2` | SILVER and GOLD dimensions: 2 = history (new version per change), 1 = latest value; NULL otherwise |
+| `DELTA_COLUMN` | `SYSTEMMODIFIEDDATE` / `LH_LOADED_DTS` | column compared with `object_state.WATERMARK`: STAGE = SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE (epoch ms), BRONZE = stage `LH_LOADED_DTS` (epoch ms), SILVER = `_commit_version` (bronze Delta commit version, Change Data Feed), GOLD = silver `LH_BATCH_ID` |
+| `IS_ACTIVE` | `true` | only active rows are processed |
+| `UPDATED_AT` | | last change of the row (config or last execution) |
+| `DELIVERY_MODE` | `INCREMENTAL` | baseline first, then changes |
+| `LAST_RUN_ID` | `354035052200006` | job run id of the last execution of this layer |
+| `LAST_EXECUTION_STATUS` | `SUCCESS` | outcome of the last execution of this layer: SUCCESS · FAILED (load crashed) · ERROR (loaded, but a data-quality ERROR rule or a rejected file failed it) · RELOAD (set by hand: the next run of this layer rebuilds its table – STAGE reloads every archived file, BRONZE merges every stage row again) |
 
 Each layer has its own row, so its status and RELOAD never collide with another layer's.
 Derived in code, not stored: file name `<object_name>_<YYYYMMDD>.<source_format>`, columns never loaded
@@ -121,23 +141,23 @@ Derived in code, not stored: file name `<object_name>_<YYYYMMDD>.<source_format>
 
 | Column | Example | Meaning |
 |---|---|---|
-| `object_id` | `5` | FK to object_config (`object_id`, `layer`); PK with `layer` |
-| `object_name` | `customers` | same as object_config, for readability |
-| `layer` | `STAGE` | layer the watermark belongs to: STAGE, BRONZE, SILVER, GOLD |
-| `delta_column` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column, BRONZE: `LH_LOADED_DTS`) – a load stops if `object_config.delta_column` no longer matches |
-| `watermark` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC) – read it with `timestamp_millis(watermark)`; BRONZE: epoch **milliseconds** of the stage `LH_LOADED_DTS` of the last stage batch merged (e.g. `1798471200123`, read it with `timestamp_millis(watermark)`); SILVER: the last bronze commit version read from its Change Data Feed (e.g. `14`). The next load reads only rows above it (0 = everything) |
-| `last_load_date` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
-| `last_loaded_run_id` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
-| `last_success_at` | | when the last successful load finished |
-| `consecutive_failures` | `0` | failed loads in a row since the last success |
-| `updated_at` | | last change of the row |
+| `OBJECT_ID` | `5` | FK to object_config (`OBJECT_ID`, `LAYER`); PK with `LAYER` |
+| `OBJECT_NAME` | `customers` | same as object_config, for readability |
+| `LAYER` | `STAGE` | layer the watermark belongs to: STAGE, BRONZE, SILVER, GOLD |
+| `DELTA_COLUMN` | `SYSTEMMODIFIEDDATE` | column the watermark was taken from (STAGE: the source delta column, BRONZE: `LH_LOADED_DTS`) – a load stops if `object_config.DELTA_COLUMN` no longer matches |
+| `WATERMARK` | `1769035764000` | STAGE: highest delta column value loaded, epoch **milliseconds** (UTC) – read it with `timestamp_millis(watermark)`; BRONZE: epoch **milliseconds** of the stage `LH_LOADED_DTS` of the last stage batch merged (e.g. `1798471200123`, read it with `timestamp_millis(watermark)`); SILVER: the last bronze commit version read from its Change Data Feed (e.g. `14`). The next load reads only rows above it (0 = everything) |
+| `LAST_LOAD_DATE` | `2026-12-27` | processing date of the last delivery loaded (its archive folder) |
+| `LAST_LOADED_RUN_ID` | `326494905325307` | job run of the last successful load (runs with no new files leave it as is) |
+| `LAST_SUCCESS_AT` | | when the last successful load finished |
+| `CONSECUTIVE_FAILURES` | `0` | failed loads in a row since the last success |
+| `UPDATED_AT` | | last change of the row |
 
-The outcome of the last run is not repeated here: it is `object_config.last_execution_status`.
+The outcome of the last run is not repeated here: it is `object_config.LAST_EXECUTION_STATUS`.
 
 ### execution_log – one row per object, layer and execution (stage: per file)
 
-`object_id`, `object_name`, `execution_id` (PK), `run_id`, `layer`, `status` (RUNNING / SUCCEEDED / FAILED / SKIPPED),
-`start_ts`, `end_ts`, `rows_inserted`, `rows_updated`, `rows_deleted`. Per-file detail (source file, batch, rows read,
+`OBJECT_ID`, `OBJECT_NAME`, `EXECUTION_ID` (PK), `RUN_ID`, `LAYER`, `STATUS` (RUNNING / SUCCEEDED / FAILED / SKIPPED),
+`START_TS`, `END_TS`, `ROWS_INSERTED`, `ROWS_UPDATED`, `ROWS_DELETED`. Per-file detail (source file, batch, rows read,
 watermark before / after) is in `dq_results` (reconciliation rules), `object_state` and the stage rows' LH columns.
 
 ## Python modules – `src/retail_insights/framework/`
@@ -172,7 +192,7 @@ then data-quality checks ─► object_config.last_execution_status = SUCCESS | 
 
 - The watermark moves only after a load **succeeds**, so a failed file is loaded by the next run (Repair run).
 - Tasks have no retries (`max_retries: 0`): a retry would find the file archived and hide a failure.
-- `consecutive_failures` shows objects that keep failing; it resets to 0 on the next success.
+- `CONSECUTIVE_FAILURES` shows objects that keep failing; it resets to 0 on the next success.
 - `object_config.last_execution_status = 'RELOAD'` (set by hand) rebuilds a stage table from its archived files.
 
 ## Notifications
@@ -188,14 +208,14 @@ Databricks Workflows email notifications on task failure (Phase 7).
 
 ## batch_log (Phase 4.3)
 
-One row per pipeline run: `batch_id` (5 digits, 10001 upward, = `LH_BATCH_ID`), `run_id`, `job_id`,
-`task_key`, `executed_by`, `created_at`. `dq_results.batch_id` and `dq_logs.batch_id` link checks to their batch.
+One row per pipeline run: `BATCH_ID` (5 digits, 10001 upward, = `LH_BATCH_ID`), `RUN_ID`, `JOB_ID`,
+`TASK_KEY`, `EXECUTED_BY`, `CREATED_AT`. `dq_results.BATCH_ID` and `dq_logs.BATCH_ID` link checks to their batch.
 Allocated by `framework.batch.allocate_batch()`; idempotent per run, never reused.
 
 ### silver_quarantine – silver rows waiting to load (self-healing)
 
-One open entry per object and key: `quarantine_id`, `object_name`, `target_table`, `business_key`, `LH_KEY_HASH`,
-`bronze_batch_id`, `bronze_row_id`, `reasons` (e.g. `missing parent: orders.ORDER_ID = O0123`), `record` (the bronze
-row as JSON), `status` (OPEN → RESOLVED, or EXHAUSTED after 3 tries – still retried), `attempts`, `first_seen_dts`,
-`last_attempt_dts`, `resolved_dts`, `last_run_id`, `resolved_run_id`, `resolved_batch_id`. Every silver run retries
+One open entry per object and key: `QUARANTINE_ID`, `OBJECT_NAME`, `TARGET_TABLE`, `BUSINESS_KEY`, `LH_KEY_HASH`,
+`BRONZE_BATCH_ID`, `BRONZE_ROW_ID`, `REASONS` (e.g. `missing parent: orders.ORDER_ID = O0123`), `RECORD` (the bronze
+row as JSON), `STATUS` (OPEN → RESOLVED, or EXHAUSTED after 3 tries – still retried), `ATTEMPTS`, `FIRST_SEEN_DTS`,
+`LAST_ATTEMPT_DTS`, `RESOLVED_DTS`, `LAST_RUN_ID`, `RESOLVED_RUN_ID`, `RESOLVED_BATCH_ID`. Every silver run retries
 the entries that are not RESOLVED before it loads the new bronze commits (Change Data Feed). See [silver-layer.md](silver-layer.md).
