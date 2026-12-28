@@ -2,6 +2,7 @@
 # No secrets here. Secrets come from environment variables or Databricks secret scopes.
 
 environment: dev
+timezone: America/Chicago   # processing dates: archive/<system>/YYYY/MM/DD folders and LH_LOAD_DATE (job times are UTC)
 
 databricks:
   catalog: retail_insights
