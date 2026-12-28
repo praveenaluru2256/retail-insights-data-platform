@@ -36,6 +36,7 @@ from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext, processing_date
 from ..framework.stage import LH_STAGE_COLUMNS, stage_business_columns, table_delivery_mode
 from ..framework.stage_load import add_lh_columns, epoch_millis
+from ..framework.naming import up
 from ..framework.state import get_state, mark_failure, mark_success
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -219,9 +220,9 @@ def set_last_execution(spark: "SparkSession", cfg: FrameworkConfig, object_name:
         f"""
         UPDATE {cfg.table('object_config')}
         SET last_run_id = :run_id, last_execution_status = :status, updated_at = current_timestamp()
-        WHERE object_name = :object_name AND layer = :layer
+        WHERE upper(object_name) = :object_name AND upper(layer) = :layer
         """,
-        args={"layer": layer.upper(), "run_id": str(run_id), "status": status, "object_name": object_name},
+        args={"layer": layer.upper(), "run_id": str(run_id), "status": status, "object_name": up(object_name)},
     ), what=f"object_config status of {object_name} ({layer.upper()})")
 
 

@@ -45,6 +45,14 @@ clustering and table properties (Change Data Feed on bronze and silver), then it
 Running the files in this order in an empty workspace builds everything end to end - no extra `ALTER` scripts - and
 running them again changes nothing (no duplicate tables, config rows or rules).
 
+**Upgrading an existing workspace to UPPER CASE metadata (once):** pause the job schedules, then run in the SQL
+Editor `sql/metadata/upgrade/2026_12_28_upper_case_1_backup.sql` (backs up and drops the 11 metadata tables),
+`sql/metadata/01_create_metadata_tables.sql` (creates them again with UPPER CASE columns),
+`sql/metadata/upgrade/2026_12_28_upper_case_2_restore.sql` (copies the rows back in UPPER CASE and shows the row
+counts) and `sql/metadata/02_seed_object_config.sql`. Re-running the table scripts is not needed (the restore already
+upper-cases their rules; their MERGE writes UPPER CASE from now on). Drop the `bak_*` backups (last block of the restore script) once all
+counts match. See [metadata-framework.md](metadata-framework.md#upper-case-metadata).
+
 **Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
 `sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
 **Changing a table:** edit its DDL script and run the matching `ALTER TABLE` yourself. A stage notebook stops with a

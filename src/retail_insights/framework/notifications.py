@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig
 from .run_context import RunContext
+from .naming import up
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -50,7 +51,7 @@ def notify(
         """,
         args={
             "notification_id": notification_id, "run_id": ctx.run_id, "execution_id": execution_id,
-            "object_id": object_id, "channel": channel, "severity": severity,
+            "object_id": object_id, "channel": up(channel), "severity": up(severity),
             "recipients": _json_list(recipients or []), "subject": subject[:500],
             "message": message[:4000],
         },

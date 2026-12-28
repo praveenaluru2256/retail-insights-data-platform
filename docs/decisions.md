@@ -57,6 +57,29 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-041 – UPPER CASE metadata: column names and stored names / codes
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
+
+**Context.** The metadata tables mixed lower case column names with UPPER CASE codes (`layer = STAGE`) and lower
+case names (`object_name = payments`, `rule_type = not_null`).
+
+**Decision.**
+- Every column of the 11 metadata tables is UPPER CASE (`sql/metadata/01_create_metadata_tables.sql`).
+- Names and codes are stored UPPER CASE: object and table names, rule ids / groups / types, column names, task
+  keys, error types and codes, layers, statuses, severities, delta columns (`_COMMIT_VERSION`).
+- Kept as they are: file paths (S3 and the volume are case-sensitive), emails, messages, record payloads and keys,
+  SQL expressions and accepted values (compared with the data).
+- The code converts at the boundary (`framework/naming.py`): `up()` on every write and lookup (lookups compare
+  `upper(...)`), `lower_keys()` on rows read back, `upper_names()` for DataFrames appended to dq_results /
+  dq_logs. Inside the code, object and table names stay lower case (notebooks, files, folders).
+- Existing workspaces: one-time upgrade scripts in `sql/metadata/upgrade/` (back up, recreate with `01`,
+  copy back in UPPER CASE, compare row counts, drop the backups).
+
+**Why.** One consistent case for everything a person reads or queries in metadata; Spark resolves column names
+case-insensitively, so SQL keeps working either way.
+
+---
+
 ## ADR-040 – Bronze watermark in epoch milliseconds (stage `LH_LOADED_DTS`)
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted (replaces the bronze watermark part of ADR-035)
 

@@ -16,7 +16,7 @@
 # MAGIC | 5. Data quality | not_null, unique, accepted_values, relationships, row and table rules on the rows loaded, total records |
 # MAGIC | 6. Status | `object_config` (STAGE row): `last_run_id`, `last_execution_status` = SUCCESS / FAILED (load crashed) / ERROR (data quality or rejected file) |
 # MAGIC
-# MAGIC **Reload a table:** `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = '<table>'` – the next run empties the stage table, sets the watermark to 0 and loads every archived file again.
+# MAGIC **Reload a table:** `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = '<TABLE>'` – the next run empties the stage table, sets the watermark to 0 and loads every archived file again.
 # MAGIC
 # MAGIC Rules: `metadata.dq_rules` (MERGE at the end of the DDL script) · results: `metadata.dq_results` · summary: `metadata.dq_logs` · failures: `metadata.execution_error` + `metadata.error_notification`. An ERROR rule that fails fails this task after the results are saved; WARN is logged only.
 # MAGIC

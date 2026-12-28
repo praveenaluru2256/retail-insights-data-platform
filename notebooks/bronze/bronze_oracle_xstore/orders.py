@@ -15,7 +15,7 @@
 # MAGIC | 5. Checks | `tests/validation/bronze_checks.py`: key filled and unique, `LH_ROW_ID` unique, key hash, flags agree, bronze = latest stage version of every key, soft deletes = stage → `metadata.dq_results` / `dq_logs` |
 # MAGIC | 6. Status | `object_config` (BRONZE row): `last_run_id`, `last_execution_status` = SUCCESS / FAILED / ERROR |
 # MAGIC
-# MAGIC Rebuild bronze from stage: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'orders' AND layer = 'BRONZE'`.
+# MAGIC Rebuild bronze from stage: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'ORDERS' AND layer = 'BRONZE'`.
 # MAGIC The table is created once by running `sql/bronze/bronze_oracle_xstore/orders.sql` in the SQL Editor.
 
 # COMMAND ----------
