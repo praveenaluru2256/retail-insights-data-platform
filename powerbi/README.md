@@ -1,4 +1,6 @@
-# Power BI report
+# 📊 Power BI report
+
+> Design: [semantic model](../docs/semantic-model.md) · [report pages](../docs/power-bi-reports.md)
 
 `retail-insights.pbix` is the Power BI Desktop report on top of the gold layer
 (`retail_insights` catalog in Databricks, Import mode).

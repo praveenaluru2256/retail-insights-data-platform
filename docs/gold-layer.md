@@ -1,4 +1,38 @@
-# Gold layer
+# 🟡 Gold layer
+
+> **Purpose:** the star schema Power BI reads – 6 dimensions, 4 facts, 8 KPI views – loaded incrementally from silver
+> with point-in-time dimension keys. Previous: [silver](silver-layer.md) · Next: [semantic model](semantic-model.md)
+
+```mermaid
+flowchart LR
+    S[("⚪ silver tables")] -- "LH_BATCH_ID &gt; watermark" --> BS["BUILD_SQL<br/>per notebook"]
+    BS --> DIM["6 dim_*<br/>SCD2 versions keep silver LH_SK<br/>unknown member -1"]
+    BS --> FCT["4 fact_*<br/>point-in-time join:<br/>event time in [EFFECTIVE_FROM, EFFECTIVE_TO)"]
+    DIM --> FCT
+    DIM & FCT --> VW["8 vw_* KPI views"]
+    DIM & FCT --> PBI["📊 Power BI<br/>semantic model"]
+    classDef bi fill:#FFDEEB,stroke:#D6336C,color:#1b1b1b
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    class S silver
+    class BS,DIM,FCT,VW gold
+    class PBI bi
+```
+
+| At a glance | |
+|---|---|
+| Schema | `retail_insights.gold` |
+| Load | MERGE on the key with `LH_ROW_HASH` change detection; facts linked to `-1` rebuilt every run until the dimension arrives |
+| Watermark | highest silver `LH_BATCH_ID` read – `object_state` layer GOLD |
+| Function | `get_increment_gold` (`src/retail_insights/macros/gold.py`) |
+| Job | `gold_load` 09:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+
+---
 
 Gold is the **star schema for Power BI**: dimensions and facts as Delta tables in `retail_insights.gold`, loaded
 incrementally from silver, and KPI views on top.

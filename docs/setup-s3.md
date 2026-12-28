@@ -1,7 +1,7 @@
-# S3 Setup (AWS Console)
+# ☁️ S3 setup (AWS Console)
 
-How the project bucket was created. Everything is done in the AWS console. No CLI,
-access keys or other AWS services are used.
+How the project bucket was created, all in the AWS console (no CLI). The only other AWS piece is an IAM user limited to
+this bucket, whose access key lives in the Databricks secret scope `aws` – see [s3-volume-sync.md](s3-volume-sync.md).
 
 | Item | Value |
 |---|---|
@@ -28,23 +28,14 @@ access keys or other AWS services are used.
 In the bucket, use **Create folder** (folder names cannot contain `/`, so create one level at a time):
 
 ```
-archive/      ← files loaded successfully
-error/        ← files rejected for bad file name / date / path / format
-raw/
-raw/retail_pos/
-raw/retail_pos/customers/
-raw/retail_pos/products/
-raw/retail_pos/stores/
-raw/retail_pos/orders/
-raw/retail_pos/order_items/
-raw/retail_pos/payments/
-raw/retail_pos/inventory/
-raw/retail_pos/returns/
-raw/retail_pos/suppliers/
-raw/retail_pos/promotions/
+raw/          ← delivered files waiting to be loaded: raw/<system>/<object>_<YYYYMMDD>.<ext>
+archive/      ← loaded files: archive/<system>/YYYY/MM/DD/
+error/        ← files rejected by the header checks: error/<system>/YYYY/MM/DD/
 ```
 
-`load_type=.../load_date=.../` sub-folders are created automatically when files are uploaded in Phase 2.
+The `<system>` folders (`salesforce`, `salesforce_mc`, `sap_s4hana`, `sap_ariba`, `workday`, `oracle_xstore`, `adyen`,
+`manhattan_wms`) and the date folders are created automatically by `put_delivery_s3` and the archive mirror, so only
+the three top folders are needed (S3 creates "folders" on upload anyway).
 
 ## Step 3 – Lifecycle rule
 **Management** → **Create lifecycle rule**:

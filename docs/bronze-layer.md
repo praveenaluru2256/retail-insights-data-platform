@@ -1,4 +1,40 @@
-# Bronze layer
+# 🟤 Bronze layer
+
+> **Purpose:** one row per business key – the latest version – merged from stage with CDC and soft deletes.
+> Previous: [stage](stage-layer.md) · Next: [silver](silver-layer.md)
+
+```mermaid
+flowchart LR
+    S[("🟣 stage_&lt;system&gt;.&lt;object&gt;<br/>every version")] -- "LH_BATCH_ID &gt; watermark<br/>one batch at a time" --> V["latest version per key<br/>row_number()"]
+    V --> H["md5 hashes<br/>LH_KEY_HASH · LH_ROW_HASH"]
+    H --> MG{"MERGE on business key"}
+    MG -- "new key" --> I["INSERT"]
+    MG -- "row hash changed" --> U["UPDATE"]
+    MG -- "IS_DELETED = true" --> D["soft DELETE<br/>LH_IS_DELETED"]
+    I & U & D --> B[("bronze_&lt;system&gt;.&lt;object&gt;<br/>CDF on · CLUSTER BY key")]
+    B --> Q["✅ 9 DQ checks"]
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    class S stage
+    class V,H,MG,I,U,B bronze
+    class D bad
+    class Q meta
+```
+
+| At a glance | |
+|---|---|
+| Tables | 10, in 8 schemas `bronze_<system>` |
+| Grain | one row per business key (inventory: store + product) |
+| Watermark | last stage `LH_BATCH_ID` merged – `object_state` layer BRONZE |
+| Function | `get_increment_bronze` (`src/retail_insights/macros/bronze.py`) |
+| Job | `bronze_load` 07:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+
+---
 
 Bronze holds **one row per business key: the latest version**, merged from stage with CDC.
 Stage keeps every delivered version (append-only); bronze answers "what does the source hold now", including

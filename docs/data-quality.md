@@ -1,4 +1,38 @@
-# Data Quality and Reconciliation (Stage)
+# ✅ Data quality and reconciliation
+
+> Rules live in `metadata.dq_rules` (written by each table's DDL script), checks in [`tests/`](../tests), results in
+> `metadata.dq_results` and `dq_logs`. **ERROR** fails the task; **WARN** is logged. Every layer runs its own checks.
+
+```mermaid
+flowchart LR
+    R[("dq_rules<br/>per table")] --> RUN["tests/dq.py · DQRun"]
+    RUN --> HC["header<br/>name · empty · columns"]
+    RUN --> RC["reconciliation<br/>source ⇄ stage · sums"]
+    RUN --> CC["column<br/>not_null · unique<br/>accepted_values · relationships"]
+    RUN --> TC["row / table<br/>expressions · counts · freshness"]
+    HC & RC & CC & TC --> RES[("dq_results · dq_logs")]
+    RES --> SEV{"severity"}
+    SEV -- "ERROR failed" --> F["❌ task fails<br/>execution_error + error_notification"]
+    SEV -- "WARN failed" --> W["⚠️ logged, job continues"]
+    SEV -- "passed" --> OK["✅"]
+    classDef rule fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef chk fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    classDef warn fill:#FFF3BF,stroke:#F59F00,color:#1b1b1b
+    class R,RES,OK rule
+    class RUN,HC,RC,CC,TC,SEV chk
+    class F bad
+    class W warn
+```
+
+| Layer | Checks (`tests/`) |
+|---|---|
+| 🟣 Stage | `schema/header_checks.py`, `schema/column_tests.py`, `schema/row_table_checks.py`, `validation/reconciliation.py` |
+| 🟤 Bronze | `validation/bronze_checks.py` – not_null, unique key, accepted_values, expressions, stage → bronze, latest version, soft deletes |
+| ⚪ Silver | `validation/silver_checks.py` – generic column rules, one current row per key, bronze → silver, latest version, quarantine |
+| 🟡 Gold | `validation/gold_checks.py` – generic rules (keys, SCD columns, dimension keys, amounts, unknown members) and row_count_match |
+
+---
 
 Every stage notebook checks its files and the rows it loads, and writes one result per check to
 `retail_insights.metadata.dq_results`. The rules are rows in `retail_insights.metadata.dq_rules`.
