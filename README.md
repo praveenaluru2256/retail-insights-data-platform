@@ -98,7 +98,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    L["📥 landing_load<br/>06:00"] --> S["🟣 stage_load<br/>06:30 · 10 tasks + S3 sync"] --> B["🟤 bronze_load<br/>07:30 · 10 tasks"] --> V["⚪ silver_load<br/>08:30 · 10 tasks"] --> G["🟡 gold_load<br/>09:30 · 6 dims + 4 facts"] --> P["📊 Power BI<br/>refresh"]
+    L["📥 landing_load<br/>every hour :00"] --> S["🟣 stage_load<br/>:05 · 10 tasks + S3 sync"] --> B["🟤 bronze_load<br/>:20 · 10 tasks"] --> V["⚪ silver_load<br/>:40 · 10 tasks"] --> G["🟡 gold_load<br/>next :00 · 6 dims + 4 facts"] --> P["📊 Power BI<br/>refresh"]
     classDef l fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
     classDef s fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
     classDef b fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
@@ -114,7 +114,7 @@ flowchart LR
 ```
 
 Serverless **performance optimized** compute, parents before children inside each job, notebooks pulled straight
-from GitHub (`git_source`, branch `dev`), schedules created paused. ➡️ [lakeflow-jobs.md](docs/lakeflow-jobs.md)
+from GitHub (`git_source`, branch `dev`), hourly schedules (CST) – landing :00, stage :05, bronze :20, silver :40, gold :00. ➡️ [lakeflow-jobs.md](docs/lakeflow-jobs.md)
 
 ---
 
