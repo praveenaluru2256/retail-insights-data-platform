@@ -33,7 +33,7 @@ flowchart LR
 | History | SCD2: customers, products, stores · SCD1: the other 7 |
 | Watermark | last bronze commit version read – `object_state` layer SILVER |
 | Function | `get_increment_silver` + the `SPEC` in each notebook (`src/retail_insights/macros/silver.py`) |
-| Job | `silver_load` 08:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+| Job | `silver_load` every hour at :40 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
 
 ---
 
@@ -174,5 +174,5 @@ quarantine), `latest_version` (current rows hold that bronze version), and `quar
 
 ## Job `silver_load` (`jobs/silver_load.yml`)
 
-10 tasks, parents before children (a child checks its parents in silver), serverless performance optimized, paused
-schedule 08:30 America/Chicago, after `bronze_load` (07:30).
+10 tasks, parents before children (a child checks its parents in silver), serverless performance optimized, hourly
+schedule at :40 America/Chicago, after `bronze_load` (:20).

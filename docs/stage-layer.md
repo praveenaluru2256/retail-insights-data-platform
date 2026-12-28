@@ -32,7 +32,7 @@ flowchart LR
 | Load | append-only, every delivered version kept |
 | Watermark | max delta column (`SYSTEMMODIFIEDDATE` / `LASTMODIFIEDDATE`) in epoch ms – `object_state` layer STAGE |
 | Function | `get_increment_stage` (`src/retail_insights/macros/stage.py`) |
-| Job | `stage_load` 06:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+| Job | `stage_load` every hour at :05 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
 
 ---
 

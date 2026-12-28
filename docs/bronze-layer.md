@@ -32,7 +32,7 @@ flowchart LR
 | Grain | one row per business key (inventory: store + product) |
 | Watermark | epoch ms of the stage `LH_LOADED_DTS` of the last batch merged – `object_state` layer BRONZE |
 | Function | `get_increment_bronze` (`src/retail_insights/macros/bronze.py`) |
-| Job | `bronze_load` 07:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+| Job | `bronze_load` every hour at :20 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
 
 ---
 
@@ -183,13 +183,13 @@ Results go to `dq_results`, one summary per table and run to `dq_logs` (`delta_c
 ## Job `bronze_load` (`jobs/bronze_load.yml`)
 
 10 notebook tasks (`notebooks/bronze/bronze_<system>/<table>.py`), parents before children, serverless performance
-optimized, paused schedule 07:30 America/Chicago, no retries. It is one of three separate jobs:
+optimized, hourly schedule at :20 America/Chicago, no retries. It is one of three separate jobs:
 
-| Job | Tasks | Schedule (paused) |
+| Job | Tasks | Schedule (CST, every hour) |
 |---|---|---|
-| `landing_load` | `put_delivery_s3` → S3 `raw/` + landing volume | 06:00 |
-| `stage_load` | 10 stage tables | 06:30 |
-| `bronze_load` | 10 bronze tables | 07:30 |
+| `landing_load` | `put_delivery_s3` → S3 `raw/` + landing volume | :00 |
+| `stage_load` | 10 stage tables | :05 |
+| `bronze_load` | 10 bronze tables | :20 |
 
 Because each bronze table merges every stage row it has not merged yet, the job can run once a day or after several
 stage days.

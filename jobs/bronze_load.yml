@@ -16,7 +16,7 @@
 #
 # * Each task MERGEs the stage batches its table has not merged yet (stage LH_LOADED_DTS in epoch ms > object_state.watermark,
 #   object_config BRONZE row), oldest batch first, so the job can run any
-#   time after stage_load - once a day, or after several stage days at once. Runs at 07:30.
+#   time after stage_load - once a day, or after several stage days at once. Runs every hour (see Schedule below).
 # * Parents before children (same order as stage_load), at most 4 tasks at the same time (Free Edition: 5).
 # * Job parameter run_id = {{job.run_id}}: all 10 tables of one run share one 5-digit bronze batch (batch_log).
 # * A failed task stops at the stage batch that failed; fix it and Repair run - the task starts again from that
@@ -26,7 +26,8 @@
 #   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
 # * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
 #   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
-# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
 # * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
 #   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
 #   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
@@ -48,9 +49,9 @@ resources:
         - name: run_id
           default: "{{job.run_id}}"
       schedule:
-        quartz_cron_expression: "0 30 7 * * ?"       # 07:30 every day
+        quartz_cron_expression: "0 20 * * * ?"   # every hour at :20 (10:20, 11:20, 12:20 ... CST)
         timezone_id: America/Chicago
-        pause_status: PAUSED
+        pause_status: UNPAUSED
       git_source:
         git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
         git_provider: gitHub
