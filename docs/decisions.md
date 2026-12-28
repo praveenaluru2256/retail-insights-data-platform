@@ -57,6 +57,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-043 – Pipeline Ops pages in the same Power BI report
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** Track the platform from the metadata tables in four extra pages of `retail-insights.pbix`:
+Pipeline Health, Data Quality Scorecard, Watermarks & Freshness, Errors & Quarantine. Seven `Ops *` Import queries
+read `execution_log`, `dq_results`, `dq_logs`, `object_state` + `object_config`, `execution_error`,
+`silver_quarantine` and `batch_log`, and add CST columns. Ops pages get their own navigation bar and slicers.
+
+**Why.** One file and one refresh show both the business numbers and whether the hourly pipeline behind them is
+healthy. Separate navigation and unsynced slicers keep the two audiences apart (Year/Region do not apply to runs).
+The quarantine `RECORD` payload is left out to keep the model small and free of row data.
+
+**Consequences.** The ops pages are as fresh as the last refresh. `Max Hours Since Success` is computed at refresh
+time. Adding a metadata table means a new `Ops` query.
+
 ## ADR-042 – Hourly schedules for the five jobs
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted (replaces the daily, paused schedules)
 
