@@ -17,7 +17,7 @@
 #                       so S3 raw/ only keeps files that are not loaded yet
 #
 # * Each table loads the files waiting in the landing volume, only rows with epoch ms(delta column) >
-#   object_state.watermark (object_config STAGE row), then archives them. Runs at 06:30, after landing_load (06:00).
+#   object_state.watermark (object_config STAGE row), then archives them. Runs every hour (see Schedule below).
 # * Each stage table runs after the tables its data-quality relationships rules check (metadata.dq_rules),
 #   so a child row is never checked before its parent's file of the same day is loaded.
 # * Free Edition runs at most 5 job tasks at the same time per account; this graph never has more than 4.
@@ -32,7 +32,8 @@
 #   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
 # * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
 #   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
-# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
 # * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
 #   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
 #   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
@@ -56,9 +57,9 @@ resources:
         - name: run_date
           default: "{{job.start_time.iso_datetime}}"   # UTC; the notebooks turn it into the local date (config timezone)
       schedule:
-        quartz_cron_expression: "0 30 6 * * ?"       # 06:30 every day
+        quartz_cron_expression: "0 5 * * * ?"   # every hour at :05 (10:05, 11:05, 12:05 ... CST)
         timezone_id: America/Chicago
-        pause_status: PAUSED
+        pause_status: UNPAUSED
       git_source:
         git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
         git_provider: gitHub

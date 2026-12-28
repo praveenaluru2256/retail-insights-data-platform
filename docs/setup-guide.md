@@ -122,13 +122,13 @@ All in Databricks:
 
 ### Step 8 – Five Lakeflow jobs
 
-| Job | File | Tasks | Schedule (paused) |
+| Job | File | Tasks | Schedule (CST, every hour) |
 |---|---|---|---|
-| `landing_load` | [`jobs/landing_load.yml`](../jobs/landing_load.yml) | `put_delivery_s3`: next day's files → S3 `raw/` + landing volume | 06:00 |
-| `stage_load` | [`jobs/stage_load.yml`](../jobs/stage_load.yml) | 10 stage tables (landing volume → `stage_<system>.<table>`) | 06:30 |
-| `bronze_load` | [`jobs/bronze_load.yml`](../jobs/bronze_load.yml) | 10 bronze tables (stage → `bronze_<system>.<table>`) | 07:30 |
-| `silver_load` | [`jobs/silver_load.yml`](../jobs/silver_load.yml) | 10 silver tables (bronze → `silver_<system>.<table>`) | 08:30 |
-| `gold_load` | [`jobs/gold_load.yml`](../jobs/gold_load.yml) | 6 dimensions, then 4 facts (silver → `gold`) | 09:30 |
+| `landing_load` | [`jobs/landing_load.yml`](../jobs/landing_load.yml) | `put_delivery_s3`: next day's files → S3 `raw/` + landing volume | :00 |
+| `stage_load` | [`jobs/stage_load.yml`](../jobs/stage_load.yml) | 10 stage tables (landing volume → `stage_<system>.<table>`) | :05 |
+| `bronze_load` | [`jobs/bronze_load.yml`](../jobs/bronze_load.yml) | 10 bronze tables (stage → `bronze_<system>.<table>`) | :20 |
+| `silver_load` | [`jobs/silver_load.yml`](../jobs/silver_load.yml) | 10 silver tables (bronze → `silver_<system>.<table>`) | :40 |
+| `gold_load` | [`jobs/gold_load.yml`](../jobs/gold_load.yml) | 6 dimensions, then 4 facts (silver → `gold`) | :00 (silver of the hour before) |
 
 Stage, bronze and silver tasks run parents before children:
 
@@ -148,7 +148,7 @@ orders ──► payments
   offers a 2X-Small warehouse.
 - **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden;
   look at `metadata.dq_results`, fix, then *Repair run*.
-- **Schedules:** created **paused** – turn them on under *Schedules & Triggers*.
+- **Schedules:** hourly and **on** (landing :00, stage :05, bronze :20, silver :40, gold :00, America/Chicago) – pause them under *Schedules & Triggers* to stop. See [lakeflow-jobs.md](lakeflow-jobs.md#1-hourly-schedule-america-chicago-schedules-on).
 - **Code:** the tasks run the notebooks straight from GitHub (`git_source`, branch `dev`), so the job files hold no
   user name, workspace path or email and work unchanged in any workspace. Failure emails: add them in the job's
   *Job notifications* panel.

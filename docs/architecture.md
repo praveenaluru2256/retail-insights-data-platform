@@ -111,23 +111,23 @@ sequenceDiagram
     participant G as 🟡 Gold
     participant M as 🟢 metadata
 
-    J->>L: 06:00
+    J->>L: every hour :00 (10:00, 11:00 ... CST)
     L->>S3: mirror previous archive/ and error/ moves
     L->>S3: upload day N files to raw/
     L->>V: copy the same files to raw/
     L->>M: delivery_log
-    J->>ST: 06:30 stage_load (10 tasks + S3 sync)
+    J->>ST: :05 stage_load (10 tasks + S3 sync)
     ST->>V: read raw/, header checks
     ST->>M: watermark (epoch ms), batch_log, dq_results
     ST->>V: move file to archive/YYYY/MM/DD
     ST->>S3: sync_s3_archive: same moves in S3 (raw/ emptied)
-    J->>B: 07:30 bronze_load
+    J->>B: :20 bronze_load
     B->>ST: stage batches > watermark
     B->>M: watermark = last stage batch
-    J->>SV: 08:30 silver_load
+    J->>SV: :40 silver_load
     SV->>B: Change Data Feed after last commit
     SV->>M: quarantine retry, watermark = commit version
-    J->>G: 09:30 gold_load
+    J->>G: next :00 gold_load
     G->>SV: silver batches > watermark
     G->>M: watermark = last silver batch
 ```

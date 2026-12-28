@@ -1,36 +1,56 @@
 # ⏰ Lakeflow Jobs – orchestration
 
-> Five Databricks Lakeflow jobs run the pipeline once a day, one per layer. Each job file in [`jobs/`](../jobs) is
+> Five Databricks Lakeflow jobs run the pipeline **every hour**, one per layer. Each job file in [`jobs/`](../jobs) is
 > plain YAML that you paste into the Jobs UI (*Edit as YAML*); the tasks run the notebooks straight from GitHub.
 
 ---
 
-## 1. Daily schedule
+## 1. Hourly schedule (America/Chicago, schedules ON)
+
+Every hour, 24 times a day. Example hour 10:00 – 11:00 CST:
 
 ```mermaid
 gantt
-    title Daily run (America/Chicago) – schedules are created PAUSED
+    title One hour of runs (America/Chicago) – repeats every hour
     dateFormat HH:mm
     axisFormat %H:%M
     section 📥 Landing
-    landing_load  (1 task)          :l, 06:00, 15m
+    landing_load  (1 task, ~1 min)            :l, 10:00, 2m
     section 🟣 Stage
-    stage_load    (10 tasks + sync) :s, 06:30, 40m
+    stage_load    (10 tasks + sync, ~9 min)   :s, 10:05, 10m
     section 🟤 Bronze
-    bronze_load   (10 tasks)        :b, 07:30, 40m
+    bronze_load   (10 tasks, ~4 min)          :b, 10:20, 5m
     section ⚪ Silver
-    silver_load   (10 tasks)        :sv, 08:30, 40m
+    silver_load   (10 tasks, ~10 min)         :sv, 10:40, 11m
     section 🟡 Gold
-    gold_load     (6 dims + 4 facts):g, 09:30, 40m
+    gold_load     (6 dims + 4 facts, ~3 min)  :g, 11:00, 3m
 ```
 
-| Job | File | Reads → writes | Schedule | Watermark |
-|---|---|---|---|---|
-| `landing_load` | [landing_load.yml](../jobs/landing_load.yml) | generator → S3 `raw/` + volume `raw/` | 06:00 | `metadata.delivery_log` (next day) |
-| `stage_load` | [stage_load.yml](../jobs/stage_load.yml) | volume → `stage_<system>.*` | 06:30 | delta column, epoch ms |
-| `bronze_load` | [bronze_load.yml](../jobs/bronze_load.yml) | stage → `bronze_<system>.*` | 07:30 | stage `LH_LOADED_DTS` (epoch ms) |
-| `silver_load` | [silver_load.yml](../jobs/silver_load.yml) | bronze CDF → `silver_<system>.*` | 08:30 | bronze `_commit_version` |
-| `gold_load` | [gold_load.yml](../jobs/gold_load.yml) | silver → `gold.*` | 09:30 | silver `LH_BATCH_ID` |
+| Job | File | Reads → writes | Runs at (CST, every hour) | Cron (Quartz) | Watermark |
+|---|---|---|---|---|---|
+| `landing_load` | [landing_load.yml](../jobs/landing_load.yml) | generator → S3 `raw/` + volume `raw/` | 10:00, 11:00, 12:00 … (`:00`) | `0 0 * * * ?` | `metadata.delivery_log` (next day) |
+| `stage_load` | [stage_load.yml](../jobs/stage_load.yml) | volume → `stage_<system>.*` | 10:05, 11:05, 12:05 … (`:05`) | `0 5 * * * ?` | delta column, epoch ms |
+| `bronze_load` | [bronze_load.yml](../jobs/bronze_load.yml) | stage → `bronze_<system>.*` | 10:20, 11:20, 12:20 … (`:20`) | `0 20 * * * ?` | stage `LH_LOADED_DTS` (epoch ms) |
+| `silver_load` | [silver_load.yml](../jobs/silver_load.yml) | bronze CDF → `silver_<system>.*` | 10:40, 11:40, 12:40 … (`:40`) | `0 40 * * * ?` | bronze `_commit_version` |
+| `gold_load` | [gold_load.yml](../jobs/gold_load.yml) | silver → `gold.*` | 10:00, 11:00, 12:00 … (`:00`) | `0 0 * * * ?` | silver `LH_BATCH_ID` |
+
+How the hour fits together:
+
+- **Gap per step:** landing ~1 min, stage ~9 min (up to ~15 when Free Edition compute is slow), bronze ~4 min,
+  silver ~10 min, gold ~3 min, so each job normally ends before the next one starts.
+- **Gold at `:00` loads the silver of the hour before** (silver ends ~10:50, gold runs at 11:00), at the same moment
+  as the next landing_load. landing (1 task) + gold (at most 4 tasks) stay within the Free Edition limit of 5 job
+  tasks at the same time.
+- **A late job is not lost:** every job has `max_concurrent_runs: 1` and `queue.enabled: true`, so a run that starts
+  while the previous one is still running waits in the queue; each job loads everything above its watermark, so a
+  job that starts before the one before it has finished picks the rest up in the next hour.
+- **One simulated day per hour:** each landing_load delivers the next generator day (`delivery_log` + 1), so the
+  business dates advance 24 days per real day. landing_load refuses to deliver while files of the last delivery
+  are still waiting in `raw/`.
+- **Timezone:** `timezone_id: America/Chicago` (CST, CDT in summer) – the times stay the same local time all year.
+- **Stop the hourly runs:** *Jobs & Pipelines → job → Schedules & Triggers → Pause* (or `pause_status: PAUSED` in the
+  file, pasted again). Free Edition has a daily fair-usage limit on serverless compute; pause the schedules when
+  the hourly runs are not needed.
 
 > Running by hand? Start them in order and wait for each to finish: **landing → stage → bronze → silver → gold**.
 
@@ -102,7 +122,7 @@ flowchart LR
 | `timeout_seconds` | `7200` | Stops a stuck run |
 | Parameter `run_id` | `{{job.run_id}}` | All tasks of one run share one 5-digit batch (`metadata.batch_log`) |
 | Parameter `run_date` (stage) | `{{job.start_time.iso_datetime}}` (UTC) | Turned into the local date (`timezone` in `dev.yaml`, America/Chicago) for the archive folder and `LH_LOAD_DATE` – the UTC date is a day ahead in the evening |
-| `schedule.pause_status` | `PAUSED` | Turn on in *Schedules & Triggers* when wanted |
+| `schedule` | hourly cron (above), `timezone_id: America/Chicago`, `pause_status: UNPAUSED` | Pause in *Schedules & Triggers* to stop |
 | `git_source` | GitHub, branch `dev` | No user name, workspace path or email in the file; works in any workspace |
 | Task retries | `max_retries: 0`, `disable_auto_optimization: true` | Failures are looked at, fixed, then *Repair run* |
 | Tags | `project: retail-insights`, `layer: <layer>` | Filter jobs and cost by layer |

@@ -15,7 +15,8 @@
 #   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
 # * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
 #   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
-# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
 # * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
 #   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
 #   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
@@ -37,9 +38,9 @@ resources:
         - name: run_id
           default: "{{job.run_id}}"
       schedule:
-        quartz_cron_expression: "0 0 6 * * ?"       # 06:00 every day
+        quartz_cron_expression: "0 0 * * * ?"   # every hour at :00 (10:00, 11:00, 12:00 ... CST)
         timezone_id: America/Chicago
-        pause_status: PAUSED
+        pause_status: UNPAUSED
       git_source:
         git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
         git_provider: gitHub

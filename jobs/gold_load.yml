@@ -17,14 +17,15 @@
 # * Each task MERGEs the silver rows changed since its watermark (silver LH_BATCH_ID > object_state.watermark,
 #   object_config GOLD row); facts also rebuild rows that point to an unknown member (-1), so they heal once the
 #   dimension has the key. Dimensions run before facts, so facts find the versions loaded in the same run.
-#   Runs at 09:30, after silver_load. At most 4 tasks at the same time (Free Edition: 5).
+#   Runs every hour (see Schedule below). At most 4 tasks at the same time (Free Edition: 5).
 # * The KPI views (sql/gold/views/vw_*.sql) are created once in the SQL Editor and always show the current tables.
 # * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
 #   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
 #   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
 # * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
 #   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
-# * The schedule is created PAUSED: turn it on in the job's Schedules & Triggers panel when you want it.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
 # * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
 #   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
 #   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
@@ -46,9 +47,9 @@ resources:
         - name: run_id
           default: "{{job.run_id}}"
       schedule:
-        quartz_cron_expression: "0 30 9 * * ?"       # 09:30 every day
+        quartz_cron_expression: "0 0 * * * ?"   # every hour at :00 (10:00, 11:00, 12:00 ... CST): the silver of the hour before
         timezone_id: America/Chicago
-        pause_status: PAUSED
+        pause_status: UNPAUSED
       git_source:
         git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
         git_provider: gitHub
