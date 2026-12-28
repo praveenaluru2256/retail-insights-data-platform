@@ -98,7 +98,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    L["📥 landing_load<br/>06:00"] --> S["🟣 stage_load<br/>06:30 · 10 tasks"] --> B["🟤 bronze_load<br/>07:30 · 10 tasks"] --> V["⚪ silver_load<br/>08:30 · 10 tasks"] --> G["🟡 gold_load<br/>09:30 · 6 dims + 4 facts"] --> P["📊 Power BI<br/>refresh"]
+    L["📥 landing_load<br/>06:00"] --> S["🟣 stage_load<br/>06:30 · 10 tasks + S3 sync"] --> B["🟤 bronze_load<br/>07:30 · 10 tasks"] --> V["⚪ silver_load<br/>08:30 · 10 tasks"] --> G["🟡 gold_load<br/>09:30 · 6 dims + 4 facts"] --> P["📊 Power BI<br/>refresh"]
     classDef l fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
     classDef s fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
     classDef b fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b

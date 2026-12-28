@@ -23,8 +23,9 @@
 # MAGIC   overwritten (`overwrite = true` replaces them).
 # MAGIC * Needs the AWS key in the secret scope `aws` (one-time: `setup_aws_secret`).
 # MAGIC
-# MAGIC Every run first applies the previous load's moves to S3 (volume `archive/` and `error/` → same paths in S3), so S3
-# MAGIC stays a copy of the volume and its `raw/` only holds deliveries that are not loaded yet.
+# MAGIC `stage_load` ends with `sync_s3_archive`, which applies the load's moves to S3 (volume `archive/` and `error/` →
+# MAGIC same paths in S3). Every run of this notebook repeats that sync first as a safety net, so S3 stays a copy of the
+# MAGIC volume and its `raw/` only holds deliveries that are not loaded yet.
 # MAGIC
 # MAGIC Then run the stage notebook of each table (`notebooks/stage/<schema>/<table>`) – each loads its new rows from the
 # MAGIC volume and moves its file to `archive/` in the volume.

@@ -20,6 +20,7 @@ class FrameworkConfig:
     landing_root: str = "/Volumes/retail_insights/landing/raw_files"
     archive_prefix: str = "archive"
     error_prefix: str = "error"
+    timezone: str = "America/Chicago"    # processing dates (archive folders, LH_LOAD_DATE) are in this zone
 
     def table(self, name: str) -> str:
         """Fully qualified metadata table name, e.g. retail_insights.metadata.execution_log."""
@@ -42,6 +43,7 @@ class FrameworkConfig:
             landing_root=storage.get("landing_root", cls.landing_root),
             archive_prefix=aws.get("archive_prefix", cls.archive_prefix),
             error_prefix=aws.get("error_prefix", cls.error_prefix),
+            timezone=raw.get("timezone", cls.timezone),
         )
 
 

@@ -55,7 +55,7 @@ flowchart LR
 | [☁️ S3 setup](setup-s3.md) | Creating the bucket |
 | [🔄 S3 ⇄ volume sync](s3-volume-sync.md) | Understanding why files sit in S3 `raw/` after stage |
 | [🗂️ Source data model](source-data-model.md) | Source entities, keys and defects the generator injects |
-| [📝 Decisions (ADR log)](decisions.md) | Why something is built the way it is (ADR-001 … ADR-038) |
+| [📝 Decisions (ADR log)](decisions.md) | Why something is built the way it is (ADR-001 … ADR-039) |
 
 ## 🎨 Colour legend used in every diagram
 

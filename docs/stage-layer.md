@@ -239,7 +239,8 @@ The standard lives in `framework/stage.py` (`STAGE_COLUMN_RENAMES`, `STAGE_DROPP
    in `raw/` for the Stage load.
 4. **Log** – one `metadata.execution_error` row per failed rule (`FILE_VALIDATION`, `FILE_CHECK_<n>`,
    `source_file` = original path; `object_name = unrecognised` for files that match no object).
-5. **S3** – the next `put_delivery_s3` applies the same moves in S3.
+5. **S3** – the last task of `stage_load` (`sync_s3_archive`) applies the same moves in S3; `put_delivery_s3`
+   repeats the sync first as a safety net.
 
 | Setting | Effect |
 |---|---|
@@ -408,7 +409,7 @@ so known baseline issues (e.g. the deliberate duplicates in customers and orders
 put_delivery_s3 ──► S3 raw/ + volume raw/<system>/<object>_<YYYYMMDD>.<ext> ──file checks──► bad  ─► error/<system>/YYYY/MM/DD/
                                                                  └─────► good ─► stage load ─► SUCCEEDED ─► archive/<system>/YYYY/MM/DD/
                                                                                             └► FAILED    ─► stays in raw/, retried next run
-volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves in S3
+volume archive/ + error/ ──sync_s3_archive (last stage_load task)──► same moves in S3
 ```
 
 1. **New delivery** – the source drops files into `s3://…/raw/<system>/`; the simulation
@@ -417,7 +418,7 @@ volume archive/ + error/ ──next put_delivery_s3 (step 1)──► same moves
 3. **Load** – each table notebook loads its file's new rows under a batch id; tables without a new file are
    skipped. Earlier batches are untouched; `LH_ROW_ID` continues.
 4. **Archive** – each loaded file moves to `archive/<system>/YYYY/MM/DD/` (processing date); that path is its
-   identity (`LH_SOURCE_FILE_PATH`). The next `put_delivery_s3` makes the same move in S3.
+   identity (`LH_SOURCE_FILE_PATH`). `sync_s3_archive` makes the same move in S3 at the end of the job.
 5. **Rerun** – nothing new in `raw/` → every table SKIPPED, no batch id, nothing moved.
 6. **Failure** – a file that fails a HEADER rule moves to `error/`; a load error fails the task (no retries) and is
    logged (`execution_error`, `error_notification`). Either way the table's later files wait in `raw/`, tasks that
