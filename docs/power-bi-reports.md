@@ -1,7 +1,8 @@
 # 📊 Power BI reports
 
-> Eight report pages on the [semantic model](semantic-model.md), one per business question. Every page shares the
-> same header, filters and theme, so it reads like one product.
+> Eight business pages on the [semantic model](semantic-model.md), one per business question, plus four
+> **Pipeline Ops** pages that track the platform itself from the [metadata tables](metadata-framework.md).
+> Every page shares the same theme, so it reads like one product.
 
 ---
 
@@ -126,3 +127,106 @@ flowchart TB
 - `Unknown` category / `N/A` store size come from gold unknown members and the online store.
 - The Year slicer lists the whole date table (2020–2030).
 - Items To Reorder uses the latest inventory snapshot only.
+
+---
+
+## 6. Pipeline Ops pages (metadata tracking)
+
+Four pages read the `retail_insights.metadata` tables, so the people who run the platform see run health, data
+quality, freshness and errors next to the business numbers. They have their own navigation bar (the four ops
+pages only) and their own slicers, which are **not** synced with the business slicers.
+
+```mermaid
+flowchart LR
+    subgraph M["retail_insights.metadata"]
+        direction TB
+        EL["execution_log"]
+        DR["dq_results"]
+        OS["object_state + object_config"]
+        EE["execution_error"]
+        SQ["silver_quarantine"]
+        BL["batch_log"]
+        DL["dq_logs"]
+    end
+    subgraph PQ["Power Query (Import, times in CST)"]
+        direction TB
+        R["Ops Runs"]
+        D["Ops DQ Results"]
+        O["Ops Object Status"]
+        E["Ops Errors"]
+        Q["Ops Quarantine"]
+        B["Ops Batches"]
+        L["Ops DQ Logs"]
+    end
+    subgraph PG["Report pages"]
+        direction TB
+        P1["🩺 Pipeline Health"]
+        P2["✅ Data Quality Scorecard"]
+        P3["⏱️ Watermarks & Freshness"]
+        P4["🚨 Errors & Quarantine"]
+    end
+    EL --> R --> P1
+    DR --> D --> P2
+    OS --> O --> P3
+    BL --> B --> P3
+    EE --> E --> P4
+    SQ --> Q --> P4
+    DL --> L
+
+    classDef src fill:#E7F5FF,stroke:#1C7ED6,color:#1b1b1b
+    classDef pq fill:#FFF4E6,stroke:#F08C00,color:#1b1b1b
+    classDef pg fill:#1F3A68,stroke:#1F3A68,color:#ffffff
+    class EL,DR,OS,EE,SQ,BL,DL src
+    class R,D,O,E,Q,B,L pq
+    class P1,P2,P3,P4 pg
+```
+
+| Page | Question it answers | Slicers | KPI cards | Visuals |
+|---|---|---|---|---|
+| 🩺 Pipeline Health | Are the hourly loads running and succeeding? | Layer, Object, Run Status, Run Date | Total Runs, Run Success %, Failed Runs, Avg Run Duration (sec), Rows Inserted, Last Run (CST) | Runs by layer and status (column), daily runs vs failures (line), latest object runs (table) |
+| ✅ Data Quality Scorecard | Is the data passing its checks? | Layer, Object, Severity, Check Date | DQ Checks, DQ Passed, DQ Pass %, DQ Errors Failed, DQ Warnings Failed | DQ pass % by layer (bar), checks by rule group and status (stacked column), daily DQ pass % (line), failed checks to review (table, `STATUS = FAILED`) |
+| ⏱️ Watermarks & Freshness | How fresh is every table, and where is each load up to? | Layer, Source System, Object, Last Status | Objects Tracked, Objects With Failures, Max Hours Since Success, Batches Allocated | Hours since last success by object (bar), objects by layer and last status (column), watermark and freshness by object (table) |
+| 🚨 Errors & Quarantine | What broke, and which records are held back? | Error Layer, Error Severity, Quarantine Object, Quarantine Status | Errors Logged, Critical Errors, Quarantine Waiting, Quarantine Exhausted, Quarantine Resolved | Errors by type and severity (column), quarantined records by object (stacked bar), daily errors (column), error details and quarantined records (tables) |
+
+### Ops queries
+
+| Query | Source | Added columns |
+|---|---|---|
+| Ops Runs | `execution_log` | `START_CST`, `END_CST`, `DURATION_SEC`, `RUN_DATE`, `RUN_HOUR` |
+| Ops Object Status | `object_state` ⟕ `object_config` (OBJECT_ID, LAYER) | `SOURCE_SYSTEM`, `TARGET_TABLE`, `LAST_EXECUTION_STATUS`, `WATERMARK_CST` (epoch-ms watermarks only), `WATERMARK_TYPE` (EPOCH MS / COMMIT VERSION / BATCH ID), `LAST_SUCCESS_CST`, `HOURS_SINCE_SUCCESS` |
+| Ops DQ Results | `dq_results` | `CHECKED_CST`, `CHECK_DATE`, `LAYER` (schema prefix of `TARGET_TABLE`) |
+| Ops DQ Logs | `dq_logs` | `STARTED_CST`, `RUN_DATE`, `LAYER` |
+| Ops Errors | `execution_error` | `CREATED_CST`, `ERROR_DATE`, `MESSAGE_SHORT` |
+| Ops Quarantine | `silver_quarantine` (without the `RECORD` payload) | `FIRST_SEEN_CST`, `LAST_ATTEMPT_CST`, `RESOLVED_CST` |
+| Ops Batches | `batch_log` | `CREATED_CST`, `BATCH_DATE` |
+
+All timestamps are stored in UTC; the queries add `*_CST` columns (UTC − 6 h) so the pages match the
+America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID]` → `Ops Runs[EXECUTION_ID]`.
+
+### Ops measures
+
+| Table | Measure | DAX |
+|---|---|---|
+| Ops Runs | Total Runs | `COUNTROWS('Ops Runs')` |
+| | Succeeded Runs / Failed Runs | `CALCULATE([Total Runs], 'Ops Runs'[STATUS] = "SUCCEEDED" / "FAILED") + 0` |
+| | Run Success % | `DIVIDE([Succeeded Runs], [Succeeded Runs] + [Failed Runs])` (skipped runs left out) |
+| | Avg Run Duration (sec) | `ROUND(AVERAGE('Ops Runs'[DURATION_SEC]), 1)` |
+| | Rows Inserted / Rows Updated | `SUM(...) + 0` |
+| | Last Run (CST) | `MAX('Ops Runs'[START_CST])` |
+| Ops DQ Results | DQ Checks / DQ Passed | `COUNTROWS`, `STATUS = "PASSED"` |
+| | DQ Pass % | `DIVIDE([DQ Passed], [DQ Checks] - skipped checks)` |
+| | DQ Errors Failed / DQ Warnings Failed | `STATUS = "FAILED"` and `SEVERITY = "ERROR"` / `"WARN"` |
+| Ops Object Status | Objects Tracked | `COUNTROWS('Ops Object Status')` |
+| | Objects With Failures | `CONSECUTIVE_FAILURES > 0` |
+| | Max Hours Since Success | `MAX('Ops Object Status'[HOURS_SINCE_SUCCESS])` |
+| Ops Errors | Errors Logged / Critical Errors | `COUNTROWS`, `SEVERITY = "CRITICAL"` |
+| Ops Quarantine | Quarantine Waiting / Exhausted / Resolved | `STATUS = "OPEN"` / `"EXHAUSTED"` / `"RESOLVED"` |
+| Ops Batches | Batches Allocated | `COUNTROWS('Ops Batches')` |
+
+### Reading the ops pages
+
+- **Max Hours Since Success** above 1–2 hours means an object has not loaded for a few hourly runs: check
+  its `LAST_EXECUTION_STATUS` and the Errors & Quarantine page.
+- **Quarantine Exhausted** rows have used all their retries; they need a fix in the source or the bronze data,
+  then they are picked up again.
+- The ops pages show what was in the metadata tables at the last **Refresh**.

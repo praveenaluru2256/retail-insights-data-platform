@@ -38,7 +38,7 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 | ✅ **Quality gates** | Header checks, reconciliation and column / row / table rules in every layer – `ERROR` stops, `WARN` logs |
 | 🧾 **Full lineage** | `LH_*` columns on every row: batch, source file, source row, commit version, md5 key and row hashes |
 | 🌍 **Portable** | Jobs run from GitHub, DDL runs end to end, no user paths or secrets in code – works in any Databricks account |
-| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 24 measures and an 8-page report |
+| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 24 measures, an 8-page report and 4 Pipeline Ops pages on the metadata |
 
 ---
 
@@ -53,7 +53,7 @@ flowchart LR
     BRZ["🟤 Bronze<br/>latest per key · CDC"]
     SLV["⚪ Silver<br/>typed · SCD1 / SCD2"]
     GLD["🟡 Gold<br/>star schema · KPI views"]
-    PBI["📊 Power BI<br/>8 pages"]
+    PBI["📊 Power BI<br/>8 business + 4 ops pages"]
     META[("🟢 Metadata<br/>config · state · DQ · logs")]
 
     GEN --> S3 & VOL
@@ -122,9 +122,11 @@ from GitHub (`git_source`, branch `dev`), hourly schedules (CST) – landing :00
 
 | Sales Overview · Product Performance · Store and Region · Customer Insights · Promotions · Returns · Payments · Inventory |
 |:---:|
+| **Pipeline Ops:** Pipeline Health · Data Quality Scorecard · Watermarks & Freshness · Errors & Quarantine |
 
 - **Semantic model:** Import mode on gold, 16 star relationships, marked date table, calendar hierarchy, 24 DAX measures
 - **Report:** navy title bar, page navigation buttons, synced Year / Month / Region / Channel slicers, KPI cards, targets on gauges
+- **Pipeline Ops pages:** run success and duration, DQ pass rate, watermarks and hours since last success, errors and quarantined records – from `retail_insights.metadata`, times in CST
 - ➡️ [semantic-model.md](docs/semantic-model.md) · [power-bi-reports.md](docs/power-bi-reports.md) · [powerbi/](powerbi/README.md)
 
 ---
@@ -198,7 +200,7 @@ retail-insights-data-platform/
 | 6 | Silver: Change Data Feed, types, SCD1 / SCD2, self-healing quarantine | ✅ Done |
 | 7 | Gold: star schema, point-in-time keys, KPI views | ✅ Done |
 | 8 | Orchestration: 5 Lakeflow jobs from GitHub | ✅ Done |
-| 9 | Power BI semantic model and 8-page report | ✅ Done |
+| 9 | Power BI semantic model, 8-page report and 4 Pipeline Ops pages | ✅ Done |
 | 10 | Design documentation | ✅ Done |
 
 ---
