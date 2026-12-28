@@ -33,7 +33,7 @@ from ..framework.config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectC
 from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
-from ..framework.run_context import RunContext
+from ..framework.run_context import RunContext, processing_date
 from ..framework.stage import LH_STAGE_COLUMNS, stage_business_columns, table_delivery_mode
 from ..framework.stage_load import add_lh_columns, epoch_millis
 from ..framework.state import get_state, mark_failure, mark_success
@@ -120,7 +120,7 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
     """
     from pyspark.sql import functions as F
 
-    run_date = run_date or date.today()
+    run_date = run_date or processing_date(None, cfg.timezone)   # local date, not the server's UTC date
     obj = get_object(spark, cfg, object_name)
     configured = delta_column_of(obj)
     if delta_column and delta_column.upper() != configured:
@@ -188,7 +188,7 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
 def archive_path(cfg: FrameworkConfig, source_path: str, run_date: date | None = None) -> str:
     """raw/<system>/<file> -> archive/<system>/YYYY/MM/DD/<file> (time suffix if that name is taken that day)."""
     system, file_name = os.path.basename(os.path.dirname(source_path)), os.path.basename(source_path)
-    return dated_rel_path(cfg, cfg.archive_prefix, system, file_name, run_date or date.today())
+    return dated_rel_path(cfg, cfg.archive_prefix, system, file_name, run_date or processing_date(None, cfg.timezone))
 
 
 def archive_file(cfg: FrameworkConfig, source_path: str, archive_rel: str) -> str:

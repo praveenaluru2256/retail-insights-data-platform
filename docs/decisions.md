@@ -57,6 +57,23 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-039 – S3 sync at the end of stage_load; processing date in local time
+**Date:** 2026-12-27 · **Phase:** 8 · **Status:** Accepted
+
+**Decision.** (1) `stage_load` gets a last task, `sync_s3_archive` (`run_if: ALL_DONE`), that applies the volume's
+`archive/` and `error/` moves to S3 right after the 10 stage tables and fails if a loaded file is still stuck in S3
+`raw/`. `put_delivery_s3` keeps its own sync as a safety net. The stage notebooks still never call S3.
+(2) The processing date (archive folder `YYYY/MM/DD`, `LH_LOAD_DATE`, `object_state.last_load_date`) is the date in
+`timezone` of `dev.yaml` (America/Chicago): the job passes `run_date = {{job.start_time.iso_datetime}}` (UTC) and
+`processing_date()` converts it.
+
+**Why.** (1) Until the next `landing_load`, S3 `raw/` kept every file the stage load had already loaded, which looked
+like files that were never loaded. (2) `{{job.start_time.iso_date}}` is the UTC date: a run at 22:10 in Chicago
+(04:10 UTC) filed the delivery under the next day.
+
+**Trade-off.** One more task (about a minute of serverless time) per run; the time zone is one more setting to keep
+right when the project moves.
+
 ## ADR-038 – Concurrent writes to the metadata tables
 **Date:** 2026-12-27 · **Phase:** 6 · **Status:** Accepted
 

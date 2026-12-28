@@ -25,14 +25,13 @@
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one
-dbutils.widgets.text("run_date", "")                # processing date YYYY-MM-DD, empty = today
+dbutils.widgets.text("run_date", "")                # job start (UTC) or YYYY-MM-DD; empty = today in cfg.timezone
 
 OBJECT_NAME  = "payments"
 TARGET_TABLE = "retail_insights.stage_adyen.payments"
 SOURCE_FILES = ["raw/adyen/payments_*.csv", "raw/adyen/payments.csv"]   # dated files (+ an older undated one)
 FILE_FORMAT  = "csv"
 
-import datetime as dt
 import glob
 import os
 import sys
@@ -52,13 +51,14 @@ for m in [m for m in sys.modules if m.split(".")[0] in ("retail_insights", "test
     del sys.modules[m]
 
 from retail_insights.framework import FrameworkConfig, RunContext                        # noqa: E402
+from retail_insights.framework.run_context import processing_date                       # noqa: E402
 from retail_insights.macros import (archive_file, archive_path, delta_column_of, get_increment_stage,  # noqa: E402
                                     get_object, set_last_execution, start_reload)
 from tests.dq import DQRun                                                              # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
 ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
-RUN_DATE = dt.date.fromisoformat(dbutils.widgets.get("run_date") or dt.date.today().isoformat())
+RUN_DATE = processing_date(dbutils.widgets.get("run_date"), cfg.timezone)   # local date, not the UTC date
 OBJ = get_object(spark, cfg, OBJECT_NAME)
 DELTA_COLUMN = delta_column_of(OBJ)      # object_config.delta_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE
 RELOAD = OBJ.wants_reload               # object_config.last_execution_status = RELOAD (set by hand)

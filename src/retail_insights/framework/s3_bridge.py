@@ -7,6 +7,9 @@ location, so every delivery is written to both places and the pipeline's moves a
     archive/<system>/YYYY/MM/DD/<file>   volume -> S3      mirror_moves()                      loaded files
     error/<system>/YYYY/MM/DD/<file>     volume -> S3      mirror_moves()                      rejected files
 
+mirror_moves() runs as the last task of stage_load (notebooks/landing/sync_s3_archive), right after the stage
+notebooks archived the files in the volume, and again at the start of put_delivery_s3 as a safety net.
+
 Credentials: an IAM access key limited to the bucket, stored once in the Databricks secret scope
 (default ``aws``: keys ``access_key_id`` and ``secret_access_key``) by notebooks/landing/setup_aws_secret.
 The key is read with dbutils.secrets.get at run time; it is never printed, logged or written to a file.
@@ -52,6 +55,13 @@ def plan_mirror(volume_moved: dict[str, int], s3_all: dict[str, int]) -> tuple[l
         else:
             copies.append(key)
     return moves, copies
+
+
+def stuck_in_s3_raw(s3_raw: dict[str, int], volume_raw: dict[str, int], volume_archive: dict[str, int]) -> list[str]:
+    """S3 raw/ keys that are already loaded but were not moved: not waiting in the volume raw/, and a file of the same
+    name sits in the volume archive/ (mirror_moves skipped them because the sizes differ)."""
+    archived = {os.path.basename(SUFFIX.sub("", k)) for k in volume_archive}
+    return sorted(k for k in s3_raw if k not in volume_raw and os.path.basename(k) in archived)
 
 
 # ---------------------------------------------------------------------------- clients and listings

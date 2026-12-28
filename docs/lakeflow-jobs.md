@@ -15,7 +15,7 @@ gantt
     section 📥 Landing
     landing_load  (1 task)          :l, 06:00, 15m
     section 🟣 Stage
-    stage_load    (10 tasks)        :s, 06:30, 40m
+    stage_load    (10 tasks + sync) :s, 06:30, 40m
     section 🟤 Bronze
     bronze_load   (10 tasks)        :b, 07:30, 40m
     section ⚪ Silver
@@ -68,6 +68,10 @@ flowchart LR
 
 🟢 wave 1 (no parents) · 🔵 wave 2 · 🟣 wave 3 · 🟠 wave 4 – never more than 4 tasks at once (Free Edition limit is 5).
 
+`stage_load` has one more task, **`sync_s3_archive`**, after all 10 tables (`run_if: ALL_DONE`, so it also runs when a
+table failed): it moves the files the tables archived in the volume from S3 `raw/` to the same `archive/` / `error/`
+path in S3, and fails if a loaded file is still stuck in S3 `raw/`.
+
 ### Gold (dimensions first, then facts)
 
 ```mermaid
@@ -97,7 +101,7 @@ flowchart LR
 | `max_concurrent_runs` | `1` + `queue.enabled: true` | Two runs never move the same watermark at once |
 | `timeout_seconds` | `7200` | Stops a stuck run |
 | Parameter `run_id` | `{{job.run_id}}` | All tasks of one run share one 5-digit batch (`metadata.batch_log`) |
-| Parameter `run_date` (stage) | `{{job.start_time.iso_date}}` | Archive folder date and `LH_LOAD_DATE` |
+| Parameter `run_date` (stage) | `{{job.start_time.iso_datetime}}` (UTC) | Turned into the local date (`timezone` in `dev.yaml`, America/Chicago) for the archive folder and `LH_LOAD_DATE` – the UTC date is a day ahead in the evening |
 | `schedule.pause_status` | `PAUSED` | Turn on in *Schedules & Triggers* when wanted |
 | `git_source` | GitHub, branch `dev` | No user name, workspace path or email in the file; works in any workspace |
 | Task retries | `max_retries: 0`, `disable_auto_optimization: true` | Failures are looked at, fixed, then *Repair run* |
