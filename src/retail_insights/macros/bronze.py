@@ -13,9 +13,11 @@ Steps (stage rows with unix_millis(LH_LOADED_DTS) > object_state.watermark, laye
 
     0. reload   object_config BRONZE row last_execution_status = RELOAD: empty the bronze table, watermark 0
     1. batches  the stage batches loaded after the watermark (one LH_BATCH_ID each), oldest batch first
-    2. latest   per batch, one row per business key: the newest version (delta column in epoch ms, then LH_ROW_ID);
-                rows without a business key are skipped
-    3. MERGE    into bronze on the business key
+    2. latest   per batch and delivered file (LH_SOURCE_FILE_PATH, in delivery order), one row per business key:
+                the newest version (delta column in epoch ms, then LH_ROW_ID); rows without a business key are
+                skipped. A batch normally holds one file per table; after a stage RELOAD it holds them all, and
+                merging file by file keeps every version as its own bronze commit for silver SCD2
+    3. MERGE    into bronze on the business key (one MERGE per file)
                   new key                 -> INSERT (LH_OPERATION_CHANGE = INSERT, or DELETE if it arrives deleted),
                                              next LH_ROW_ID
                   newer version of a key  -> UPDATE (UPDATE; DELETE when the source deleted it; INSERT when a deleted
@@ -275,12 +277,20 @@ def get_increment_bronze(spark: "SparkSession", *, object_name: str, cfg: Framew
                 batch_rows = stage.where(F.col("LH_BATCH_ID") == F.lit(stage_batch))
                 n_stage = batch_rows.count()
                 batch_wm = int(batch_rows.agg(F.max(stage_load_millis())).first()[0])
-                src = stage_versions(batch_rows, business_key=business_key, business_columns=business,
-                                     delta_column=delta_column, bronze_batch_id=bronze_batch)
-                src = with_row_ids(src, spark.table(bronze_table), business_key)
-                n_keys = src.count()
-                src.createOrReplaceTempView(view)
-                spark.sql(merge_sql(bronze_table, view, business_key, business))
+                # one MERGE per delivered file, in delivery order: a batch normally holds one file per table, but a
+                # stage RELOAD puts every archived file in one batch - merging file by file keeps each version as
+                # its own bronze commit, so silver (Change Data Feed) still sees every SCD2 version
+                files = [r["f"] for r in batch_rows.groupBy(F.col("LH_SOURCE_FILE_PATH").alias("f"))
+                         .agg(F.min("LH_ROW_ID").alias("r")).orderBy("r").collect()]
+                n_keys = 0
+                for f in files:
+                    file_rows = batch_rows.where(F.col("LH_SOURCE_FILE_PATH").eqNullSafe(F.lit(f)))
+                    src = stage_versions(file_rows, business_key=business_key, business_columns=business,
+                                         delta_column=delta_column, bronze_batch_id=bronze_batch)
+                    src = with_row_ids(src, spark.table(bronze_table), business_key)
+                    n_keys += src.count()
+                    src.createOrReplaceTempView(view)
+                    spark.sql(merge_sql(bronze_table, view, business_key, business))
                 ops = {r["op"]: int(r["n"]) for r in (
                     spark.table(bronze_table)
                     .where((F.col("LH_BATCH_ID") == bronze_batch) & (F.col("LH_STAGE_BATCH_ID") == stage_batch))

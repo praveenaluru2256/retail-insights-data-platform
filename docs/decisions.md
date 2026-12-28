@@ -57,6 +57,21 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-046 – Bronze merges each delivered file separately
+
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
+
+**Context.** Bronze kept the newest version per key of each stage batch. A stage RELOAD puts every archived file into
+one batch, so the intermediate versions inside that batch never reached bronze, and silver SCD2 could not see them
+(the stores manager change of 2026-01-02 was lost by the 2026-12-27 RELOAD).
+
+**Decision.** Within a stage batch, bronze runs one MERGE per `LH_SOURCE_FILE_PATH`, in delivery order (lowest
+`LH_ROW_ID` first). Hourly batches hold one file per table, so they behave exactly as before.
+
+**Consequences.** A RELOAD keeps every delivered version as its own bronze commit; silver reads them commit by commit
+through the Change Data Feed. Versions already lost by the earlier RELOAD are not rebuilt automatically (see the
+stores note in silver-layer.md).
+
 ## ADR-045 – Run identity from the notebook context; every metadata NULL accounted for
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
 
