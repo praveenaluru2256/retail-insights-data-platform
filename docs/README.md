@@ -38,6 +38,7 @@ First time here? Start with [🧭 How to explore this project](how-to-explore.md
 
 | # | Document | What you learn |
 |---|---|---|
+| 0 | [🚦 CI / CD](ci-cd.md) | Checks on every pull request, deployment of the jobs on every merge into main |
 | 1 | [🏗️ Architecture](architecture.md) | End-to-end flow, S3 design, Unity Catalog, naming, security |
 | 2 | [⚡ Spark architecture](spark-architecture.md) | Serverless compute, notebook → Spark work, Delta features, performance rules |
 | 3 | [🟢 Metadata framework](metadata-framework.md) | `object_config`, `object_state`, logs, watermarks per layer |

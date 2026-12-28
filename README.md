@@ -28,7 +28,7 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Alerts](https://img.shields.io/badge/alerts-email%20%2B%20check%20query-E03131?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
 
-[🧭 How to explore](docs/how-to-explore.md) · [🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
+[🧭 How to explore](docs/how-to-explore.md) · [🚦 CI / CD](docs/ci-cd.md) · [🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
 
 <br/>
 
@@ -278,6 +278,7 @@ retail-insights-data-platform/
 | 8 | Orchestration: 5 Lakeflow jobs from GitHub | ✅ Done |
 | 9 | Power BI semantic model, 9 business pages (with an Executive Summary) and 4 Pipeline Ops pages | ✅ Done |
 | 10 | Design documentation | ✅ Done |
+| 11 | CI / CD: GitHub Actions checks on every pull request, Databricks Asset Bundle deploy on every merge into main | ✅ Done |
 
 ---
 

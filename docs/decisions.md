@@ -72,6 +72,23 @@ one batch, so the intermediate versions inside that batch never reached bronze, 
 through the Change Data Feed. Versions already lost by the earlier RELOAD are not rebuilt automatically (see the
 stores note in silver-layer.md).
 
+## ADR-047 – CI on every pull request, CD with a Databricks Asset Bundle
+
+**Date:** 2026-12-28 · **Phase:** 7 · **Status:** Accepted
+
+**Context.** Jobs were created by pasting `jobs/*.yml` into the Jobs UI, and nothing checked a pull request before it
+was merged. Going live needs repeatable deployment from `main` and a gate in front of it.
+
+**Decision.** GitHub Actions `ci.yml` runs lint, compile and unit tests (framework rules, bronze versions on local
+Spark, job files, bundle, credential scan) on every pull request into `dev` / `main`. `cd.yml` runs on every merge
+into `main`: the same checks, `databricks bundle validate`, an optional approval, then `databricks bundle deploy -t
+prod`. `databricks.yml` includes the unchanged job files and only overrides the Git branch (`main`) and the alert
+email (a variable fed from a GitHub secret). The existing jobs are bound to the bundle once, so their ids, schedules
+and run history stay.
+
+**Consequences.** Job settings live in Git and deploy the same way every time; secrets stay in GitHub / Databricks.
+DDL and SQL alerts remain manual, reviewed steps.
+
 ## ADR-045 – Run identity from the notebook context; every metadata NULL accounted for
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
 
