@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 from ..framework.batch import allocate_batch
 from ..framework.retry import with_conflict_retry
 from ..framework.config import LAST_EXECUTION_STATUSES, FrameworkConfig, ObjectConfig, load_object_configs
-from ..framework.errors import ErrorType, Severity, log_error
+from ..framework.errors import ErrorType, Severity, error_trace, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.landing import dated_rel_path
 from ..framework.run_context import RunContext, processing_date
@@ -173,7 +173,7 @@ def get_increment_stage(spark: "SparkSession", df: "DataFrame", *, object_name: 
             mark_failure(spark, cfg, obj.object_id, Layer.STAGE)
             e.execution_error_id = log_error(                      # metadata.execution_error, linked to the execution
                 spark, cfg, run_ctx, error_type=ErrorType.RUNTIME, error_code=type(e).__name__,
-                error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL,
+                error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL, record_payload=error_trace(e),
                 execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                 layer=Layer.STAGE, source_file=source_file)
             raise

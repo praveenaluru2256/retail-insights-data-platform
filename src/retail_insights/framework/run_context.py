@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import getpass
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -13,8 +13,10 @@ from zoneinfo import ZoneInfo
 class RunContext:
     """run_id groups every execution of one notebook / workflow run.
 
-    In a Databricks job, pass {{job.run_id}}, {{job.id}} and {{task.name}} as notebook
-    parameters (Phase 7). Interactively, a UUID prefixed with 'manual-' is used.
+    run_id comes from the job parameter {{job.run_id}} (interactively: a UUID prefixed with 'manual-').
+    job_id and task_key are read from the notebook's Databricks context when they are not passed, and
+    executed_by is the Spark session user (current_user(): the job's run-as identity), so batch_log,
+    dq_results and dq_logs always say which job, task and identity wrote them.
     """
 
     run_id: str = field(default_factory=lambda: f"manual-{uuid.uuid4()}")
@@ -29,19 +31,14 @@ class RunContext:
                     task_key: str | None = None, executed_by: str | None = None) -> "RunContext":
         def clean(v: str | None) -> str | None:
             # Unresolved job placeholders such as '{{job.run_id}}' count as missing.
-            return None if not v or v.startswith("{{") else v
+            return None if not v or str(v).startswith("{{") else str(v)
 
-        user = executed_by
-        if not user:
-            try:
-                user = getpass.getuser()
-            except Exception:  # noqa: BLE001 - user lookup is best effort
-                user = None
+        nb = notebook_context()
         return cls(
             run_id=clean(run_id) or f"manual-{uuid.uuid4()}",
-            job_id=clean(job_id),
-            task_key=clean(task_key),
-            executed_by=user,
+            job_id=clean(job_id) or clean(nb.get("jobId")),
+            task_key=clean(task_key) or clean(nb.get("taskKey")),
+            executed_by=clean(executed_by) or current_user() or clean(nb.get("user")),
         )
 
     def with_batch(self, batch_id: int) -> "RunContext":
@@ -49,6 +46,34 @@ class RunContext:
         from dataclasses import replace
 
         return replace(self, batch_id=int(batch_id))
+
+
+def notebook_context() -> dict:
+    """The Databricks notebook context as a flat dict (jobId, taskKey, user, ...); {} outside Databricks.
+
+    A job task's context carries jobId and taskKey; an interactive run has neither (they stay NULL).
+    """
+    try:
+        from databricks.sdk.runtime import dbutils  # type: ignore[import-not-found]
+        raw = json.loads(dbutils.notebook.entry_point.getDbutils().notebook().getContext().safeToJson())
+    except Exception:  # noqa: BLE001 - not on Databricks / context not available
+        return {}
+    flat: dict = {}
+    for part in ("attributes", "tags", "extraContext"):
+        if isinstance(raw.get(part), dict):
+            flat.update({k: v for k, v in raw[part].items() if v not in (None, "")})
+    flat.update({k: v for k, v in raw.items() if isinstance(v, (str, int)) and v != ""})
+    return flat
+
+
+def current_user() -> str | None:
+    """The identity the Spark session runs as (a job's run-as user or service principal); None without Spark."""
+    try:
+        from pyspark.sql import SparkSession
+        spark = SparkSession.getActiveSession()
+        return spark.sql("SELECT current_user()").first()[0] if spark is not None else None
+    except Exception:  # noqa: BLE001 - best effort
+        return None
 
 
 def processing_date(value: str | None, tz: str = "America/Chicago") -> date:

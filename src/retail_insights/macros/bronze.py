@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING
 
 from ..framework.batch import allocate_batch
 from ..framework.config import FrameworkConfig, ObjectConfig
-from ..framework.errors import ErrorType, Severity, log_error
+from ..framework.errors import ErrorType, Severity, error_trace, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.run_context import RunContext
 from ..framework.stage import LH_STAGE_COLUMNS
@@ -292,7 +292,7 @@ def get_increment_bronze(spark: "SparkSession", *, object_name: str, cfg: Framew
                 mark_failure(spark, cfg, obj.object_id, Layer.BRONZE)
                 e.execution_error_id = log_error(
                     spark, cfg, run_ctx, error_type=ErrorType.RUNTIME, error_code=type(e).__name__,
-                    error_message=f"{type(e).__name__}: {e} (stage batch {stage_batch})", severity=Severity.CRITICAL,
+                    error_message=f"{type(e).__name__}: {e} (stage batch {stage_batch})", severity=Severity.CRITICAL, record_payload=error_trace(e),
                     execution_id=ex.execution_id, object_id=obj.object_id, object_name=object_name,
                     layer=Layer.BRONZE)
                 raise

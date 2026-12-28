@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS retail_insights.metadata.object_state (
   LAYER                     STRING         NOT NULL COMMENT 'Layer the watermark belongs to: STAGE | BRONZE | SILVER | GOLD',
   DELTA_COLUMN              STRING                  COMMENT 'Column the watermark was taken from (STAGE: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE, BRONZE: stage LH_LOADED_DTS); a load stops if object_config.delta_column no longer matches',
   WATERMARK                 BIGINT                  COMMENT 'Highest delta column value loaded into the layer (STAGE: epoch milliseconds UTC, e.g. 1798388994000; BRONZE: epoch milliseconds UTC of the stage LH_LOADED_DTS of the last stage batch merged, e.g. 1798471200123; SILVER: the last bronze commit version read from its Change Data Feed); the next load reads only rows above it (0 = load everything)',
-  LAST_LOAD_DATE            DATE                    COMMENT 'Processing date of the last delivery loaded (its archive/<system>/YYYY/MM/DD folder)',
+  LAST_LOAD_DATE            DATE                    COMMENT 'Date (America/Chicago) of the last successful load: STAGE = processing date of the delivery (its archive/<system>/YYYY/MM/DD folder); BRONZE / SILVER / GOLD = the day the layer last loaded',
   LAST_LOADED_RUN_ID        STRING                  COMMENT 'Job run id of the last successful load (runs with no new files leave it unchanged)',
   LAST_SUCCESS_AT           TIMESTAMP               COMMENT 'When the last successful load finished',
   CONSECUTIVE_FAILURES      INT            NOT NULL COMMENT 'Failed loads in a row since the last success (reset to 0 on success)',

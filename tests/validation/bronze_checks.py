@@ -100,8 +100,13 @@ def _check(rule: Rule, dq: "DQRun", bronze, latest_stage, joined, business_key: 
                              sample=sample, message=f"{n} row(s) with {col} not in {allowed}" if n else
                              f"{col} in {allowed}")
     if t == "expression":
-        n = bronze.where(f"NOT ({rule.expression})").count()
+        bad = bronze.where(f"NOT ({rule.expression})")
+        n = bad.count()
+        keys = [k for k in (business_key or []) if k in bronze.columns]
+        sample = sample_text("|".join(str(v) for v in r) for r in bad.select(*keys).limit(5).collect()) \
+            if n and keys else None                             # up to 5 business keys that break the rule
         return Outcome.check(n == 0, checked=total, failed=n, expected=rule.expression, actual=f"{n} rows break it",
+                             sample=sample,
                              message=f"{n} of {total} rows break: {rule.expression}" if n else rule.description)
     if t == "stage_to_bronze":
         keys = latest_stage().count()

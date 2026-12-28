@@ -166,6 +166,28 @@ class DQRun:
               f"delta column {self.delta_column}")
 
     # ------------------------------------------------------------------ helpers
+    @property
+    def task_key(self) -> str | None:
+        """The job task that ran the checks: the notebook context's taskKey; for a job run without it, the task
+        naming rule <layer>_<object> (stage_customers, gold_dim_store); NULL for an interactive run."""
+        key = getattr(self.ctx, "task_key", None)
+        if key:
+            return key
+        return None if str(self.ctx.run_id).startswith("manual-") else f"{self.layer}_{self.object_name}".lower()
+
+    def execution_id(self) -> str | None:
+        """The latest metadata.execution_log row of this object, layer and run (links errors to their load)."""
+        if self.object_id is None:
+            return None
+        try:
+            row = self.spark.sql(
+                f"SELECT EXECUTION_ID FROM {self.cfg.table('execution_log')} "
+                "WHERE RUN_ID = :r AND OBJECT_ID = :o AND upper(LAYER) = upper(:l) ORDER BY START_TS DESC LIMIT 1",
+                args={"r": str(self.ctx.run_id), "o": int(self.object_id), "l": self.layer}).first()
+        except Exception:  # noqa: BLE001 - best effort
+            return None
+        return row[0] if row else None
+
     def rules_of(self, group: str) -> list[Rule]:
         return [r for r in self.rules if (r.rule_group or "").upper() == group.upper()]
 
@@ -179,7 +201,7 @@ class DQRun:
             "checked_count": outcome.checked, "failed_count": outcome.failed,
             "expected_value": outcome.expected, "actual_value": outcome.actual, "failed_sample": outcome.sample,
             "source_file": source_file, "message": outcome.message,
-            "task_key": getattr(self.ctx, "task_key", None),
+            "task_key": self.task_key,
             "checked_at": datetime.now(timezone.utc).replace(tzinfo=None),
         })
         return outcome
@@ -304,7 +326,7 @@ class DQRun:
                "files_checked": self.files_checked, "rows_loaded": sum(f.rows_loaded for f in self.loaded),
                "rules_checked": len(self.results), "passed": n[PASSED], "failed_error": err,
                "failed_warn": n[FAILED] - err, "skipped": n[SKIPPED], "dq_status": self.dq_status(),
-               "message": message, "task_key": getattr(self.ctx, "task_key", None), "started_at": self.started_at,
+               "message": message, "task_key": self.task_key, "started_at": self.started_at,
                "ended_at": datetime.now(timezone.utc).replace(tzinfo=None)}
         return upper_names(self.spark.createDataFrame([row], schema),        # dq_logs: UPPER CASE metadata
                            "object_name", "target_table", "delta_column", "dq_status", "message", "task_key")
@@ -328,12 +350,14 @@ class DQRun:
         error_notification one row for the failed task (status LOGGED; the job's on-failure email delivers it)
         Nothing is written when everything passed (WARN rules only go to dq_results / dq_logs).
         """
-        from retail_insights.framework.errors import ErrorType, Severity, log_error
+        from retail_insights.framework.errors import ErrorType, Severity, error_trace, log_error
         from retail_insights.framework.notifications import Channel, notify
         from retail_insights.macros import set_last_execution
 
         status = "FAILED" if run_error is not None else ("ERROR" if self.dq_status() == "FAILED" else "SUCCESS")
-        common = dict(object_id=self.object_id, object_name=self.object_name, layer=self.layer)
+        execution_id = self.execution_id()
+        common = dict(object_id=self.object_id, object_name=self.object_name, layer=self.layer,
+                      execution_id=execution_id)
         lines: list[str] = []
         status_error = None
         try:                                    # object_config last_run_id / last_execution_status (this layer's row)
@@ -354,14 +378,17 @@ class DQRun:
             if not getattr(run_error, "execution_error_id", None):
                 log_error(self.spark, self.cfg, self.ctx, error_type=ErrorType.RUNTIME,
                           error_code=type(run_error).__name__, error_message=f"{type(run_error).__name__}: {run_error}",
-                          severity=Severity.CRITICAL, **common)
+                          severity=Severity.CRITICAL, record_payload=error_trace(run_error), **common)
         if self.stop_message:
             lines.append(self.stop_message)
             header = next((r for r in self.failures() if r["rule_group"] == "HEADER" and r["severity"] == ERROR), None)
             log_error(self.spark, self.cfg, self.ctx, error_type=ErrorType.FILE_VALIDATION,
                       error_code=f"FILE_{header['rule_type'].upper()}" if header else "FILE_REJECTED",
                       error_message=self.stop_message, severity=Severity.ERROR,
-                      source_file=header["source_file"] if header else None, **common)
+                      source_file=header["source_file"] if header else None,
+                      record_key=header["rule_id"] if header else None,
+                      record_payload=(f"EXPECTED {header['expected_value']}; ACTUAL {header['actual_value']}"
+                                      if header else None), **common)
         for r in self.failures():
             if r["severity"] != ERROR or r["rule_group"] == "HEADER":
                 continue
@@ -369,12 +396,13 @@ class DQRun:
             log_error(self.spark, self.cfg, self.ctx, error_type=ErrorType.DATA_QUALITY,
                       error_code=f"DQ_{r['rule_type'].upper()}", error_message=r["message"] or r["rule_id"],
                       severity=Severity.ERROR, source_file=r["source_file"], record_key=r["rule_id"],
-                      record_payload=r["failed_sample"], **common)
+                      record_payload=r["failed_sample"] or (f"EXPECTED {r['expected_value']}; "
+                                                            f"ACTUAL {r['actual_value']}"), **common)
         if lines:
             notify(self.spark, self.cfg, self.ctx, channel=Channel.EMAIL, severity="ERROR",
                    recipients=self.recipients,
                    subject=f"{self.layer.title()} load failed: {self.target_table} (run {self.ctx.run_id})",
-                   message="\n".join(lines)[:4000], object_id=self.object_id)
+                   message="\n".join(lines)[:4000], object_id=self.object_id, execution_id=execution_id)
         if run_error is not None:
             raise run_error
         self.raise_if_failed()

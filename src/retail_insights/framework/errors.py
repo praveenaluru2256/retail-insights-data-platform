@@ -25,6 +25,14 @@ class Severity:
     CRITICAL = "CRITICAL"
 
 
+def error_trace(exc: BaseException, limit: int = 4000) -> str:
+    """The last lines of the exception's traceback (record_payload of RUNTIME errors), at most `limit` chars."""
+    import traceback
+
+    text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    return text[-limit:]
+
+
 def log_error(
     spark: "SparkSession",
     cfg: FrameworkConfig,
