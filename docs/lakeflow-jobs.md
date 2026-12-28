@@ -28,7 +28,7 @@ gantt
 |---|---|---|---|---|
 | `landing_load` | [landing_load.yml](../jobs/landing_load.yml) | generator → S3 `raw/` + volume `raw/` | 06:00 | `metadata.delivery_log` (next day) |
 | `stage_load` | [stage_load.yml](../jobs/stage_load.yml) | volume → `stage_<system>.*` | 06:30 | delta column, epoch ms |
-| `bronze_load` | [bronze_load.yml](../jobs/bronze_load.yml) | stage → `bronze_<system>.*` | 07:30 | stage `LH_BATCH_ID` |
+| `bronze_load` | [bronze_load.yml](../jobs/bronze_load.yml) | stage → `bronze_<system>.*` | 07:30 | stage `LH_LOADED_DTS` (epoch ms) |
 | `silver_load` | [silver_load.yml](../jobs/silver_load.yml) | bronze CDF → `silver_<system>.*` | 08:30 | bronze `_commit_version` |
 | `gold_load` | [gold_load.yml](../jobs/gold_load.yml) | silver → `gold.*` | 09:30 | silver `LH_BATCH_ID` |
 
