@@ -1,4 +1,40 @@
-# Stage Layer
+# 🟣 Stage layer
+
+> **Purpose:** the first table copy of every delivery – LH lineage columns + business columns exactly as delivered,
+> appended under a 5-digit batch. Next: [bronze](bronze-layer.md) · Overview: [architecture](architecture.md)
+
+```mermaid
+flowchart LR
+    R["📁 volume raw/&lt;system&gt;/<br/>&lt;object&gt;_&lt;YYYYMMDD&gt;.&lt;ext&gt;"] --> H{"0 · header checks"}
+    H -- fail --> E["error/ + execution_error"]
+    H -- pass --> L["1-2 · get_increment_stage<br/>delta column (epoch ms) &gt; watermark"]
+    L --> T[("stage_&lt;system&gt;.&lt;object&gt;<br/>append · LH_BATCH_ID")]
+    L --> A["3 · archive/&lt;system&gt;/YYYY/MM/DD/"]
+    A --> RC["4 · reconcile<br/>source ⇄ stage"]
+    RC --> DQ["5 · column / row / table rules"]
+    DQ --> M[("🟢 dq_results · dq_logs<br/>object_state · batch_log")]
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    class R,A vol
+    class H,L,T,RC stage
+    class DQ,M meta
+    class E bad
+```
+
+| At a glance | |
+|---|---|
+| Tables | 10, in 8 schemas `stage_<system>` |
+| Load | append-only, every delivered version kept |
+| Watermark | max delta column (`SYSTEMMODIFIEDDATE` / `LASTMODIFIEDDATE`) in epoch ms – `object_state` layer STAGE |
+| Function | `get_increment_stage` (`src/retail_insights/macros/stage.py`) |
+| Job | `stage_load` 06:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+
+---
 
 `landing` (files) ─► **`stage_<system>`** (Delta, latest run) ─► `bronze` ─► `silver` ─► `gold`
 
@@ -14,10 +50,10 @@ housekeeping) columns **first**, then the business columns **exactly as delivere
 | 4.2 | File discovery + 3 file checks, bad files → `error/` | Done |
 | 4.3 | Landing → Stage load for every delivery mode | Done |
 | 4.4 | Daily deliveries, archive, reruns, retries, recovery | Done |
-| 4.5 | Stage validation, docs, PR | Planned |
+| 4.5 | Stage validation, docs, PR | Done |
 | 4.4c | Delta column watermark: `LASTMODIFIEDDATE` > `watermark` (epoch ms) | Done |
 | 4.4d | One notebook per table: read → `get_increment_stage` (delta column > watermark) → archive; no S3 in Stage | Done |
-| 4.6+ | Stage → Bronze | Planned |
+| 4.6+ | Stage → Bronze | Done – see [bronze-layer.md](bronze-layer.md) |
 
 ## One notebook per table
 
