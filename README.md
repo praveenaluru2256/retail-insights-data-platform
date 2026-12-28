@@ -7,6 +7,10 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 
 *Designed and built by **Praveen Aluru**, Data Engineer*
 
+> **View only.** © 2026 Praveen Aluru – all rights reserved. You are welcome to read this project. Cloning, forking,
+> downloading, copying or reusing any part of it (code, SQL, documents, diagrams, report) is not permitted without my
+> written permission – see [LICENSE](LICENSE).
+
 ![AWS S3](https://img.shields.io/badge/AWS-S3-FF9900?style=for-the-badge&logo=amazons3&logoColor=white)
 ![Databricks](https://img.shields.io/badge/Databricks-Serverless-FF3621?style=for-the-badge&logo=databricks&logoColor=white)
 ![Apache Spark](https://img.shields.io/badge/Apache-Spark-E25A1C?style=for-the-badge&logo=apachespark&logoColor=white)
