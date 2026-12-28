@@ -21,7 +21,7 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Report](https://img.shields.io/badge/Power%20BI-8%20pages%20·%2024%20measures-F2C811?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
 
-[🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📝 Decisions](docs/decisions.md)
+[🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
 
 </div>
 
@@ -115,6 +115,9 @@ flowchart LR
 
 Serverless **performance optimized** compute, parents before children inside each job, notebooks pulled straight
 from GitHub (`git_source`, branch `dev`), hourly schedules (CST) – landing :00, stage :05, bronze :20, silver :40, gold :00. ➡️ [lakeflow-jobs.md](docs/lakeflow-jobs.md)
+
+📧 **Alerts:** each job emails on failure and when it runs past its slot; two hourly SQL alerts email new errors and
+warnings from the metadata, each row with a ready **CHECK_QUERY** to paste into the SQL Editor. ➡️ [alerts.md](docs/alerts.md)
 
 ---
 

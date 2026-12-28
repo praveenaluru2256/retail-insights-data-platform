@@ -43,8 +43,9 @@ flowchart LR
 | 7 | [🟡 Gold layer](gold-layer.md) | Star schema, point-in-time keys, unknown members, KPI views |
 | 8 | [✅ Data quality](data-quality.md) | Rules, checks per layer, ERROR vs WARN, reconciliation |
 | 9 | [⏰ Lakeflow Jobs](lakeflow-jobs.md) | 5 jobs, task graphs, schedule, settings, recovery |
+| 9a | [📧 Email alerts](alerts.md) | Job failure / duration emails, hourly SQL alerts with a CHECK_QUERY per problem |
 | 10 | [🧮 Semantic model](semantic-model.md) | Power Query rules, star relationships, 24 measures |
-| 11 | [📊 Power BI reports](power-bi-reports.md) | 8 pages, layout, theme, design choices |
+| 11 | [📊 Power BI reports](power-bi-reports.md) | 8 business + 4 Pipeline Ops pages, layout, theme, design choices |
 | 12 | [🐙 GitHub & branching](branching-strategy.md) | Branches, PR flow, Git folder, what never goes in Git |
 
 ## 🛠️ Operations and reference

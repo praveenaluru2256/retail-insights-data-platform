@@ -57,6 +57,25 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-044 – Email alerts: job notifications + hourly SQL alerts with a check query
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** (1) Every job emails *On failure* and *On duration warning* (skipped / canceled runs muted); the
+warning comes from a `health` rule `RUN_DURATION_SECONDS` sized to the job's slot (5 / 15 / 20 / 20 / 30 min).
+(2) A view `metadata.v_pipeline_issues` turns failed loads, logged errors, failed data-quality rules and exhausted
+quarantine records into one row each with a `CHECK_QUERY`. (3) Two Databricks SQL alerts (*Pipeline Errors* for
+ERROR / CRITICAL, *Pipeline Warnings* for WARN / WARNING) run hourly at :58 over the last 60 minutes and email the
+rows with a custom template.
+
+**Why.** Free Edition serverless cannot send mail from the code (no outbound SMTP), and job emails say only that a
+task failed. The SQL alerts reach WARN rules and quarantine (which never fail a task) and put the investigating SQL
+in the email. Non-overlapping hourly windows email each problem once; *Always* keeps a second bad hour from going
+silent.
+
+**Consequences.** Addresses live in the workspace UI, not in Git. A problem recorded between :58 and the hour
+boundary is covered by the next window. Exhausted quarantine is reported once (on the 3rd try). Pause the alerts
+with the jobs.
+
 ## ADR-043 – Pipeline Ops pages in the same Power BI report
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
 
