@@ -139,7 +139,8 @@ stores + products ──► inventory   orders + products ──► order_items 
 orders ──► payments
 ```
 
-- **Create / update:** Jobs & Pipelines → the job (or *Create → Job*) → ⋮ → *Edit as YAML* → paste the file → Save.
+- **Create / update:** in production, merge the job file change into `main` and CD deploys it ([ci-cd.md](ci-cd.md)).
+  By hand (new workspace): Jobs & Pipelines → *Create → Job* → ⋮ → *Edit as YAML* → paste the file → Save.
 - **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch); stage also gets
   `run_date = {{job.start_time.iso_datetime}}` (UTC; turned into the local date of `timezone` in `dev.yaml`
   for the archive folder and `LH_LOAD_DATE`).
@@ -185,7 +186,9 @@ repository from their own folder, and the jobs run from GitHub. In a new workspa
 3. **S3:** create your bucket ([`docs/setup-s3.md`](setup-s3.md)), put its name and region in
    `config/environments/dev.yaml` (`aws.bucket`, `aws.region` - the only workspace-specific settings), then store
    its IAM key with `notebooks/landing/setup_aws_secret` (secret scope `aws`; the key never goes into Git).
-4. **Jobs:** create the 5 jobs from `jobs/*.yml` (Edit as YAML → paste → Save); add your failure email in each job.
+4. **Jobs:** either create the 5 jobs from `jobs/*.yml` (Edit as YAML → paste → Save) and add your failure email in
+   each job, or set up CD (GitHub secrets and a first CD run, [ci-cd.md](ci-cd.md#4-one-time-setup-step-by-step--done-28-dec-2026))
+   and let the bundle create them with the email from the secret.
 5. Run `landing_load`, then `stage_load`, `bronze_load`, `silver_load`, `gold_load`. Silver and gold start from
    empty tables, so their first run loads everything (silver reads the whole bronze feed from version 0).
 

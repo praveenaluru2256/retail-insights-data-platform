@@ -86,6 +86,9 @@ prod`. `databricks.yml` includes the unchanged job files and only overrides the 
 email (a variable fed from a GitHub secret). The existing jobs are bound to the bundle once, so their ids, schedules
 and run history stay.
 
+**Outcome.** Live on 28 Dec 2026: the five jobs were bound by id on the first CD run, deployed from `main` and verified
+by the pipeline itself. Job settings now change only through a merge into `main`.
+
 **Consequences.** Job settings live in Git and deploy the same way every time; secrets stay in GitHub / Databricks.
 DDL and SQL alerts remain manual, reviewed steps.
 

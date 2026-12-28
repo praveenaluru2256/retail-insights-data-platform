@@ -27,6 +27,9 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Report](https://img.shields.io/badge/Power%20BI-13%20pages%20·%2047%20measures-F2C811?style=flat-square)
 ![Alerts](https://img.shields.io/badge/alerts-email%20%2B%20check%20query-E03131?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
+<br/>
+[![CI](https://github.com/praveenaluru2256/retail-insights-data-platform/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/praveenaluru2256/retail-insights-data-platform/actions/workflows/ci.yml)
+[![CD](https://github.com/praveenaluru2256/retail-insights-data-platform/actions/workflows/cd.yml/badge.svg?branch=main)](https://github.com/praveenaluru2256/retail-insights-data-platform/actions/workflows/cd.yml)
 
 [🧭 How to explore](docs/how-to-explore.md) · [🚦 CI / CD](docs/ci-cd.md) · [🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
 
@@ -278,14 +281,15 @@ retail-insights-data-platform/
 | 8 | Orchestration: 5 Lakeflow jobs from GitHub | ✅ Done |
 | 9 | Power BI semantic model, 9 business pages (with an Executive Summary) and 4 Pipeline Ops pages | ✅ Done |
 | 10 | Design documentation | ✅ Done |
-| 11 | CI / CD: GitHub Actions checks on every pull request, Databricks Asset Bundle deploy on every merge into main | ✅ Done |
+| 11 | CI / CD: GitHub Actions checks on every pull request, Databricks Asset Bundle deploy on every merge into main (live 28 Dec 2026) | ✅ Done |
 
 ---
 
 ## 🔐 Security
 
 - No credentials, tokens, account keys or `.databrickscfg` are ever committed (`.gitignore` blocks the usual files).
-- The AWS key lives only in the Databricks secret scope `aws`; the Databricks token only in Power BI Desktop.
+- The AWS key lives only in the Databricks secret scope `aws`; Databricks tokens only in Power BI Desktop and in the
+  GitHub secret `DATABRICKS_TOKEN` used by CD (masked in logs, rotated every 90 days).
 - `.env.example` holds placeholders; copy it to `.env` (git-ignored) for local use.
 
 ---
