@@ -108,7 +108,9 @@ def get_increment_gold(spark: "SparkSession", *, object_name: str, build_sql: st
         raise ValueError(f"business key column(s) {bad_key} are not returned by BUILD_SQL of {object_name}")
     hashed = F.md5(F.concat_ws("||", *[F.coalesce(F.col(_q(c)).cast("string"), F.lit("<NULL>"))
                                       for c in business]))
-    rows = src.withColumn("LH_ROW_HASH", hashed).cache()
+    # no .cache(): on serverless it materialises the DataFrame into a session volume (Unity Catalog volume quota,
+    # 50 on Free Edition); BUILD_SQL is re-read instead - same snapshot, nothing changes between the steps
+    rows = src.withColumn("LH_ROW_HASH", hashed)
     n_rows = rows.count()
     high = int(rows.agg(F.coalesce(F.max("LH_SOURCE_BATCH_ID"), F.lit(0))).first()[0])
     new_watermark = max(watermark, high)
@@ -117,7 +119,6 @@ def get_increment_gold(spark: "SparkSession", *, object_name: str, build_sql: st
     result = {"rows": n_rows, "inserted": 0, "updated": 0, "unchanged": 0, "watermark": new_watermark,
               "gold_batch": None, "execution_id": None}
     if n_rows == 0:
-        rows.unpersist()
         mark_success(spark, cfg, obj.object_id, Layer.GOLD, ctx.run_id, None, watermark=new_watermark,
                      delta_column=GOLD_DELTA_COLUMN)
         return result
@@ -147,8 +148,6 @@ def get_increment_gold(spark: "SparkSession", *, object_name: str, build_sql: st
                 error_message=f"{type(e).__name__}: {e}", severity=Severity.CRITICAL, execution_id=ex.execution_id,
                 object_id=obj.object_id, object_name=object_name, layer=Layer.GOLD)
             raise
-        finally:
-            rows.unpersist()
     spark.catalog.dropTempView(view)
     mark_success(spark, cfg, obj.object_id, Layer.GOLD, ctx.run_id, None, watermark=new_watermark,
                  delta_column=GOLD_DELTA_COLUMN)
