@@ -30,7 +30,7 @@ flowchart LR
 | Load | MERGE on the key with `LH_ROW_HASH` change detection; facts linked to `-1` rebuilt every run until the dimension arrives |
 | Watermark | highest silver `LH_BATCH_ID` read – `object_state` layer GOLD |
 | Function | `get_increment_gold` (`src/retail_insights/macros/gold.py`) |
-| Job | `gold_load` 09:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+| Job | `gold_load` every hour at :00 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
 
 ---
 
@@ -99,5 +99,5 @@ Per table in `metadata.dq_rules` (`gold.<table>.<check>`): key filled and unique
 
 ## Job `gold_load` (`jobs/gold_load.yml`)
 
-Dimensions first, then facts (see the job file for the graph), serverless performance optimized, paused schedule
-09:30 America/Chicago, after `silver_load`.
+Dimensions first, then facts (see the job file for the graph), serverless performance optimized, hourly schedule
+at :00 America/Chicago, loading the silver of the hour before (`silver_load` runs at :40).

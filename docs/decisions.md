@@ -57,6 +57,23 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-042 – Hourly schedules for the five jobs
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted (replaces the daily, paused schedules)
+
+**Decision.** All five Lakeflow jobs run every hour, America/Chicago, schedules on:
+`landing_load` :00 · `stage_load` :05 · `bronze_load` :20 · `silver_load` :40 · `gold_load` :00 (the silver of
+the hour before). Quartz crons `0 0 * * * ?`, `0 5 * * * ?`, `0 20 * * * ?`, `0 40 * * * ?`, `0 0 * * * ?`.
+
+**Why.** A fresh simulated day flows through every layer each hour, so the platform runs like a production
+pipeline and the dashboards change during the day. The gaps fit the measured run times (stage ~9 min, bronze ~4,
+silver ~10); `max_concurrent_runs: 1` + queueing and the per-layer watermarks absorb a late run. landing (1 task)
+and gold (at most 4) share :00 within the Free Edition limit of 5 concurrent job tasks.
+
+**Consequences.** 24 simulated days per real day; more serverless usage (Free Edition fair-usage limit) – pause the
+schedules when not needed.
+
+---
+
 ## ADR-041 – UPPER CASE metadata: column names and stored names / codes
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
 
