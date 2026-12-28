@@ -1,4 +1,41 @@
-# Silver layer
+# ⚪ Silver layer
+
+> **Purpose:** typed, cleaned business data with history (SCD2 for customers, products, stores; SCD1 for the rest),
+> read from the bronze Change Data Feed, with a self-healing quarantine. Previous: [bronze](bronze-layer.md) ·
+> Next: [gold](gold-layer.md)
+
+```mermaid
+flowchart LR
+    B[("🟤 bronze table<br/>Change Data Feed")] -- "_commit_version &gt; watermark<br/>insert · update_postimage" --> K["one row per key<br/>per commit"]
+    QR[("metadata.silver_quarantine<br/>OPEN · EXHAUSTED")] -- "retry every run" --> K
+    K --> T["types · cleaning<br/>business columns"]
+    T --> C{"reject rules +<br/>parent checks"}
+    C -- "bad / missing parent" --> QR
+    C -- valid --> SCD{"SCD type"}
+    SCD -- "2" --> S2["close current version<br/>insert new version"]
+    SCD -- "1" --> S1["update in place"]
+    S2 & S1 --> SV[("silver_&lt;system&gt;.&lt;object&gt;<br/>LH_SK · effective dates")]
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    class B bronze
+    class K,T,C,SCD,S2,S1,SV silver
+    class QR bad
+```
+
+| At a glance | |
+|---|---|
+| Tables | 10, in 8 schemas `silver_<system>` |
+| History | SCD2: customers, products, stores · SCD1: the other 7 |
+| Watermark | last bronze commit version read – `object_state` layer SILVER |
+| Function | `get_increment_silver` + the `SPEC` in each notebook (`src/retail_insights/macros/silver.py`) |
+| Job | `silver_load` 08:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
+
+---
 
 Silver turns bronze (latest version per key, every value a STRING) into **typed, cleaned business data with
 history**: one schema per source system, `silver_<system>.<table>`, like stage and bronze.

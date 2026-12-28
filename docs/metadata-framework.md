@@ -1,4 +1,57 @@
-# Metadata Framework
+# 🟢 Metadata framework
+
+> **Purpose:** one set of reusable functions processes every table, driven by rows in `retail_insights.metadata`.
+
+```mermaid
+erDiagram
+    object_config ||--o{ object_state : "object_id + layer"
+    object_config ||--o{ execution_log : "object_id"
+    execution_log ||--o{ execution_error : "execution_id"
+    execution_log ||--o{ error_notification : "run_id"
+    object_config ||--o{ dq_rules : "target table"
+    dq_rules ||--o{ dq_results : "rule_id"
+    batch_log ||--o{ dq_logs : "batch_id"
+    object_config ||--o{ silver_quarantine : "object_name"
+    object_config {
+        int object_id PK
+        string layer PK
+        string object_name
+        string source_system
+        string target_table
+        string business_key
+        string delta_column
+        string last_execution_status
+    }
+    object_state {
+        int object_id FK
+        string layer
+        bigint watermark
+        string delta_column
+    }
+    batch_log {
+        int batch_id PK
+        string run_id
+    }
+    dq_rules {
+        string rule_id PK
+        string severity
+        boolean is_active
+    }
+    dq_results {
+        string rule_id FK
+        int batch_id
+        string status
+    }
+```
+
+| Layer row | `delta_column` | Watermark means |
+|---|---|---|
+| STAGE | `SYSTEMMODIFIEDDATE` / `LASTMODIFIEDDATE` | epoch ms of the newest source change loaded |
+| BRONZE | `LH_BATCH_ID` | last stage batch merged |
+| SILVER | `_commit_version` | last bronze Delta commit read (Change Data Feed) |
+| GOLD | `LH_BATCH_ID` | last silver batch read |
+
+---
 
 A metadata-driven framework: **one set of reusable PySpark functions processes every table**,
 driven by rows in `retail_insights.metadata`. Adding a new source object means inserting a row
