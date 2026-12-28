@@ -86,7 +86,7 @@ flowchart TB
 | Layer | Read | Main Spark operations | Write |
 |---|---|---|---|
 | 🟣 Stage | `spark.read.csv/json/parquet` per waiting file | upper-case columns, `unix_millis(delta column) > watermark`, `row_number()` for `LH_ROW_ID` / `LH_SOURCE_ROW_NUM`, `lit()` LH columns | `writeTo(stage).append()` |
-| 🟤 Bronze | stage table, `LH_BATCH_ID > watermark`, one batch at a time | `row_number() over (partition by key order by delta ms desc)`, `md5(concat_ws(...))` key / row hashes | `MERGE INTO` on the business key (insert / update / soft delete) |
+| 🟤 Bronze | stage table, `unix_millis(LH_LOADED_DTS) > watermark`, one stage batch at a time | `row_number() over (partition by key order by delta ms desc)`, `md5(concat_ws(...))` key / row hashes | `MERGE INTO` on the business key (insert / update / soft delete) |
 | ⚪ Silver | `readChangeFeed` from the last commit + 1 to the latest | `insert` / `update_postimage` only, one row per key per commit, `try_cast` / `try_to_timestamp` parsing, reject rules, parent checks (LEFT JOIN to the parent's silver table) | `MERGE INTO` (SCD1 update or SCD2 close + insert), quarantine `MERGE` |
 | 🟡 Gold | `BUILD_SQL` over silver rows with `LH_BATCH_ID > watermark` | joins to dimension versions on `event time >= EFFECTIVE_FROM AND < EFFECTIVE_TO`, unknown member `-1` | `MERGE INTO` on the key with row-hash change detection |
 
