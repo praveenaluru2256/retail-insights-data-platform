@@ -3,7 +3,8 @@
 > Design: [semantic model](../docs/semantic-model.md) · [report pages](../docs/power-bi-reports.md)
 
 `retail-insights.pbix` is the Power BI Desktop report on top of the gold layer
-(`retail_insights` catalog in Databricks, Import mode).
+(`retail_insights` catalog in Databricks, Import mode), plus four Pipeline Ops pages on the
+`retail_insights.metadata` tables.
 
 ## Open it in your own Databricks account
 
@@ -20,7 +21,7 @@
 - Facts: Sales, Returns, Payments, Inventory
 - Dimensions: Customer, Product, Store, Supplier, Promotion, Date (marked as date table)
 - 16 active one-to-many relationships from dimensions to facts
-- Measures live in the `_Measures` table (24 DAX measures: Net Sales, Orders,
+- Ops measures (22) live in their `Ops *` tables; business measures live in the `_Measures` table (24 DAX measures: Net Sales, Orders,
   Gross Margin %, Return Rate, Payment Success Rate, Stock On Hand and more)
 - Rows with `IS_DELETED = true` are removed in Power Query; `LH_` lineage columns are dropped
 
@@ -39,6 +40,20 @@ and four slicers (Year, Month, Region, Channel) that stay in sync across all pag
 | Returns | Returns by reason and status, most returned products, cumulative refunds |
 | Payments | Payments by method and status, success rate vs 98% target |
 | Inventory | Inventory value by category and region, stock by store and status |
+
+## Pipeline Ops pages (metadata tracking)
+
+The four ops pages have their own navigation bar and their own slicers (not synced with the business pages).
+They read seven `Ops *` queries on `retail_insights.metadata`, with timestamps converted to CST.
+
+| Page | What it shows |
+|---|---|
+| Pipeline Health | Run count, success %, failures, average duration, rows inserted, last run; runs by layer and status; daily runs vs failures; latest object runs |
+| Data Quality Scorecard | DQ checks, pass %, failed ERROR and WARN rules; pass % by layer and day; checks by rule group; failed checks to review |
+| Watermarks & Freshness | Objects tracked, objects with failures, hours since last success, batches allocated; watermark (epoch ms / commit version / batch id) and last success per object |
+| Errors & Quarantine | Errors by type and severity, daily errors, error details; quarantined silver records by object and status |
+
+Details: [Pipeline Ops pages](../docs/power-bi-reports.md#6-pipeline-ops-pages-metadata-tracking).
 
 ## Notes
 
