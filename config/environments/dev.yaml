@@ -1,0 +1,34 @@
+# Environment configuration – dev
+# No secrets here. Secrets come from environment variables or Databricks secret scopes.
+
+environment: dev
+timezone: America/Chicago   # processing dates: archive/<system>/YYYY/MM/DD folders and LH_LOAD_DATE (job times are UTC)
+
+databricks:
+  catalog: retail_insights
+  schemas:
+    landing: landing
+    bronze: bronze
+    silver: silver
+    gold: gold
+    metadata: metadata
+  landing_volume: raw_files
+
+storage:
+  # Where ingestion reads source files from. notebooks/landing/put_delivery_s3 writes every delivery to the S3
+  # bucket (system of record) and to this UC volume, and applies the volume's archive/error moves back to S3
+  # (boto3 + secret scope), because Free Edition cannot use S3 external locations. Stage reads only this volume. On a paid workspace this becomes an
+  # EXTERNAL volume on the bucket (docs/s3-volume-sync.md) and nothing else changes.
+  landing_root: /Volumes/retail_insights/landing/raw_files
+
+aws:
+  region: us-east-2
+  secret_scope: aws        # Databricks secret scope with the bucket's IAM key (notebooks/landing/setup_aws_secret)
+  bucket: praveen-retail-insights-raw-400399
+  raw_prefix: raw           # raw/<system>/<object>.<ext>             incoming files
+  archive_prefix: archive   # archive/<system>/YYYY/MM/DD/<file>      loaded (processing date)
+  error_prefix: error       # error/<system>/YYYY/MM/DD/<file>        rejected by the file checks
+
+file_validation:
+  # name = <object>.<ext> for an object configured for the system folder; ext = configured format; not empty
+  reject_empty_files: true

@@ -1,0 +1,2 @@
+-r data_generator/requirements.txt
+pyyaml>=6.0

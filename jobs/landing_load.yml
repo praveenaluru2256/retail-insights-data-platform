@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
+# =============================================================
+# Lakeflow Job: landing_load   (deliver one simulated source day -> S3 raw/ + the landing volume)
+#
+# How to create / update it (no CLI needed):
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
+#   -> replace everything with this file -> Save.
+#   Later changes: edit this file in Git, then paste it again the same way.
+#
+#   put_delivery_s3   one task: writes the next day's 10 files to S3 (raw/<system>/) and the landing volume
+#
+# * Runs first every day (06:00). stage_load (06:30) loads what it delivered; bronze_load (07:30) follows.
+# * A delivery is refused while the previous day's files still wait in landing (stage has not loaded them).
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
+# * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
+#   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
+#   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
+#   Another branch or a fork: change git_url / git_branch below before pasting.
+# * Emails are not in this file (they are personal): add them in the job's Job notifications panel -
+#   On failure + On duration warning, mute skipped / canceled runs (docs/alerts.md). The health rule below sets
+#   the duration warning: 5 min (stage starts at :05).
+# =============================================================
+resources:
+  jobs:
+    landing_load:
+      name: landing_load
+      description: >-
+        Deliver the next simulated source day of the 10 tables to S3 (raw/<system>/) and the landing volume.
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      health:                      # 'running too long' warning -> On duration warning email
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 300   # 5 min
+      parameters:
+        - name: run_id
+          default: "{{job.run_id}}"
+      schedule:
+        quartz_cron_expression: "0 0 * * * ?"   # every hour at :00 (10:00, 11:00, 12:00 ... CST)
+        timezone_id: America/Chicago
+        pause_status: UNPAUSED
+      git_source:
+        git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
+        git_provider: gitHub
+        git_branch: dev
+      tags:
+        project: retail-insights
+        layer: landing
+      tasks:
+        - task_key: put_delivery_s3
+          notebook_task:
+            notebook_path: notebooks/landing/put_delivery_s3
+            source: GIT
+          max_retries: 0                   # a refused delivery (files still waiting) fails the same way again
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800

@@ -1,0 +1,158 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
+# =============================================================
+# Lakeflow Job: silver_load   (bronze -> silver_<system> tables: typed, cleaned, SCD1 / SCD2, self-healing)
+#
+# How to create / update it (no CLI needed):
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
+#   -> replace everything with this file -> Save.
+#   Later changes: edit this file in Git, then paste it again the same way.
+#
+#   silver_suppliers, silver_stores, silver_promotions, silver_customers   first
+#   silver_products      after suppliers
+#   silver_orders        after customers, stores, promotions
+#   silver_inventory     after stores, products
+#   silver_order_items   after orders, products
+#   silver_payments      after orders
+#   silver_returns       after order_items, customers
+#
+# * Each task reads the bronze Change Data Feed: the commits it has not loaded yet (_commit_version >
+#   object_state.watermark, object_config SILVER row), one commit at a time, insert / update_postimage rows only, one
+#   row per key and commit (no duplicates); it first retries its rows in metadata.silver_quarantine (self-healing,
+#   record level); the watermark moves after each commit (self-healing: a failure resumes from that commit).
+#   Runs every hour (see Schedule below).
+# * Parents before children: a child checks its parents in silver (e.g. order_items -> orders, products), so a
+#   parent loaded in the same run is found; a parent that is still missing parks the child in the quarantine.
+# * Job parameter run_id = {{job.run_id}}: all 10 tables of one run share one 5-digit silver batch (batch_log).
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
+# * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
+#   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
+#   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
+#   Another branch or a fork: change git_url / git_branch below before pasting.
+# * Emails are not in this file (they are personal): add them in the job's Job notifications panel -
+#   On failure + On duration warning, mute skipped / canceled runs (docs/alerts.md). The health rule below sets
+#   the duration warning: 20 min (gold starts at :00).
+# =============================================================
+resources:
+  jobs:
+    silver_load:
+      name: silver_load
+      description: >-
+        Load the new bronze commits (Change Data Feed) of the 10 tables into silver_<system> tables: types, cleaning, business columns, SCD2 (customers, products, stores) / SCD1, quarantine with automatic retry, then data-quality checks.
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      health:                      # 'running too long' warning -> On duration warning email
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 1200   # 20 min
+      parameters:
+        - name: run_id
+          default: "{{job.run_id}}"
+      schedule:
+        quartz_cron_expression: "0 40 * * * ?"   # every hour at :40 (10:40, 11:40, 12:40 ... CST)
+        timezone_id: America/Chicago
+        pause_status: UNPAUSED
+      git_source:
+        git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
+        git_provider: gitHub
+        git_branch: dev
+      tags:
+        project: retail-insights
+        layer: silver
+      tasks:
+        - task_key: silver_suppliers
+          notebook_task:
+            notebook_path: notebooks/silver/silver_sap_ariba/suppliers
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_stores
+          notebook_task:
+            notebook_path: notebooks/silver/silver_workday/stores
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_promotions
+          notebook_task:
+            notebook_path: notebooks/silver/silver_salesforce_mc/promotions
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_customers
+          notebook_task:
+            notebook_path: notebooks/silver/silver_salesforce/customers
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_products
+          depends_on:
+            - task_key: silver_suppliers
+          notebook_task:
+            notebook_path: notebooks/silver/silver_sap_s4hana/products
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_orders
+          depends_on:
+            - task_key: silver_customers
+            - task_key: silver_stores
+            - task_key: silver_promotions
+          notebook_task:
+            notebook_path: notebooks/silver/silver_oracle_xstore/orders
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_inventory
+          depends_on:
+            - task_key: silver_stores
+            - task_key: silver_products
+          notebook_task:
+            notebook_path: notebooks/silver/silver_manhattan_wms/inventory
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_order_items
+          depends_on:
+            - task_key: silver_orders
+            - task_key: silver_products
+          notebook_task:
+            notebook_path: notebooks/silver/silver_oracle_xstore/order_items
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_payments
+          depends_on:
+            - task_key: silver_orders
+          notebook_task:
+            notebook_path: notebooks/silver/silver_adyen/payments
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: silver_returns
+          depends_on:
+            - task_key: silver_order_items
+            - task_key: silver_customers
+          notebook_task:
+            notebook_path: notebooks/silver/silver_oracle_xstore/returns
+            source: GIT
+          max_retries: 0                   # a failed batch resumes on the next run; quarantined rows are retried every run
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800

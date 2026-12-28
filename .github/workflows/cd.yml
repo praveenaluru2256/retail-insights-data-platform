@@ -1,0 +1,84 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
+# CD – after a merge into main: run the same checks as CI, then deploy the five Lakeflow jobs to Databricks with
+# the Asset Bundle in databricks.yml (target prod: notebooks from branch main). The jobs update in place.
+#
+# One-time setup (GitHub -> Settings -> Secrets and variables -> Actions, and Environments) - see docs/ci-cd.md:
+#   secrets   DATABRICKS_HOST     workspace URL, e.g. https://<workspace>.cloud.databricks.com
+#             DATABRICKS_TOKEN    token of the identity the jobs run as (never committed)
+#             NOTIFICATION_EMAIL  address for failure / duration-warning emails
+#   environment "production"      optional required reviewer = a manual approval before every deploy
+#   first run: Actions -> CD -> Run workflow -> bind_existing_jobs = true (adopts the existing 5 jobs by id)
+name: CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bind_existing_jobs:
+        description: "First deploy only: bind the existing jobs (ids in repository variables JOB_ID_*)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: deploy (prod)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    env:
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      BUNDLE_VAR_notification_email: ${{ secrets.NOTIFICATION_EMAIL }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install the Databricks CLI
+        uses: databricks/setup-cli@main
+
+      - name: Check the secrets are set
+        run: |
+          for v in DATABRICKS_HOST DATABRICKS_TOKEN BUNDLE_VAR_notification_email; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not set (see docs/ci-cd.md)"; exit 1; fi
+          done
+
+      - name: Bind the existing jobs (first deploy only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.bind_existing_jobs }}
+        run: |
+          databricks bundle deployment bind landing_load "${{ vars.JOB_ID_LANDING }}" -t prod --auto-approve
+          databricks bundle deployment bind stage_load   "${{ vars.JOB_ID_STAGE }}"   -t prod --auto-approve
+          databricks bundle deployment bind bronze_load  "${{ vars.JOB_ID_BRONZE }}"  -t prod --auto-approve
+          databricks bundle deployment bind silver_load  "${{ vars.JOB_ID_SILVER }}"  -t prod --auto-approve
+          databricks bundle deployment bind gold_load    "${{ vars.JOB_ID_GOLD }}"    -t prod --auto-approve
+
+      - name: Validate the bundle
+        run: databricks bundle validate -t prod
+
+      - name: Deploy the jobs
+        run: databricks bundle deploy -t prod --auto-approve
+
+      - name: Verify the deployed jobs run from main
+        run: |
+          databricks bundle summary -t prod -o json > summary.json
+          python3 - <<'PY'
+          import json
+          jobs = json.load(open("summary.json"))["resources"]["jobs"]
+          bad = {k: j.get("git_source", {}).get("git_branch") for k, j in jobs.items()
+                 if j.get("git_source", {}).get("git_branch") != "main"}
+          assert len(jobs) == 5, f"expected 5 jobs, found {sorted(jobs)}"
+          assert not bad, f"jobs not on main: {bad}"
+          for k, j in sorted(jobs.items()):
+              print(f"{k}: id {j.get('id')} - branch main - {j.get('url', '')}")
+          PY

@@ -1,0 +1,184 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
+# =============================================================
+# Lakeflow Job: stage_load   (landing volume -> the 10 stage tables, incremental, with data-quality checks)
+#
+# How to create / update it (no CLI needed):
+#   Jobs & Pipelines -> Create -> Job (or open the job) -> ⋮ (top right) -> Edit as YAML
+#   -> replace everything with this file -> Save.
+#   Later changes: edit this file in Git, then paste it again the same way.
+#
+#   stage_suppliers, stage_stores, stage_promotions, stage_customers   first
+#   stage_products      after suppliers
+#   stage_orders        after customers, stores, promotions
+#   stage_inventory     after stores, products
+#   stage_order_items   after orders, products
+#   stage_payments      after orders
+#   stage_returns       after order_items, customers
+#   sync_s3_archive     last, after all 10 (also when one failed): the volume's archive/ + error/ moves -> S3,
+#                       so S3 raw/ only keeps files that are not loaded yet
+#
+# * Each table loads the files waiting in the landing volume, only rows with epoch ms(delta column) >
+#   object_state.watermark (object_config STAGE row), then archives them. Runs every hour (see Schedule below).
+# * Each stage table runs after the tables its data-quality relationships rules check (metadata.dq_rules),
+#   so a child row is never checked before its parent's file of the same day is loaded.
+# * Free Edition runs at most 5 job tasks at the same time per account; this graph never has more than 4.
+# * Job parameter run_id = {{job.run_id}}: all 10 tables of one run share one 5-digit batch (metadata.batch_log).
+#   run_date = the job's start time (UTC, {{job.start_time.iso_datetime}}); the notebooks convert it to the date in
+#   config timezone (America/Chicago) for the archive/ folder and LH_LOAD_DATE - the UTC date is a day ahead in the
+#   evening (a 22:10 run would be filed under tomorrow).
+# * A failed stage task (e.g. an ERROR data-quality rule) is looked at, fixed and re-run with Repair run; a blind
+#   retry would find its file already archived and end green.
+# * Compute: serverless, performance optimized (performance_target: PERFORMANCE_OPTIMIZED) - faster start-up and
+#   run time than standard, at a higher cost per run. A SQL warehouse size does not apply to jobs (notebook tasks
+#   run on serverless job compute), and Free Edition only offers a 2X-Small warehouse.
+# * No automatic retries: max_retries: 0 alone is not enough on serverless (auto-optimization retries anyway, and
+#   the Jobs editor drops max_retries: 0 as a default), so every task also sets disable_auto_optimization: true.
+# * Schedule (America/Chicago, ON): landing :00 -> stage :05 -> bronze :20 -> silver :40 -> gold :00 (next hour),
+#   every hour. Pause it in the job's Schedules & Triggers panel (or pause_status: PAUSED) to stop the hourly runs.
+# * Notebooks run straight from GitHub (git_source: branch dev of the repository), not from a user's workspace
+#   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
+#   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
+#   Another branch or a fork: change git_url / git_branch below before pasting.
+# * Emails are not in this file (they are personal): add them in the job's Job notifications panel -
+#   On failure + On duration warning, mute skipped / canceled runs (docs/alerts.md). The health rule below sets
+#   the duration warning: 15 min (bronze starts at :20).
+# =============================================================
+resources:
+  jobs:
+    stage_load:
+      name: stage_load
+      description: >-
+        Load the files waiting in the landing volume into the 10 stage tables incrementally (delta column > epoch watermark, object_config STAGE rows) with data-quality checks, parents before children.
+      max_concurrent_runs: 1
+      performance_target: PERFORMANCE_OPTIMIZED   # serverless performance optimized: faster runs
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      health:                      # 'running too long' warning -> On duration warning email
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 900   # 15 min
+      parameters:
+        - name: run_id
+          default: "{{job.run_id}}"
+        - name: run_date
+          default: "{{job.start_time.iso_datetime}}"   # UTC; the notebooks turn it into the local date (config timezone)
+      schedule:
+        quartz_cron_expression: "0 5 * * * ?"   # every hour at :05 (10:05, 11:05, 12:05 ... CST)
+        timezone_id: America/Chicago
+        pause_status: UNPAUSED
+      git_source:
+        git_url: https://github.com/praveenaluru2256/retail-insights-data-platform
+        git_provider: gitHub
+        git_branch: dev
+      tags:
+        project: retail-insights
+        layer: stage
+      tasks:
+        - task_key: stage_suppliers
+          notebook_task:
+            notebook_path: notebooks/stage/stage_sap_ariba/suppliers
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_stores
+          notebook_task:
+            notebook_path: notebooks/stage/stage_workday/stores
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_promotions
+          notebook_task:
+            notebook_path: notebooks/stage/stage_salesforce_mc/promotions
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_customers
+          notebook_task:
+            notebook_path: notebooks/stage/stage_salesforce/customers
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_products
+          depends_on:
+            - task_key: stage_suppliers
+          notebook_task:
+            notebook_path: notebooks/stage/stage_sap_s4hana/products
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_orders
+          depends_on:
+            - task_key: stage_customers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+          notebook_task:
+            notebook_path: notebooks/stage/stage_oracle_xstore/orders
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_inventory
+          depends_on:
+            - task_key: stage_stores
+            - task_key: stage_products
+          notebook_task:
+            notebook_path: notebooks/stage/stage_manhattan_wms/inventory
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_order_items
+          depends_on:
+            - task_key: stage_orders
+            - task_key: stage_products
+          notebook_task:
+            notebook_path: notebooks/stage/stage_oracle_xstore/order_items
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_payments
+          depends_on:
+            - task_key: stage_orders
+          notebook_task:
+            notebook_path: notebooks/stage/stage_adyen/payments
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: stage_returns
+          depends_on:
+            - task_key: stage_order_items
+            - task_key: stage_customers
+          notebook_task:
+            notebook_path: notebooks/stage/stage_oracle_xstore/returns
+            source: GIT
+          max_retries: 0                   # a retry would find the file archived and hide a data-quality failure
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800
+        - task_key: sync_s3_archive
+          depends_on:
+            - task_key: stage_suppliers
+            - task_key: stage_stores
+            - task_key: stage_promotions
+            - task_key: stage_customers
+            - task_key: stage_products
+            - task_key: stage_orders
+            - task_key: stage_inventory
+            - task_key: stage_order_items
+            - task_key: stage_payments
+            - task_key: stage_returns
+          run_if: ALL_DONE                 # also after a failed table: whatever was archived moves in S3 too
+          notebook_task:
+            notebook_path: notebooks/landing/sync_s3_archive
+            source: GIT
+          max_retries: 0
+          disable_auto_optimization: true  # serverless auto-optimization adds retries even with max_retries 0
+          timeout_seconds: 1800

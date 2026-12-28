@@ -1,0 +1,205 @@
+# 🚀 Setup and run guide
+
+> Everything needed to build the platform from an empty Databricks workspace, run it daily, and move it to another
+> account. Architecture first? Read [architecture.md](architecture.md).
+
+```mermaid
+flowchart LR
+    A["1 · Unity Catalog<br/>DDL in SQL Editor"] --> B["2 · S3 bucket"] --> C["3 · Git folder<br/>+ linked account"] --> D["4 · AWS key<br/>secret scope aws"] --> E["5 · 5 Lakeflow jobs<br/>Edit as YAML"] --> F["6 · Run landing → gold"] --> G["7 · Power BI<br/>refresh"]
+    classDef s fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef e fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    class A,B,C,D,E s
+    class F,G e
+```
+
+
+### Prerequisites
+- Databricks workspace with Unity Catalog (this project uses Databricks Free Edition on AWS)
+- AWS account with access to S3 (console access is enough)
+- GitHub account
+- Power BI Desktop (Windows)
+
+### Step 1 – Create the Unity Catalog structure
+1. Open Databricks → **SQL Editor**.
+2. Select the **Serverless Starter Warehouse**.
+3. Run [`sql/setup/01_create_catalog_schemas.sql`](../sql/setup/01_create_catalog_schemas.sql).
+4. The validation query at the end should return the `bronze`, `default`, `gold`, `landing`, `metadata`,
+   `silver` schemas, the 8 `stage_<system>` schemas and the `raw_files` volume.
+
+All DDL is plain SQL, run **by hand, once, in the SQL Editor** – no notebook or Python code creates or alters tables.
+Run order for a fresh environment (all files are safe to re-run):
+
+| # | File | Creates |
+|---|---|---|
+| 1 | `sql/setup/01_create_catalog_schemas.sql` | catalog, 8 stage / bronze / silver schemas each, gold, metadata, landing volume |
+| 2 | `sql/metadata/01_create_metadata_tables.sql` | object_config, object_state, execution_log, execution_error, error_notification, batch_log, delivery_log, dq_rules, dq_results, dq_logs, silver_quarantine |
+| 3 | `sql/metadata/02_seed_object_config.sql` | the 10 source objects (STAGE, BRONZE, SILVER rows) and the 10 gold tables (GOLD rows) + their state rows |
+| 4 | `sql/stage/<schema>/<table>.sql` | one stage table per file + its data-quality rules – run each file on its own (10 files) |
+| 5 | `sql/bronze/bronze_<system>/<table>.sql` | one bronze table per file + its data-quality rules (10 files) |
+| 6 | `sql/silver/silver_<system>/<table>.sql` | one silver table per file + its data-quality rules (10 files) |
+| 7 | `sql/gold/<table>.sql` | one gold dimension or fact per file + its data-quality rules (10 files) |
+| 8 | `sql/gold/views/<view>.sql` | the KPI views (8 files; after the gold tables) |
+
+Every script is complete on its own: it holds the full `CREATE ... IF NOT EXISTS` with all columns, constraints,
+clustering and table properties (Change Data Feed on bronze and silver), then its data-quality rules as a `MERGE`.
+Running the files in this order in an empty workspace builds everything end to end - no extra `ALTER` scripts - and
+running them again changes nothing (no duplicate tables, config rows or rules).
+
+**Upgrading an existing workspace to UPPER CASE metadata (once):** pause the job schedules, then run in the SQL
+Editor `sql/metadata/upgrade/2026_12_28_upper_case_1_backup.sql` (backs up and drops the 11 metadata tables),
+`sql/metadata/01_create_metadata_tables.sql` (creates them again with UPPER CASE columns),
+`sql/metadata/upgrade/2026_12_28_upper_case_2_restore.sql` (copies the rows back in UPPER CASE and shows the row
+counts) and `sql/metadata/02_seed_object_config.sql`. Re-running the table scripts is not needed (the restore already
+upper-cases their rules; their MERGE writes UPPER CASE from now on). Drop the `bak_*` backups (last block of the restore script) once all
+counts match. See [metadata-framework.md](metadata-framework.md#upper-case-metadata).
+
+**Adding a new table later:** add one row to `02_seed_object_config.sql` (run it), add
+`sql/stage/<schema>/<table>.sql` (run it), and copy one stage notebook (change its 4 settings at the top).
+**Changing a table:** edit its DDL script and run the matching `ALTER TABLE` yourself. A stage notebook stops with a
+clear message if the source sends a column the table does not have.
+
+### Step 2 – Create the S3 bucket
+Follow [`docs/setup-s3.md`](setup-s3.md): private, versioned, SSE-S3 encrypted bucket in
+`us-east-2` with a `raw/<system>/` folder per system of record and a 30-day noncurrent-version
+lifecycle rule.
+
+---
+
+### Step 3 – Link the repo to Databricks (Git folder)
+1. Databricks → **Settings → Linked accounts → Add Git credential** → GitHub → **Link Git account** → authorize.
+2. Workspace → Home → **Create → Git folder** →
+   `https://github.com/praveenaluru2256/retail-insights-data-platform.git`.
+3. Open the Git folder → branch selector → switch to the current `feature/*` branch.
+4. Notebooks run straight from the repo; use **Pull** in the Git dialog after pushing from VS Code.
+
+### Step 4 – Source data in S3
+Each day's source files are generated by `notebooks/landing/put_delivery_s3` (Step 7) into the bucket's
+`raw/<system>/` folders **and** the landing volume's `raw/<system>/` folders; the Stage models read the volume.
+See [`data_generator/README.md`](../data_generator/README.md) and [`docs/s3-volume-sync.md`](s3-volume-sync.md).
+
+### Step 5 – Create the metadata and stage tables
+In the SQL Editor run, one at a time: `sql/metadata/01_create_metadata_tables.sql`,
+`sql/metadata/02_seed_object_config.sql`, then each `sql/stage/<schema>/<table>.sql` (see the table in Step 1).
+Each stage script ends with a MERGE that writes the table's data-quality rules to `metadata.dq_rules`.
+
+### Step 6 – Stage layer: one notebook per table (Phase 4)
+Each stage table has its own notebook, e.g. `notebooks/stage/stage_salesforce/customers.py`:
+
+```python
+df = spark.read.option("header", True).csv(SOURCE_PATH)              # 1. read the source file
+result = get_increment_stage(spark, df, object_name="customers",       # 2. insert rows with
+             target_table="retail_insights.stage_salesforce.customers", #    LASTMODIFIEDDATE > watermark,
+             delta_column="LASTMODIFIEDDATE", ...)                      #    update object_state
+archive_file(cfg, SOURCE_PATH, archive_rel)                             # 3. move the file to archive/
+```
+
+`get_increment_stage` (`src/retail_insights/macros/stage.py`) is the one reusable function: it takes the table's
+delta column from `metadata.object_config.delta_column` (**SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE**, per
+table), reads the watermark from `metadata.object_state.watermark`, adds the LH columns, keeps only rows
+whose delta column (epoch milliseconds) is above the watermark, inserts them under a 5-digit batch id, and stores the
+new watermark and its column (`object_state.delta_column`). A failure writes `metadata.execution_error`; a failed task
+writes one `metadata.error_notification` row (the job's on-failure email delivers it). See [`docs/stage-layer.md`](stage-layer.md).
+
+**Data quality.** Around the load, the notebook checks each file (name, not empty, columns – a bad file goes to
+`error/`), reconciles it after archiving (source → stage, stage → source, sums), then runs the column, row and
+table rules on the rows it loaded (`not_null`, `unique`, `accepted_values`, `relationships`, expressions,
+row count, freshness, total records). Results → `metadata.dq_results`, one summary per table and run →
+`metadata.dq_logs`; a failed `ERROR` rule fails the task,
+`WARN` is logged. See [`docs/data-quality.md`](data-quality.md).
+
+### Step 7 – Daily delivery, archive and recovery (Phase 4.4)
+All in Databricks:
+
+0. One-time: an IAM user limited to the bucket + access key (AWS console, IAM is free), stored with
+   `notebooks/landing/setup_aws_secret` (hidden prompts → secret scope `aws`). See [`docs/s3-volume-sync.md`](s3-volume-sync.md).
+1. `notebooks/landing/put_delivery_s3` → generates the next day into `s3://<bucket>/raw/<system>/<object>_<YYYYMMDD>.<ext>`
+   and the same path in the volume `/Volumes/retail_insights/landing/raw_files/raw/...`.
+2. Run the stage notebook of each table in `notebooks/stage/<schema>/` → each loads its new rows and moves its
+   file to `archive/<system>/YYYY/MM/DD/` in the volume. No S3 here.
+3. Check `metadata.object_state` (watermarks) and `metadata.batch_log`.
+4. The last task of `stage_load` (`sync_s3_archive`) applies those archive/error moves to S3 right away;
+   `put_delivery_s3` runs the same sync first as a safety net.
+
+### Step 8 – Five Lakeflow jobs
+
+| Job | File | Tasks | Schedule (CST, every hour) |
+|---|---|---|---|
+| `landing_load` | [`jobs/landing_load.yml`](../jobs/landing_load.yml) | `put_delivery_s3`: next day's files → S3 `raw/` + landing volume | :00 |
+| `stage_load` | [`jobs/stage_load.yml`](../jobs/stage_load.yml) | 10 stage tables (landing volume → `stage_<system>.<table>`) | :05 |
+| `bronze_load` | [`jobs/bronze_load.yml`](../jobs/bronze_load.yml) | 10 bronze tables (stage → `bronze_<system>.<table>`) | :20 |
+| `silver_load` | [`jobs/silver_load.yml`](../jobs/silver_load.yml) | 10 silver tables (bronze → `silver_<system>.<table>`) | :40 |
+| `gold_load` | [`jobs/gold_load.yml`](../jobs/gold_load.yml) | 6 dimensions, then 4 facts (silver → `gold`) | :00 (silver of the hour before) |
+
+Stage, bronze and silver tasks run parents before children:
+
+```
+suppliers, stores, promotions, customers   first
+suppliers ──► products            customers + stores + promotions ──► orders
+stores + products ──► inventory   orders + products ──► order_items ──► returns (+ customers)
+orders ──► payments
+```
+
+- **Create / update:** Jobs & Pipelines → the job (or *Create → Job*) → ⋮ → *Edit as YAML* → paste the file → Save.
+- **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch); stage also gets
+  `run_date = {{job.start_time.iso_datetime}}` (UTC; turned into the local date of `timezone` in `dev.yaml`
+  for the archive folder and `LH_LOAD_DATE`).
+- **Compute:** serverless **performance optimized** (`performance_target: PERFORMANCE_OPTIMIZED`) for faster runs.
+  A SQL warehouse size does not change job speed (notebook tasks use serverless job compute), and Free Edition only
+  offers a 2X-Small warehouse.
+- **No automatic retries:** a refused delivery or a failed `ERROR` data-quality rule would fail again or be hidden;
+  look at `metadata.dq_results`, fix, then *Repair run*.
+- **Schedules:** hourly and **on** (landing :00, stage :05, bronze :20, silver :40, gold :00, America/Chicago) – pause them under *Schedules & Triggers* to stop. See [lakeflow-jobs.md](lakeflow-jobs.md#1-hourly-schedule-america-chicago-schedules-on).
+- **Code:** the tasks run the notebooks straight from GitHub (`git_source`, branch `dev`), so the job files hold no
+  user name, workspace path or email and work unchanged in any workspace. Emails (failure, duration warning) and the
+  two hourly SQL alerts: follow [alerts.md](alerts.md#4-set-it-up-in-another-workspace-step-by-step).
+
+### Step 9 – Bronze layer
+`bronze_load` runs the 10 notebooks in `notebooks/bronze/bronze_<system>/`. Each reads its BRONZE row in
+`object_config` (stage table, bronze table, business key) and MERGEs the stage batches after its watermark
+(stage `LH_BATCH_ID` > last batch merged), oldest first, into `bronze_<system>.<table>`: one row per business key,
+`LH_ROW_ID`, `LH_KEY_HASH` (md5 of the key), `LH_ROW_HASH` (md5 of the business columns), `LH_OPERATION_CHANGE` =
+INSERT / UPDATE / DELETE, soft deletes, then 9 data-quality checks. Details: [docs/bronze-layer.md](bronze-layer.md).
+
+### Step 10 – Silver layer
+`silver_load` runs `notebooks/silver/silver_<system>/<table>.py`. Each notebook holds its business logic (`SPEC`:
+types, cleaning, business columns, reject rules, parents) and calls `get_increment_silver`: read the bronze
+**Change Data Feed** (commits with `_commit_version` > watermark, `insert` / `update_postimage` rows, one row per key
+and commit - no duplicates), retry the quarantine, then load commit by commit with SCD2 for customers, products and
+stores and SCD1 for the rest. Bad rows wait in `metadata.silver_quarantine` and load by themselves once valid.
+Details: [docs/silver-layer.md](silver-layer.md).
+
+### Step 11 – Gold layer
+`gold_load` builds `gold.dim_*` and `gold.fact_*` from silver (`BUILD_SQL` in each notebook, incremental MERGE,
+point-in-time keys for SCD2 dimensions, unknown member -1 healed automatically); the `gold.vw_*` KPI views answer
+daily sales, monthly KPIs, product performance, customer RFM / lifetime value, returns, promotions, inventory and
+payments. Details: [docs/gold-layer.md](gold-layer.md).
+
+### Use this repository in another Databricks account
+Nothing in the code is tied to one workspace: tables are named `retail_insights.<schema>.<table>`, notebooks find the
+repository from their own folder, and the jobs run from GitHub. In a new workspace:
+
+1. **Git:** Settings → Linked accounts → link GitHub (the repository is private), then Workspace → Create → Git
+   folder with the repository URL (to open and run notebooks by hand).
+2. **Tables:** run the DDL files in the order of the table in Step 1 in the SQL Editor (catalog `retail_insights`;
+   on a workspace without default storage, add a `MANAGED LOCATION` to the `CREATE CATALOG` line first).
+3. **S3:** create your bucket ([`docs/setup-s3.md`](setup-s3.md)), put its name and region in
+   `config/environments/dev.yaml` (`aws.bucket`, `aws.region` - the only workspace-specific settings), then store
+   its IAM key with `notebooks/landing/setup_aws_secret` (secret scope `aws`; the key never goes into Git).
+4. **Jobs:** create the 5 jobs from `jobs/*.yml` (Edit as YAML → paste → Save); add your failure email in each job.
+5. Run `landing_load`, then `stage_load`, `bronze_load`, `silver_load`, `gold_load`. Silver and gold start from
+   empty tables, so their first run loads everything (silver reads the whole bronze feed from version 0).
+
+### Step 12 – Power BI
+1. Open [`powerbi/retail-insights.pbix`](../powerbi/retail-insights.pbix) in Power BI Desktop.
+2. *Transform data → Data source settings → Change source*: your workspace hostname and SQL warehouse HTTP path.
+3. Sign in with a personal access token (kept by Power BI Desktop, never in the file) → *Refresh*.
+Model and report design: [semantic-model.md](semantic-model.md) · [power-bi-reports.md](power-bi-reports.md).
+
+### Local development
+```bash
+pip install -r requirements-dev.txt
+```
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>
