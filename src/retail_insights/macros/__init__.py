@@ -14,7 +14,8 @@
 """
 
 from .bronze import (BRONZE_DELTA_COLUMN, LH_BRONZE_COLUMN_NAMES, LH_BRONZE_COLUMNS, bronze_watermark,
-                     get_increment_bronze, merge_sql, stage_versions)
+                     get_increment_bronze, merge_sql, migrate_bronze_watermark, stage_load_millis,
+                     stage_versions)
 from .gold import GOLD_DELTA_COLUMN, LH_GOLD_COLUMNS, get_increment_gold, gold_watermark
 from .silver import (LH_SILVER_COLUMN_NAMES, LH_SILVER_COLUMNS, SILVER_DELTA_COLUMN, SilverSpec,
                      get_increment_silver, silver_watermark)
@@ -23,7 +24,7 @@ from .stage import (DELTA_COLUMNS, archive_file, archive_path, archived_files, c
 
 __all__ = ["DELTA_COLUMNS", "archive_file", "archive_path", "archived_files", "current_watermark", "delta_column_of",
            "get_increment_stage", "get_object", "set_last_execution", "start_reload", "to_stage_rows",
-           "BRONZE_DELTA_COLUMN", "LH_BRONZE_COLUMNS", "LH_BRONZE_COLUMN_NAMES", "bronze_watermark",
+           "BRONZE_DELTA_COLUMN", "LH_BRONZE_COLUMNS", "LH_BRONZE_COLUMN_NAMES", "bronze_watermark", "migrate_bronze_watermark", "stage_load_millis",
            "get_increment_bronze", "merge_sql", "stage_versions",
            "SILVER_DELTA_COLUMN", "LH_SILVER_COLUMNS", "LH_SILVER_COLUMN_NAMES", "SilverSpec", "get_increment_silver",
            "silver_watermark",

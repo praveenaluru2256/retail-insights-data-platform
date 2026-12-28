@@ -57,6 +57,26 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-040 – Bronze watermark in epoch milliseconds (stage `LH_LOADED_DTS`)
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted (replaces the bronze watermark part of ADR-035)
+
+**Context.** Stage stores its watermark as epoch ms of the source delta column. Bronze stored the last stage
+`LH_BATCH_ID` merged (e.g. 10039), so the two watermarks in `object_state` had different units.
+
+**Decision.**
+- BRONZE rows: `delta_column = LH_LOADED_DTS`; the bronze watermark = epoch ms (UTC) of the latest `LH_LOADED_DTS`
+  of the last stage batch merged. Bronze reads stage rows with `unix_millis(LH_LOADED_DTS) > watermark`, still one
+  stage batch at a time, oldest first, and moves the watermark after every batch.
+- An existing watermark with `delta_column = LH_BATCH_ID` is converted automatically on the next run
+  (`migrate_bronze_watermark`): the latest `LH_LOADED_DTS` of the stage batches up to that batch id.
+- Re-running `sql/metadata/02_seed_object_config.sql` sets the BRONZE rows to `LH_LOADED_DTS`.
+
+**Why.** Stage and bronze watermarks share one unit (epoch ms, readable with `timestamp_millis`), and the bronze
+watermark says *when* stage data was merged up to. Batch ids still give the merge order and the lineage
+(`LH_STAGE_BATCH_ID`). Silver keeps the Delta commit version (CDF needs it) and gold the silver batch id.
+
+---
+
 ## ADR-039 – S3 sync at the end of stage_load; processing date in local time
 **Date:** 2026-12-27 · **Phase:** 8 · **Status:** Accepted
 
@@ -148,7 +168,8 @@ BI fast; KPIs as views never go stale and need no load.
 - New bronze LH columns: `LH_ROW_ID` (record sequence, kept on update), `LH_KEY_HASH` = md5 of the business key,
   `LH_ROW_HASH` = md5 of the business columns (replaces `LH_BUSINESS_KEY` and the SHA-256 `LH_HASH_DIFF`).
 - Bronze increments on the stage load batch: rows with stage `LH_BATCH_ID` > watermark, merged batch by batch, and the
-  watermark is the last stage `LH_BATCH_ID` merged (not `LH_LOADED_DTS`, not a timestamp).
+  watermark is the last stage `LH_BATCH_ID` merged (not `LH_LOADED_DTS`, not a timestamp). *Changed by ADR-040: the bronze
+  watermark is now epoch ms of the stage `LH_LOADED_DTS`.*
 - `daily_load` is split into `landing_load` (06:00), `stage_load` (06:30) and `bronze_load` (07:30), each with its own
   paused schedule and serverless `PERFORMANCE_OPTIMIZED`.
 - Two new bronze rules: `unique.LH_ROW_ID` and `expression.key_hash` (9 per table).

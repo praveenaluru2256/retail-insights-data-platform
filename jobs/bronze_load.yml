@@ -14,7 +14,7 @@
 #   bronze_payments      after orders
 #   bronze_returns       after order_items, customers
 #
-# * Each task MERGEs the stage batches its table has not merged yet (stage LH_BATCH_ID > object_state.watermark,
+# * Each task MERGEs the stage batches its table has not merged yet (stage LH_LOADED_DTS in epoch ms > object_state.watermark,
 #   object_config BRONZE row), oldest batch first, so the job can run any
 #   time after stage_load - once a day, or after several stage days at once. Runs at 07:30.
 # * Parents before children (same order as stage_load), at most 4 tasks at the same time (Free Edition: 5).

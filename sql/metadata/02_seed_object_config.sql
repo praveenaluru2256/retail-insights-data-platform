@@ -19,8 +19,8 @@
 --   STAGE   source_location = landing folder raw/<system> (files <object>_<YYYYMMDD>.<source_format>),
 --           target_table = stage_<system>.<object>, delta_column = SYSTEMMODIFIEDDATE (customers) or LASTMODIFIEDDATE:
 --           stage loads only rows with epoch ms(delta column) > object_state.watermark
---   BRONZE  source_location = the stage table, target_table = bronze_<system>.<object>, delta_column = LH_BATCH_ID:
---           bronze merges the stage batches with LH_BATCH_ID > object_state.watermark, oldest first
+--   BRONZE  source_location = the stage table, target_table = bronze_<system>.<object>, delta_column = LH_LOADED_DTS:
+--           bronze merges the stage batches with epoch ms(LH_LOADED_DTS) > object_state.watermark, oldest first
 --   SILVER  source_location = the bronze table, target_table = silver_<system>.<object>,
 --           delta_column = _commit_version: silver reads the bronze Change Data Feed, commits after
 --           object_state.watermark (the last bronze commit version loaded); scd_type = 2 (history: customers,
@@ -47,16 +47,16 @@ USING (
   (8, 'payments', 'STAGE', 'ADYEN', 'csv', 'raw/adyen', 'retail_insights.stage_adyen.payments', 'PAYMENT_ID', NULL, 'LASTMODIFIEDDATE'),
   (9, 'returns', 'STAGE', 'ORACLE_XSTORE', 'json', 'raw/oracle_xstore', 'retail_insights.stage_oracle_xstore.returns', 'RETURN_ID', NULL, 'LASTMODIFIEDDATE'),
   (10, 'inventory', 'STAGE', 'MANHATTAN_WMS', 'csv', 'raw/manhattan_wms', 'retail_insights.stage_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', NULL, 'LASTMODIFIEDDATE'),
-  (1, 'suppliers', 'BRONZE', 'SAP_ARIBA', 'delta', 'retail_insights.stage_sap_ariba.suppliers', 'retail_insights.bronze_sap_ariba.suppliers', 'SUPPLIER_ID', NULL, 'LH_BATCH_ID'),
-  (2, 'stores', 'BRONZE', 'WORKDAY', 'delta', 'retail_insights.stage_workday.stores', 'retail_insights.bronze_workday.stores', 'STORE_ID', NULL, 'LH_BATCH_ID'),
-  (3, 'promotions', 'BRONZE', 'SALESFORCE_MC', 'delta', 'retail_insights.stage_salesforce_mc.promotions', 'retail_insights.bronze_salesforce_mc.promotions', 'PROMOTION_ID', NULL, 'LH_BATCH_ID'),
-  (4, 'products', 'BRONZE', 'SAP_S4HANA', 'delta', 'retail_insights.stage_sap_s4hana.products', 'retail_insights.bronze_sap_s4hana.products', 'PRODUCT_ID', NULL, 'LH_BATCH_ID'),
-  (5, 'customers', 'BRONZE', 'SALESFORCE', 'delta', 'retail_insights.stage_salesforce.customers', 'retail_insights.bronze_salesforce.customers', 'CUSTOMER_ID', NULL, 'LH_BATCH_ID'),
-  (6, 'orders', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.orders', 'retail_insights.bronze_oracle_xstore.orders', 'ORDER_ID', NULL, 'LH_BATCH_ID'),
-  (7, 'order_items', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.order_items', 'retail_insights.bronze_oracle_xstore.order_items', 'ORDER_ITEM_ID', NULL, 'LH_BATCH_ID'),
-  (8, 'payments', 'BRONZE', 'ADYEN', 'delta', 'retail_insights.stage_adyen.payments', 'retail_insights.bronze_adyen.payments', 'PAYMENT_ID', NULL, 'LH_BATCH_ID'),
-  (9, 'returns', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.returns', 'retail_insights.bronze_oracle_xstore.returns', 'RETURN_ID', NULL, 'LH_BATCH_ID'),
-  (10, 'inventory', 'BRONZE', 'MANHATTAN_WMS', 'delta', 'retail_insights.stage_manhattan_wms.inventory', 'retail_insights.bronze_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', NULL, 'LH_BATCH_ID'),
+  (1, 'suppliers', 'BRONZE', 'SAP_ARIBA', 'delta', 'retail_insights.stage_sap_ariba.suppliers', 'retail_insights.bronze_sap_ariba.suppliers', 'SUPPLIER_ID', NULL, 'LH_LOADED_DTS'),
+  (2, 'stores', 'BRONZE', 'WORKDAY', 'delta', 'retail_insights.stage_workday.stores', 'retail_insights.bronze_workday.stores', 'STORE_ID', NULL, 'LH_LOADED_DTS'),
+  (3, 'promotions', 'BRONZE', 'SALESFORCE_MC', 'delta', 'retail_insights.stage_salesforce_mc.promotions', 'retail_insights.bronze_salesforce_mc.promotions', 'PROMOTION_ID', NULL, 'LH_LOADED_DTS'),
+  (4, 'products', 'BRONZE', 'SAP_S4HANA', 'delta', 'retail_insights.stage_sap_s4hana.products', 'retail_insights.bronze_sap_s4hana.products', 'PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
+  (5, 'customers', 'BRONZE', 'SALESFORCE', 'delta', 'retail_insights.stage_salesforce.customers', 'retail_insights.bronze_salesforce.customers', 'CUSTOMER_ID', NULL, 'LH_LOADED_DTS'),
+  (6, 'orders', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.orders', 'retail_insights.bronze_oracle_xstore.orders', 'ORDER_ID', NULL, 'LH_LOADED_DTS'),
+  (7, 'order_items', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.order_items', 'retail_insights.bronze_oracle_xstore.order_items', 'ORDER_ITEM_ID', NULL, 'LH_LOADED_DTS'),
+  (8, 'payments', 'BRONZE', 'ADYEN', 'delta', 'retail_insights.stage_adyen.payments', 'retail_insights.bronze_adyen.payments', 'PAYMENT_ID', NULL, 'LH_LOADED_DTS'),
+  (9, 'returns', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.returns', 'retail_insights.bronze_oracle_xstore.returns', 'RETURN_ID', NULL, 'LH_LOADED_DTS'),
+  (10, 'inventory', 'BRONZE', 'MANHATTAN_WMS', 'delta', 'retail_insights.stage_manhattan_wms.inventory', 'retail_insights.bronze_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
   (1, 'suppliers', 'SILVER', 'SAP_ARIBA', 'delta', 'retail_insights.bronze_sap_ariba.suppliers', 'retail_insights.silver_sap_ariba.suppliers', 'SUPPLIER_ID', 1, '_commit_version'),
   (2, 'stores', 'SILVER', 'WORKDAY', 'delta', 'retail_insights.bronze_workday.stores', 'retail_insights.silver_workday.stores', 'STORE_ID', 2, '_commit_version'),
   (3, 'promotions', 'SILVER', 'SALESFORCE_MC', 'delta', 'retail_insights.bronze_salesforce_mc.promotions', 'retail_insights.silver_salesforce_mc.promotions', 'PROMOTION_ID', 1, '_commit_version'),
