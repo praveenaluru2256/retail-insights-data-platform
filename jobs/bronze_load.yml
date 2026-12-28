@@ -32,7 +32,9 @@
 #   folder, so the same file works in any Databricks workspace / account: no user name, no workspace path, no email.
 #   Needs once per workspace: Settings -> Linked accounts -> Git integration -> GitHub (the repository is private).
 #   Another branch or a fork: change git_url / git_branch below before pasting.
-# * Failure emails are not in this file (they are personal): add them in the job's Job notifications panel.
+# * Emails are not in this file (they are personal): add them in the job's Job notifications panel -
+#   On failure + On duration warning, mute skipped / canceled runs (docs/alerts.md). The health rule below sets
+#   the duration warning: 20 min (silver starts at :40).
 # =============================================================
 resources:
   jobs:
@@ -45,6 +47,11 @@ resources:
       queue:
         enabled: true
       timeout_seconds: 7200
+      health:                      # 'running too long' warning -> On duration warning email
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 1200   # 20 min
       parameters:
         - name: run_id
           default: "{{job.run_id}}"
