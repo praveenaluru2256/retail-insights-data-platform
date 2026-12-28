@@ -69,9 +69,9 @@ flowchart LR
 1. Start from the latest `dev`: `git checkout dev && git pull && git checkout -b feature/<topic>`.
 2. Commit small, focused changes with clear messages.
 3. Push and open a **pull request into `dev`**; describe what changed and how it was tested.
-4. Review → merge → delete the feature branch.
+4. CI (`.github/workflows/ci.yml`) must be green, then review → merge → delete the feature branch.
 5. In Databricks, **Pull** in the Git folder; the jobs pick up `dev` on their next run.
-6. When a phase is validated end to end, open a **pull request `dev` → `main`**.
+6. When a phase is validated end to end, open a **pull request `dev` → `main`**; merging it deploys the jobs (CD, [ci-cd.md](ci-cd.md)).
 
 ---
 

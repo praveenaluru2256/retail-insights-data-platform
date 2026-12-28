@@ -1,0 +1,9 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
+# Lint settings used by CI (.github/workflows/ci.yml)
+line-length = 120
+target-version = "py311"
+extend-exclude = ["notebooks"]
+
+[lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "B008", "B904", "E402", "B905"]
