@@ -150,8 +150,8 @@ orders ──► payments
   look at `metadata.dq_results`, fix, then *Repair run*.
 - **Schedules:** hourly and **on** (landing :00, stage :05, bronze :20, silver :40, gold :00, America/Chicago) – pause them under *Schedules & Triggers* to stop. See [lakeflow-jobs.md](lakeflow-jobs.md#1-hourly-schedule-america-chicago-schedules-on).
 - **Code:** the tasks run the notebooks straight from GitHub (`git_source`, branch `dev`), so the job files hold no
-  user name, workspace path or email and work unchanged in any workspace. Failure emails: add them in the job's
-  *Job notifications* panel.
+  user name, workspace path or email and work unchanged in any workspace. Emails (failure, duration warning) and the
+  two hourly SQL alerts: follow [alerts.md](alerts.md#4-set-it-up-in-another-workspace-step-by-step).
 
 ### Step 9 – Bronze layer
 `bronze_load` runs the 10 notebooks in `notebooks/bronze/bronze_<system>/`. Each reads its BRONZE row in
