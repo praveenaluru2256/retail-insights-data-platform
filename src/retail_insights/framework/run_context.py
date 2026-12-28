@@ -15,7 +15,9 @@ class RunContext:
     """run_id groups every execution of one notebook / workflow run.
 
     run_id comes from the job parameter {{job.run_id}} (interactively: a UUID prefixed with 'manual-').
-    job_id and task_key are read from the notebook's Databricks context when they are not passed, and
+    job_id and task_key are read from the notebook's Databricks context when they are not passed (serverless
+    job runs carry jobId but not always taskKey: then a job run uses default_task_key, the task naming rule
+    <layer>_<object>, and an interactive run keeps task_key NULL), and
     executed_by is the Spark session user (current_user(): the job's run-as identity), so batch_log,
     dq_results and dq_logs always say which job, task and identity wrote them.
     """
@@ -29,16 +31,19 @@ class RunContext:
 
     @classmethod
     def from_params(cls, run_id: str | None = None, job_id: str | None = None,
-                    task_key: str | None = None, executed_by: str | None = None) -> "RunContext":
+                    task_key: str | None = None, executed_by: str | None = None,
+                    default_task_key: str | None = None) -> "RunContext":
         def clean(v: str | None) -> str | None:
             # Unresolved job placeholders such as '{{job.run_id}}' count as missing.
             return None if not v or str(v).startswith("{{") else str(v)
 
         nb = notebook_context()
+        job_run = clean(run_id) is not None
         return cls(
             run_id=clean(run_id) or f"manual-{uuid.uuid4()}",
             job_id=clean(job_id) or clean(nb.get("jobId")),
-            task_key=clean(task_key) or clean(nb.get("taskKey")),
+            task_key=(clean(task_key) or clean(nb.get("taskKey")) or clean(nb.get("jobTaskKey"))
+                      or (clean(default_task_key).lower() if job_run and clean(default_task_key) else None)),
             executed_by=clean(executed_by) or current_user() or clean(nb.get("user")),
         )
 

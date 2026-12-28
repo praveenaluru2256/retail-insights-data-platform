@@ -20,7 +20,7 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Layers](https://img.shields.io/badge/layers-landing%20→%20stage%20→%20bronze%20→%20silver%20→%20gold-6f42c1?style=flat-square)
 ![Tables](https://img.shields.io/badge/tables-30%20layer%20+%2010%20gold-2ea44f?style=flat-square)
 ![Jobs](https://img.shields.io/badge/Lakeflow%20jobs-5-1f6feb?style=flat-square)
-![Report](https://img.shields.io/badge/Power%20BI-13%20pages%20·%2046%20measures-F2C811?style=flat-square)
+![Report](https://img.shields.io/badge/Power%20BI-13%20pages%20·%2047%20measures-F2C811?style=flat-square)
 ![Alerts](https://img.shields.io/badge/alerts-email%20%2B%20check%20query-E03131?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
 
@@ -71,7 +71,7 @@ click on GitHub, how to open the report and how to run it in Databricks.
 | ✅ **Quality gates** | Header checks, reconciliation and column / row / table rules in every layer – `ERROR` stops, `WARN` logs |
 | 🧾 **Full lineage** | `LH_*` columns on every row: batch, source file, source row, commit version, md5 key and row hashes |
 | 🌍 **Portable** | Jobs run from GitHub, DDL runs end to end, no user paths or secrets in code – works in any Databricks account |
-| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 46 measures, an Executive Summary, 8 business pages and 4 Pipeline Ops pages |
+| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 47 measures and a last-refresh time on every page, an Executive Summary, 8 business pages and 4 Pipeline Ops pages |
 | 📧 **Observable** | Email on job failure or overrun, hourly SQL alerts with a ready query per problem, metadata NULLs all accounted for |
 
 ---

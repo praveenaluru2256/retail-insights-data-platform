@@ -190,6 +190,7 @@ erDiagram
 | Hidden | every `_SK` key and `DATE_KEY` (users pick attributes, not keys) |
 | Data categories | Customer / Store: `CITY` = City, `STATE` = State or Province, `ZIP_CODE` = Postal code |
 | Measures table | `_Measures` (`ROW("Placeholder", BLANK())`, placeholder hidden) |
+| Refresh time | `Refresh Info` = `ROW("Last Refresh UTC", UTCNOW())` – a calculated table, so it is re-evaluated on every refresh; measure **Last Refresh (CST)** = `"Last refresh: " & FORMAT(MAX('Refresh Info'[Last Refresh UTC]) - 6/24, "mm/dd/yyyy hh:mm AM/PM") & " CST"` |
 
 ---
 
@@ -239,6 +240,8 @@ flowchart LR
     class B,C b
     class D c
 ```
+
+After a refresh the **Last refresh** line at the bottom left of every page shows when it ran (CST).
 
 To point the model at another workspace: *Transform data → Data source settings → Change source* (hostname and
 HTTP path), sign in with your own token, *Refresh*. See [`powerbi/README.md`](../powerbi/README.md).

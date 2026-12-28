@@ -50,7 +50,7 @@ from tests.dq import DQRun, LoadedFile                                          
 from tests.validation import bronze_checks                                              # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
-ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"), default_task_key=f"bronze_{OBJECT_NAME}")
 OBJ = get_object(spark, cfg, OBJECT_NAME, "BRONZE")                  # object_config row, layer BRONZE
 STAGE_TABLE, BRONZE_TABLE, BUSINESS_KEY = OBJ.source_location, OBJ.target_table, OBJ.business_key_columns
 VERSION_COLUMN = delta_column_of(get_object(spark, cfg, OBJECT_NAME, "STAGE"))   # the record version in stage

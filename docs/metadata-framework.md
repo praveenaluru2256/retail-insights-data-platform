@@ -104,7 +104,7 @@ Profile of every metadata column (2026-12-28) after the fixes below. Every NULL 
 
 | Was NULL / wrong | Cause | Now |
 |---|---|---|
-| `batch_log.JOB_ID`, `TASK_KEY`; `dq_results.TASK_KEY`; `dq_logs.TASK_KEY` (all rows) | notebooks pass only `run_id` | `RunContext` reads `jobId` / `taskKey` from the notebook context; DQ falls back to the task naming rule `<layer>_<object>`; history backfilled from `system.lakeflow.job_run_timeline` and `execution_log` |
+| `batch_log.JOB_ID`, `TASK_KEY`; `dq_results.TASK_KEY`; `dq_logs.TASK_KEY` (all rows) | notebooks pass only `run_id` | `RunContext` reads `jobId` / `taskKey` from the notebook context; serverless job runs carry `jobId` but no `taskKey`, so every layer notebook passes `default_task_key=<layer>_<object>` (the task naming rule) and DQ uses the same rule; history backfilled from `system.lakeflow.job_run_timeline` and `execution_log` (re-run 2026-12-28 for the runs between the two fixes) |
 | `batch_log.EXECUTED_BY` = `SPARK-<uuid>` | `getpass` returns the serverless session user | `current_user()` (the job's run-as identity) |
 | `execution_error.EXECUTION_ID`, `error_notification.EXECUTION_ID` | errors and notifications written by the DQ step were not linked to their load | linked to the latest `execution_log` row of the run, object and layer |
 | `execution_error.RECORD_PAYLOAD` | DQ errors without a sample; runtime errors without detail | failing values, or `EXPECTED …; ACTUAL …`; runtime errors store the traceback; bronze / silver / gold `expression` rules now sample up to 5 failing keys |
