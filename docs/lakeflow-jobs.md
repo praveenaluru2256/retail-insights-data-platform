@@ -126,7 +126,8 @@ flowchart LR
 | `git_source` | GitHub, branch `dev` | No user name, workspace path or email in the file; works in any workspace |
 | Task retries | `max_retries: 0`, `disable_auto_optimization: true` | Failures are looked at, fixed, then *Repair run* |
 | Tags | `project: retail-insights`, `layer: <layer>` | Filter jobs and cost by layer |
-| Notifications | added in the UI (*Job notifications*) | Emails are personal, so they are not in Git |
+| Notifications | added in the UI (*Job notifications*): On failure + On duration warning, skipped / canceled muted | Emails are personal, so they are not in Git ([alerts.md](alerts.md)) |
+| `health` | `RUN_DURATION_SECONDS` > 5 / 15 / 20 / 20 / 30 min (landing / stage / bronze / silver / gold) | Warns when a run overruns the slot before the next layer starts |
 
 ---
 
