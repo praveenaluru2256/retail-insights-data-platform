@@ -81,6 +81,36 @@ An existing workspace is upgraded once with `sql/metadata/upgrade/2026_12_28_upp
 dropped at the end), then `upgrade/2026_12_28_upper_case_3_text.sql` (paths, messages and other text).
 A new workspace only runs `01` and `02`.
 
+## Which NULLs are expected
+
+Profile of every metadata column (2026-12-28) after the fixes below. Every NULL that is left is by design:
+
+| Column | NULL when | Why |
+|---|---|---|
+| `batch_log.JOB_ID`, `TASK_KEY` | interactive run (`RUN_ID` = `manual-…`) | no job; job runs carry both |
+| `dq_logs.BATCH_ID`, `dq_results.BATCH_ID` | nothing was loaded in that run (header / reconciliation checks, or a run with no new rows) | a batch id is only allocated for new records |
+| `dq_logs.MESSAGE` | `DQ_STATUS = PASSED` | the message lists failures only |
+| `dq_results.CHECKED_COUNT`, `FAILED_COUNT`, `EXPECTED_VALUE`, `ACTUAL_VALUE` | `STATUS = SKIPPED` (e.g. *needs 3 earlier batches*) or a check that could not run | nothing was measured |
+| `dq_results.COLUMN_NAME`, `FAILED_SAMPLE`, `SOURCE_FILE` | table / row rules; passed rules; run-level checks | not applicable |
+| `dq_rules.ACCEPTED_VALUES`, `REF_TABLE`, `REF_COLUMN`, `EXPRESSION`, `THRESHOLD`, `COLUMN_NAME` | rule types that do not use them | each rule type uses its own columns |
+| `execution_error.EXECUTION_ID`, `error_notification.EXECUTION_ID` | the error happened before a load started (rejected file, failure while reading) | no `execution_log` row exists |
+| `execution_error.RECORD_KEY` | non data-quality errors | it holds the failing rule id |
+| `execution_error.RECORD_PAYLOAD` | RUNTIME / FILE_VALIDATION errors logged before 2026-12-28 | newer rows store the traceback or expected vs actual |
+| `execution_error.SOURCE_FILE` | errors not tied to a file | |
+| `object_config.SCD_TYPE` | STAGE, BRONZE, gold facts, `DIM_DATE` | SCD applies to silver tables and gold dimensions with history |
+| `silver_quarantine.RESOLVED_*` | the record is still `OPEN` / `EXHAUSTED` | filled when it loads |
+
+**Fixed on 2026-12-28** (code + one-off backfill `sql/metadata/upgrade/2026_12_28_metadata_null_backfill.sql`):
+
+| Was NULL / wrong | Cause | Now |
+|---|---|---|
+| `batch_log.JOB_ID`, `TASK_KEY`; `dq_results.TASK_KEY`; `dq_logs.TASK_KEY` (all rows) | notebooks pass only `run_id` | `RunContext` reads `jobId` / `taskKey` from the notebook context; DQ falls back to the task naming rule `<layer>_<object>`; history backfilled from `system.lakeflow.job_run_timeline` and `execution_log` |
+| `batch_log.EXECUTED_BY` = `SPARK-<uuid>` | `getpass` returns the serverless session user | `current_user()` (the job's run-as identity) |
+| `execution_error.EXECUTION_ID`, `error_notification.EXECUTION_ID` | errors and notifications written by the DQ step were not linked to their load | linked to the latest `execution_log` row of the run, object and layer |
+| `execution_error.RECORD_PAYLOAD` | DQ errors without a sample; runtime errors without detail | failing values, or `EXPECTED …; ACTUAL …`; runtime errors store the traceback; bronze / silver / gold `expression` rules now sample up to 5 failing keys |
+| `object_state.LAST_LOAD_DATE` (BRONZE / SILVER / GOLD) | only stage passed a date | every layer sets the CST date of its last load |
+| `v_pipeline_issues.CHECK_QUERY` ids unquoted | `''` is not an escaped quote in Databricks SQL | literals with a quote use double quotes |
+
 ## Tables
 
 ```

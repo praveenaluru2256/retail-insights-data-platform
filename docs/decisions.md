@@ -57,6 +57,22 @@ public as a portfolio project once complete and reviewed.
 
 ---
 
+## ADR-045 – Run identity from the notebook context; every metadata NULL accounted for
+**Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
+
+**Decision.** `RunContext.from_params` reads `jobId` / `taskKey` from the Databricks notebook context and the run-as
+identity from `current_user()`, instead of expecting them as parameters (the jobs only pass `run_id`) and using
+`getpass` (which returns the serverless Spark session id). The DQ step links its errors and notifications to the
+latest `execution_log` row of the run, object and layer; runtime errors keep their traceback; every layer sets
+`last_load_date`. Older rows were repaired once with `sql/metadata/upgrade/2026_12_28_metadata_null_backfill.sql`
+(job ids from `system.lakeflow.job_run_timeline`).
+
+**Why.** A metadata row that cannot be tied to its job, task, identity and load is hard to investigate; the job
+YAML stays unchanged (no extra parameters to keep in sync across 46 tasks).
+
+**Consequences.** The NULLs left are by design and listed in metadata-framework.md (*Which NULLs are expected*).
+Interactive runs keep `JOB_ID` / `TASK_KEY` NULL.
+
 ## ADR-044 – Email alerts: job notifications + hourly SQL alerts with a check query
 **Date:** 2026-12-28 · **Phase:** 6 · **Status:** Accepted
 
