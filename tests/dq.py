@@ -263,7 +263,8 @@ class DQRun:
                 for r in self.results]
         return upper_names(self.spark.createDataFrame(rows, schema),          # dq_results: UPPER CASE metadata
                            "rule_id", "object_name", "target_table", "rule_group", "rule_type", "column_name",
-                           "severity", "status", "task_key")
+                           "severity", "status", "expected_value", "actual_value", "failed_sample", "source_file",
+                           "message", "task_key")
 
     def save(self, run_error: BaseException | None = None) -> None:
         """Write the results (dq_results) and one summary row for this table and run (dq_logs).
@@ -306,7 +307,7 @@ class DQRun:
                "message": message, "task_key": getattr(self.ctx, "task_key", None), "started_at": self.started_at,
                "ended_at": datetime.now(timezone.utc).replace(tzinfo=None)}
         return upper_names(self.spark.createDataFrame([row], schema),        # dq_logs: UPPER CASE metadata
-                           "object_name", "target_table", "delta_column", "dq_status", "task_key")
+                           "object_name", "target_table", "delta_column", "dq_status", "message", "task_key")
 
     def summary(self) -> str:
         n = {k: sum(1 for r in self.results if r["status"] == k) for k in (PASSED, FAILED, SKIPPED)}

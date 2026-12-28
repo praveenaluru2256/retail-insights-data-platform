@@ -129,7 +129,7 @@ spark.sql(f"DELETE FROM {LOG} WHERE day = {DAY}")
 spark.createDataFrame([(DAY, delivery_date, len(keys), rows, keys)],
                       "day INT, delivery_date STRING, files INT, rows BIGINT, s3_keys ARRAY<STRING>") \
     .selectExpr("day AS DAY", "CAST(delivery_date AS DATE) AS DELIVERY_DATE", "files AS FILES", "rows AS `ROWS`",
-                "s3_keys AS S3_KEYS", "current_timestamp() AS DELIVERED_AT") \
+                "transform(s3_keys, k -> upper(k)) AS S3_KEYS", "current_timestamp() AS DELIVERED_AT") \
     .write.mode("append").saveAsTable(LOG)
 
 for k, v in zip(keys, in_volume):

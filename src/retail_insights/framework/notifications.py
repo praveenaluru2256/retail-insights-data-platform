@@ -52,8 +52,8 @@ def notify(
         args={
             "notification_id": notification_id, "run_id": ctx.run_id, "execution_id": execution_id,
             "object_id": object_id, "channel": up(channel), "severity": up(severity),
-            "recipients": _json_list(recipients or []), "subject": subject[:500],
-            "message": message[:4000],
+            "recipients": _json_list([up(r) for r in recipients or []]), "subject": up(subject[:500]),
+            "message": up(message[:4000]),
         },
     )
     return notification_id

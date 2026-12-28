@@ -65,8 +65,11 @@ and stores **names and codes in UPPER CASE**: object names (`PAYMENTS`), table n
 (`RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS`), rule ids and types (`PAYMENTS.NOT_NULL.PAYMENT_ID`, `NOT_NULL`), task keys,
 error codes, layers, statuses and severities.
 
-Kept as they are, because they are case-sensitive or free text: file paths (`raw/adyen`, archive paths, S3 keys),
-emails, messages, record payloads and keys, SQL expressions and accepted values of the data-quality rules.
+File paths (`RAW/ADYEN`, archive paths, S3 keys), emails, messages, descriptions, reasons and samples are stored in
+UPPER CASE too; the code reads paths back in lower case, because S3 and the volume are case-sensitive.
+Kept as they are: `dq_rules.EXPRESSION` and `ACCEPTED_VALUES` (compared with the data and with file names, e.g. the
+regex `^payments(_[0-9]{8})?[.]csv$`) and `silver_quarantine.RECORD` (exact copy of the rejected source row).
+Table and constraint names are always lower case (Unity Catalog stores them that way).
 
 The code keeps lower case names for notebooks, files and tables and converts at the metadata boundary
 (`src/retail_insights/framework/naming.py`: `up()` on write and lookup, `lower_keys()` on read, `upper_names()` for
@@ -75,7 +78,8 @@ DataFrames appended to a metadata table). Lookups compare `upper(...)`, so a que
 
 An existing workspace is upgraded once with `sql/metadata/upgrade/2026_12_28_upper_case_1_backup.sql`, then
 `01_create_metadata_tables.sql`, then `upgrade/2026_12_28_upper_case_2_restore.sql` (row counts checked, backups
-dropped at the end). A new workspace only runs `01` and `02`.
+dropped at the end), then `upgrade/2026_12_28_upper_case_3_text.sql` (paths, messages and other text).
+A new workspace only runs `01` and `02`.
 
 ## Tables
 
