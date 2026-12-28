@@ -1,19 +1,139 @@
-# Architecture – Retail Insights Data Platform
+# 🏗️ Architecture – Retail Insights Data Platform
 
-## 1. Overview
+> End-to-end design: where the data comes from, how it moves through the **medallion layers** on Databricks, how
+> it is governed, and how Power BI reads it. Layer details: [stage](stage-layer.md) · [bronze](bronze-layer.md) ·
+> [silver](silver-layer.md) · [gold](gold-layer.md) · [Spark](spark-architecture.md) · [jobs](lakeflow-jobs.md) ·
+> [semantic model](semantic-model.md) · [reports](power-bi-reports.md).
 
-Source files are generated, stored in **AWS S3** as the system of record, mirrored into a
-**Unity Catalog Volume**, and processed through **Bronze → Silver → Gold** Delta tables on
-Databricks. A metadata-driven framework in the `metadata` schema drives every load.
-Power BI reads from Gold.
+---
 
+## 1. The big picture
+
+```mermaid
+flowchart LR
+    subgraph SRC["🏢 Source systems (simulated)"]
+        direction TB
+        SF["Salesforce<br/>customers"]
+        SFMC["Salesforce MC<br/>promotions"]
+        S4["SAP S/4HANA<br/>products"]
+        AR["SAP Ariba<br/>suppliers"]
+        WD["Workday<br/>stores"]
+        XS["Oracle Xstore<br/>orders · items · returns"]
+        AD["Adyen<br/>payments"]
+        WMS["Manhattan WMS<br/>inventory"]
+    end
+
+    GEN["🐍 data_generator<br/>daily CSV · JSON · Parquet"]
+    S3[("☁️ AWS S3<br/>raw · archive · error<br/>system of record")]
+    VOL[("📁 UC Volume<br/>landing.raw_files")]
+
+    subgraph DBX["🧱 Databricks · Unity Catalog <b>retail_insights</b>"]
+        direction LR
+        STG["🟣 Stage<br/>stage_&lt;system&gt;<br/>every delivered version"]
+        BRZ["🟤 Bronze<br/>bronze_&lt;system&gt;<br/>one row per key · CDC"]
+        SLV["⚪ Silver<br/>silver_&lt;system&gt;<br/>typed · SCD1 / SCD2"]
+        GLD["🟡 Gold<br/>gold<br/>star schema + KPI views"]
+        META[("🟢 metadata<br/>config · state · logs · DQ")]
+    end
+
+    PBI["📊 Power BI<br/>semantic model · 8 pages"]
+    GH["🐙 GitHub<br/>code · DDL · jobs"]
+
+    SRC -.-> GEN
+    GEN -- "put_delivery_s3" --> S3
+    GEN -- "same files" --> VOL
+    VOL --> STG --> BRZ --> SLV --> GLD --> PBI
+    META -. drives .- STG & BRZ & SLV & GLD
+    VOL -. "archive / error moves<br/>mirrored back" .-> S3
+    GH -. "git_source (branch dev)" .-> DBX
+
+    classDef src fill:#FFE8CC,stroke:#F08C00,color:#1b1b1b
+    classDef s3 fill:#FFF3BF,stroke:#F59F00,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef bi fill:#FFDEEB,stroke:#D6336C,color:#1b1b1b
+    classDef gh fill:#F1F3F5,stroke:#212529,color:#1b1b1b
+    class SF,SFMC,S4,AR,WD,XS,AD,WMS,GEN src
+    class S3 s3
+    class VOL vol
+    class STG stage
+    class BRZ bronze
+    class SLV silver
+    class GLD gold
+    class META meta
+    class PBI bi
+    class GH gh
 ```
-Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver ─▶ Gold ─▶ Power BI
-                                   ▲             ▲         ▲        ▲
-                                   └──── metadata.object_config / object_state / logs ────┘
+
+| # | Step | Where | What happens |
+|---|---|---|---|
+| 1 | Generate | `data_generator` | One day of source files per run, with deliberate data defects to exercise data quality |
+| 2 | Deliver | `landing_load` → `put_delivery_s3` | Files go to **S3 `raw/`** (system of record) and the **landing volume `raw/`**; last run's moves are mirrored to S3 first |
+| 3 | Stage | `stage_load` | Header checks → rows with delta column > watermark appended → file archived → reconcile → DQ rules |
+| 4 | Bronze | `bronze_load` | Stage batches after the watermark MERGEd per key: INSERT / UPDATE / soft DELETE, md5 hashes |
+| 5 | Silver | `silver_load` | Bronze **Change Data Feed** → types, cleaning, business rules → SCD1 / SCD2; bad rows to quarantine |
+| 6 | Gold | `gold_load` | Dimensions then facts, incremental MERGE, point-in-time keys; 8 KPI views |
+| 7 | Report | Power BI Desktop | Import-mode semantic model on gold, 24 DAX measures, 8 report pages |
+
+---
+
+## 2. Design principles
+
+| Principle | How it shows up |
+|---|---|
+| 🧩 **Metadata-driven** | One reusable function per layer (`get_increment_stage / bronze / silver / gold`), driven by `metadata.object_config` rows – a new table is a config row + DDL + a copied notebook |
+| 🔁 **Incremental everywhere** | Stage: epoch-ms watermark on the delta column · Bronze: stage `LH_BATCH_ID` · Silver: bronze Delta commit version (CDF) · Gold: silver `LH_BATCH_ID` |
+| ♻️ **Idempotent & self-healing** | MERGE + hash change detection, watermarks move only after success, silver quarantine retried every run, gold unknown members (-1) re-resolved every run |
+| 🧾 **Lineage on every row** | `LH_*` columns: batch, source file, source row, commit version, hashes, effective dates |
+| ✅ **Quality gates in every layer** | Rules in `metadata.dq_rules`, results in `dq_results`; `ERROR` fails the task, `WARN` is logged |
+| 📜 **DDL by hand, never from code** | One SQL file per table, run once in the SQL Editor; scripts are complete and safe to re-run |
+| 🌍 **Portable** | Jobs run notebooks from GitHub (`git_source`), notebooks find the repo from their own folder, no user paths or emails in code |
+| 🔐 **No secrets in Git** | AWS key in Databricks secret scope `aws`; Databricks token stays in Power BI Desktop |
+
+---
+
+## 3. Daily data flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as ⏰ Lakeflow Jobs
+    participant L as landing_load
+    participant S3 as ☁️ S3 bucket
+    participant V as 📁 Landing volume
+    participant ST as 🟣 Stage
+    participant B as 🟤 Bronze
+    participant SV as ⚪ Silver
+    participant G as 🟡 Gold
+    participant M as 🟢 metadata
+
+    J->>L: 06:00
+    L->>S3: mirror previous archive/ and error/ moves
+    L->>S3: upload day N files to raw/
+    L->>V: copy the same files to raw/
+    L->>M: delivery_log
+    J->>ST: 06:30 stage_load (10 tasks)
+    ST->>V: read raw/, header checks
+    ST->>M: watermark (epoch ms), batch_log, dq_results
+    ST->>V: move file to archive/YYYY/MM/DD
+    J->>B: 07:30 bronze_load
+    B->>ST: stage batches > watermark
+    B->>M: watermark = last stage batch
+    J->>SV: 08:30 silver_load
+    SV->>B: Change Data Feed after last commit
+    SV->>M: quarantine retry, watermark = commit version
+    J->>G: 09:30 gold_load
+    G->>SV: silver batches > watermark
+    G->>M: watermark = last silver batch
 ```
 
-## 2. AWS S3 design
+---
+
+## 4. AWS S3 design
 
 **Bucket:** `praveen-retail-insights-raw-400399` (region `us-east-2`) — setup steps: [`setup-s3.md`](setup-s3.md)
 
@@ -22,113 +142,139 @@ Generator ─▶ S3 raw/ ─▶ UC Volume landing ─▶ Bronze ─▶ Silver �
 | Block all public access | On | Raw data is never public |
 | Versioning | On | Recover from accidental overwrite / delete |
 | Default encryption | SSE-S3 | Encryption at rest at no cost |
-| Lifecycle | `expire-noncurrent-versions-30d`: delete noncurrent versions after 30 days, remove expired delete markers, abort incomplete multipart uploads after 7 days | Keep storage cost near $0 |
+| Lifecycle | delete noncurrent versions after 30 days, remove expired delete markers, abort incomplete multipart uploads after 7 days | Keep storage cost near $0 |
 
-**Folder layout** (ADR-020) – one folder per system of record, file names without dates:
+**Folder layout** – one folder per system of record, dated file names (ADR-020, ADR-026):
 
 ```
 s3://<bucket>/
-├── raw/                                   # incoming files, waiting to be loaded
+├── raw/                                           # delivered, waiting to be loaded
 │   ├── salesforce/customers_20260113.csv
-│   ├── salesforce_mc/promotions_<YYYYMMDD>.json
+│   ├── salesforce_mc/promotions_20260113.json
 │   ├── sap_s4hana/products_20260113.json
-│   ├── sap_ariba/suppliers_<YYYYMMDD>.csv
-│   ├── workday/stores_<YYYYMMDD>.csv
-│   ├── oracle_xstore/orders_20260113.parquet, order_items_20260113.parquet, returns_20260113.json
+│   ├── sap_ariba/suppliers_20260113.csv
+│   ├── workday/stores_20260113.csv
+│   ├── oracle_xstore/orders_20260113.parquet · order_items_20260113.parquet · returns_20260113.json
 │   ├── adyen/payments_20260113.csv
 │   └── manhattan_wms/inventory_20260113.csv
 ├── archive/<system>/<YYYY>/<MM>/<DD>/<object>_<YYYYMMDD>.<ext>   # loaded (processing date)
-└── error/<system>/<YYYY>/<MM>/<DD>/<file>             # rejected by the file checks (processing date)
+└── error/<system>/<YYYY>/<MM>/<DD>/<file>                        # rejected by the file checks
 ```
 
-Design choices:
-- The system folder (`raw/<lower(source_system)>`) = the stage schema
-  (`stage_<system>`), so a file's owner is obvious end to end.
-- File names carry the delivery date: `<object>_<YYYYMMDD>.<ext>` (ADR-026). A stage notebook loads every waiting
-  file of its table, oldest first. Files delivered before ADR-026 are named `<object>.<ext>`.
+- The system folder `raw/<system>` = the stage schema `stage_<system>`, so a file's owner is obvious end to end.
 - File columns = the stage table's business columns (same names and order); Stage only adds the LH columns.
 - Mixed formats (CSV, JSON, Parquet) deliberately exercise the framework's format handling.
 
-The Unity Catalog volume `retail_insights.landing.raw_files` shows exactly this layout. On Free Edition it is
-kept in step by `put_delivery_s3` (writes each delivery to S3 and the volume, and first applies the previous
-load's archive/error moves to S3); the Stage models read only the volume; on a paid workspace it is an external volume on the
-bucket – see [s3-volume-sync.md](s3-volume-sync.md).
+### S3 ⇄ volume sync (Free Edition)
 
-### File naming convention
+Free Edition cannot create storage credentials or external locations, so the volume is a **managed** copy kept in
+step from Databricks with boto3 (key in secret scope `aws`). Details: [s3-volume-sync.md](s3-volume-sync.md).
 
+```mermaid
+flowchart LR
+    D["landing_load<br/>put_delivery_s3"] -->|"1 · mirror_moves()"| A["S3 archive/ · error/"]
+    D -->|"2 · upload"| R["S3 raw/"]
+    D -->|"2 · copy"| VR["Volume raw/"]
+    VR -->|"stage_load reads"| ST["Stage tables"]
+    ST -->|"archive_file()"| VA["Volume archive/"]
+    VA -.->|"next landing_load<br/>moves the S3 copy"| A
+    R -.-> A
+
+    classDef s3 fill:#FFF3BF,stroke:#F59F00,color:#1b1b1b
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef job fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    class A,R s3
+    class VR,VA vol
+    class D job
+    class ST stage
 ```
-raw/<system>/<object>.<ext>        e.g. raw/salesforce/customers.csv, raw/oracle_xstore/orders.parquet
-```
+
+> Stage never touches S3. Right after `stage_load`, S3 `raw/` still holds that day's files; the next
+> `landing_load` moves them to S3 `archive/` before it delivers the next day.
 
 ### File routing: raw → archive or error
 
-Every file is validated **before** its rows are read. The result decides where it goes:
+```mermaid
+flowchart LR
+    F["raw/&lt;system&gt;/&lt;file&gt;"] --> C{"Header checks<br/>name · format · not empty · columns"}
+    C -- pass --> L["Load new rows<br/>into stage"]
+    C -- fail --> E["error/&lt;system&gt;/YYYY/MM/DD/<br/>+ execution_error row"]
+    L -- success --> AR["archive/&lt;system&gt;/YYYY/MM/DD/<br/>= LH_SOURCE_FILE_PATH"]
+    L -- runtime failure --> F
 
-```
-                     ┌── all checks pass ──▶ load into Stage ──▶ success ──▶ archive/<system>/YYYY/MM/DD/
-raw/<system>/<file> ─┤                                         └─ failure ─▶ stays in raw/ (retried next run)
-                     └── any check fails ─▶ error/<system>/YYYY/MM/DD/  + row in metadata.execution_error
-```
-
-| # | File-level check | Example that fails → `error/` |
-|---|---|---|
-| 1 | Name is `<object>.<ext>` for an object configured for that system folder | `payment.csv`, `customers_20260231.csv`, `raw/sap/products.json`, a file in a sub-folder |
-| 2 | Extension matches the format configured for the object | `orders.csv` where config expects `.parquet` |
-| 3 | File is not empty (size > 0) | 0-byte `stores.csv` |
-
-Rules:
-- **`error/`** is only for **file-level** problems. Bad **rows** inside a valid file (nulls, bad values,
-  duplicates) do not move the file; Silver handles them.
-- **`archive/`** receives a file only **after** its load commits successfully. Its archive path is its
-  identity: `LH_SOURCE_FILE_PATH`.
-- A file whose load **fails at runtime** stays in `raw/` so the next run retries it.
-- Each rejected file gets a `metadata.execution_error` row (`FILE_VALIDATION`, `FILE_CHECK_<n>`; files that match no
-  object are logged as `unrecognised`).
-- To reprocess a fixed file: put the corrected file back under `raw/<system>/` and rerun.
-
-## 3. Unity Catalog design
-
-```
-retail_insights                (catalog)
-├── landing   → raw_files      (managed volume: landing files)
-├── bronze                     (raw Delta + _ingest metadata, CDC op column)
-├── silver                     (cleansed, conformed, DQ-validated)
-├── gold                       (dim_*, fact_*, agg_*, vw_*)
-└── metadata                   (object_config, object_state, execution_log,
-                                execution_error, error_notification)
+    classDef ok fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    classDef bad fill:#FFE3E3,stroke:#E03131,color:#1b1b1b
+    classDef step fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    class AR ok
+    class E bad
+    class F,C,L step
 ```
 
-**Naming conventions**
+- `error/` is only for **file-level** problems; bad **rows** are handled by data quality and the silver quarantine.
+- A file whose load fails at runtime stays in `raw/`, so the next run retries it.
+- To reprocess a fixed file, put it back under `raw/<system>/` and rerun.
+
+---
+
+## 5. Unity Catalog design
+
+```mermaid
+flowchart TB
+    CAT["📚 retail_insights (catalog)"]
+    CAT --> LAND["landing<br/>volume raw_files"]
+    CAT --> STG["stage_salesforce · stage_salesforce_mc · stage_sap_s4hana · stage_sap_ariba<br/>stage_workday · stage_oracle_xstore · stage_adyen · stage_manhattan_wms"]
+    CAT --> BRZ["bronze_&lt;same 8 systems&gt;"]
+    CAT --> SLV["silver_&lt;same 8 systems&gt;"]
+    CAT --> GLD["gold<br/>6 dim_* · 4 fact_* · 8 vw_*"]
+    CAT --> MET["metadata<br/>object_config · object_state · batch_log · execution_log · execution_error<br/>error_notification · delivery_log · dq_rules · dq_results · dq_logs · silver_quarantine"]
+
+    classDef cat fill:#212529,stroke:#212529,color:#ffffff
+    classDef vol fill:#D0EBFF,stroke:#1C7ED6,color:#1b1b1b
+    classDef stage fill:#E5DBFF,stroke:#7048E8,color:#1b1b1b
+    classDef bronze fill:#FFD8A8,stroke:#D9480F,color:#1b1b1b
+    classDef silver fill:#E9ECEF,stroke:#868E96,color:#1b1b1b
+    classDef gold fill:#FFEC99,stroke:#E67700,color:#1b1b1b
+    classDef meta fill:#D3F9D8,stroke:#2F9E44,color:#1b1b1b
+    class CAT cat
+    class LAND vol
+    class STG stage
+    class BRZ bronze
+    class SLV silver
+    class GLD gold
+    class MET meta
+```
+
+### Naming conventions
 
 | Object | Pattern | Example |
 |---|---|---|
-| Bronze table | `bronze.<entity>` | `bronze.customers` |
-| Silver table | `silver.<entity>` | `silver.customers` |
+| Stage table | `stage_<system>.<object>` | `stage_salesforce.customers` |
+| Bronze table | `bronze_<system>.<object>` | `bronze_salesforce.customers` |
+| Silver table | `silver_<system>.<object>` | `silver_salesforce.customers` |
 | Dimension | `gold.dim_<entity>` | `gold.dim_customer` |
 | Fact | `gold.fact_<process>` | `gold.fact_sales` |
-| Aggregate | `gold.agg_<grain>` | `gold.agg_daily_store_sales` |
-| View | `gold.vw_<purpose>` | `gold.vw_sales_dashboard` |
+| KPI view | `gold.vw_<purpose>` | `gold.vw_monthly_kpis` |
+| Lineage column | `LH_<NAME>` (upper case) | `LH_BATCH_ID`, `LH_KEY_HASH` |
+| Notebook | `notebooks/<layer>/<layer>_<system>/<object>.py` | `notebooks/silver/silver_salesforce/customers.py` |
+| DDL file | `sql/<layer>/<layer>_<system>/<object>.sql` | `sql/bronze/bronze_adyen/payments.sql` |
 
-## 4. S3, storage credentials, external locations, and tables
+### Tables, volumes and locations
 
-How these fit together on a full (paid) Databricks workspace:
+| Object | What it is | In this project |
+|---|---|---|
+| **Managed table** | Unity Catalog stores and manages the files | Every stage, bronze, silver, gold and metadata table (Delta) |
+| **Managed volume** | Governed folder for non-tabular files | `landing.raw_files` – the landing copy of S3 |
+| **Storage credential / external location** | IAM role + S3 path that UC can use | Not available on Free Edition; on a paid workspace `landing_root` becomes an external volume on the bucket and nothing else changes |
 
-| Object | What it is |
-|---|---|
-| **Storage credential** | A Unity Catalog object wrapping an AWS IAM role that Databricks can assume to reach S3. |
-| **External location** | Pairs an S3 path (`s3://bucket/raw`) with a storage credential, and is where READ FILES / WRITE FILES permissions are granted. |
-| **External table** | A table whose data files live at a path you control, inside an external location. Dropping it leaves the files. |
-| **Managed table** | A table whose files Unity Catalog stores and manages. Dropping it deletes the data. This is the recommended default for Delta. |
-| **Volume** | A governed folder for non-tabular files: managed (UC storage) or external (on an external location). |
+---
 
-**In this project:** Free Edition cannot create storage credentials or external locations, so
-landing files go to a **managed volume**, and all Bronze/Silver/Gold tables are **managed Delta tables**.
-On a paid workspace, `landing_root` would point to `s3://<bucket>/raw` via an external location.
+## 6. Security
 
-## 5. When to write directly to Databricks tables instead of S3
+| Secret | Where it lives | Never |
+|---|---|---|
+| AWS access key (bucket-only IAM user) | Databricks secret scope `aws`, read with `dbutils.secrets.get` at run time | printed, logged, written to a file or Git |
+| Databricks personal access token (Power BI) | Power BI Desktop credential store on the user's machine | saved in the `.pbix` or the repo |
+| GitHub access | Databricks linked account (OAuth) | in code or job files |
 
-| Write to S3 / files | Write directly to Delta tables |
-|---|---|
-| Data from external source systems (files, exports, extracts) | Data produced inside the platform (Bronze → Silver → Gold) |
-| Needs to be kept as the original raw copy for replay/audit | Framework metadata: config, state, logs |
-| Shared with tools outside Databricks | Reference data maintained by the team (small seeds) |
+See also: [decisions.md](decisions.md) (ADR log) · [metadata-framework.md](metadata-framework.md) · [data-quality.md](data-quality.md).
