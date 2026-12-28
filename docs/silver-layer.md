@@ -112,6 +112,9 @@ spark.read.option("readChangeFeed", "true").option("startingVersion", watermark 
 | Self-healing | if the feed cannot be read for the range (old files removed by VACUUM, CDF turned on later, bronze re-created) the run loads a snapshot of bronze at its latest version instead - same current rows, only the intermediate SCD2 versions are skipped - and carries on |
 | Lineage | `LH_BRONZE_COMMIT_VERSION` = the bronze commit a row was read from (plus `LH_BRONZE_BATCH_ID`, `LH_BRONZE_ROW_ID`) |
 
+> **Known gap (stores).** The stage RELOAD of 2026-12-27 merged all stores files as one batch, so the one manager
+> change of 2026-01-02 has no SCD2 version in silver / gold. ADR-046 prevents this for future reloads.
+
 ## Columns
 
 18 LH columns first, then the typed business columns, then the business columns added by silver.

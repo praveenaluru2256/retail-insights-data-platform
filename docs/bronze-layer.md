@@ -43,7 +43,7 @@ which records the source deleted (soft deletes). Silver builds SCD Type 1 / Type
 ```
 stage_<system>.<table>   (every version; LH_BATCH_ID per run, LH_LOADED_DTS = when stage loaded the row)
         │  stage batches not merged yet: unix_millis(LH_LOADED_DTS) > object_state.watermark (layer BRONZE)
-        ▼  per stage batch, oldest first: newest version per key → MERGE (INSERT / UPDATE / soft DELETE)
+        ▼  per stage batch (oldest first) and delivered file: newest version per key → MERGE (INSERT / UPDATE / soft DELETE)
 bronze_<system>.<table>  (one row per business key: LH columns + business columns as in stage)
 ```
 
@@ -124,7 +124,7 @@ without comparing every column, and join on `LH_KEY_HASH`.
 0. **Reload** – BRONZE row `last_execution_status = 'RELOAD'`: `TRUNCATE` the bronze table, watermark 0.
 1. **New stage batches** – stage rows with `unix_millis(LH_LOADED_DTS) > object_state.watermark` (layer BRONZE),
    one stage `LH_BATCH_ID` at a time, oldest first.
-2. **Latest version per key** in the batch – delta column in epoch ms, then `LH_ROW_ID`; rows without a key skipped.
+2. **Latest version per key** in each delivered file of the batch (`LH_SOURCE_FILE_PATH`, in delivery order) – delta column in epoch ms, then `LH_ROW_ID`; rows without a key skipped. One MERGE per file: an hourly batch holds one file, a stage RELOAD batch holds every archived file, and merging them one by one keeps each version as its own bronze commit, so silver SCD2 still sees every change.
 3. **MERGE** on the business key:
 
 | Bronze has the key? | Incoming version | Result | `LH_OPERATION_CHANGE` |
