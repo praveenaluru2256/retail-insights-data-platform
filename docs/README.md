@@ -34,6 +34,8 @@ flowchart LR
 
 First time here? Start with [🧭 How to explore this project](how-to-explore.md) – a click-by-click tour.
 
+The whole design in one Word file: [📘 Design Document (.docx)](design/Retail%20Insights%20Data%20Platform%20-%20Design%20Document.docx) – 23 pages, diagrams and report screenshots.
+
 | # | Document | What you learn |
 |---|---|---|
 | 1 | [🏗️ Architecture](architecture.md) | End-to-end flow, S3 design, Unity Catalog, naming, security |
