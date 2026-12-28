@@ -36,63 +36,64 @@
 MERGE INTO retail_insights.metadata.object_config AS t
 USING (
   SELECT * FROM VALUES
-  -- object_id, object_name, layer, source_system, source_format, source_location, target_table, business_key, scd_type, delta_column
-  (1, 'suppliers', 'STAGE', 'SAP_ARIBA', 'csv', 'raw/sap_ariba', 'retail_insights.stage_sap_ariba.suppliers', 'SUPPLIER_ID', NULL, 'LASTMODIFIEDDATE'),
-  (2, 'stores', 'STAGE', 'WORKDAY', 'csv', 'raw/workday', 'retail_insights.stage_workday.stores', 'STORE_ID', NULL, 'LASTMODIFIEDDATE'),
-  (3, 'promotions', 'STAGE', 'SALESFORCE_MC', 'json', 'raw/salesforce_mc', 'retail_insights.stage_salesforce_mc.promotions', 'PROMOTION_ID', NULL, 'LASTMODIFIEDDATE'),
-  (4, 'products', 'STAGE', 'SAP_S4HANA', 'json', 'raw/sap_s4hana', 'retail_insights.stage_sap_s4hana.products', 'PRODUCT_ID', NULL, 'LASTMODIFIEDDATE'),
-  (5, 'customers', 'STAGE', 'SALESFORCE', 'csv', 'raw/salesforce', 'retail_insights.stage_salesforce.customers', 'CUSTOMER_ID', NULL, 'SYSTEMMODIFIEDDATE'),
-  (6, 'orders', 'STAGE', 'ORACLE_XSTORE', 'parquet', 'raw/oracle_xstore', 'retail_insights.stage_oracle_xstore.orders', 'ORDER_ID', NULL, 'LASTMODIFIEDDATE'),
-  (7, 'order_items', 'STAGE', 'ORACLE_XSTORE', 'parquet', 'raw/oracle_xstore', 'retail_insights.stage_oracle_xstore.order_items', 'ORDER_ITEM_ID', NULL, 'LASTMODIFIEDDATE'),
-  (8, 'payments', 'STAGE', 'ADYEN', 'csv', 'raw/adyen', 'retail_insights.stage_adyen.payments', 'PAYMENT_ID', NULL, 'LASTMODIFIEDDATE'),
-  (9, 'returns', 'STAGE', 'ORACLE_XSTORE', 'json', 'raw/oracle_xstore', 'retail_insights.stage_oracle_xstore.returns', 'RETURN_ID', NULL, 'LASTMODIFIEDDATE'),
-  (10, 'inventory', 'STAGE', 'MANHATTAN_WMS', 'csv', 'raw/manhattan_wms', 'retail_insights.stage_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', NULL, 'LASTMODIFIEDDATE'),
-  (1, 'suppliers', 'BRONZE', 'SAP_ARIBA', 'delta', 'retail_insights.stage_sap_ariba.suppliers', 'retail_insights.bronze_sap_ariba.suppliers', 'SUPPLIER_ID', NULL, 'LH_LOADED_DTS'),
-  (2, 'stores', 'BRONZE', 'WORKDAY', 'delta', 'retail_insights.stage_workday.stores', 'retail_insights.bronze_workday.stores', 'STORE_ID', NULL, 'LH_LOADED_DTS'),
-  (3, 'promotions', 'BRONZE', 'SALESFORCE_MC', 'delta', 'retail_insights.stage_salesforce_mc.promotions', 'retail_insights.bronze_salesforce_mc.promotions', 'PROMOTION_ID', NULL, 'LH_LOADED_DTS'),
-  (4, 'products', 'BRONZE', 'SAP_S4HANA', 'delta', 'retail_insights.stage_sap_s4hana.products', 'retail_insights.bronze_sap_s4hana.products', 'PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
-  (5, 'customers', 'BRONZE', 'SALESFORCE', 'delta', 'retail_insights.stage_salesforce.customers', 'retail_insights.bronze_salesforce.customers', 'CUSTOMER_ID', NULL, 'LH_LOADED_DTS'),
-  (6, 'orders', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.orders', 'retail_insights.bronze_oracle_xstore.orders', 'ORDER_ID', NULL, 'LH_LOADED_DTS'),
-  (7, 'order_items', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.order_items', 'retail_insights.bronze_oracle_xstore.order_items', 'ORDER_ITEM_ID', NULL, 'LH_LOADED_DTS'),
-  (8, 'payments', 'BRONZE', 'ADYEN', 'delta', 'retail_insights.stage_adyen.payments', 'retail_insights.bronze_adyen.payments', 'PAYMENT_ID', NULL, 'LH_LOADED_DTS'),
-  (9, 'returns', 'BRONZE', 'ORACLE_XSTORE', 'delta', 'retail_insights.stage_oracle_xstore.returns', 'retail_insights.bronze_oracle_xstore.returns', 'RETURN_ID', NULL, 'LH_LOADED_DTS'),
-  (10, 'inventory', 'BRONZE', 'MANHATTAN_WMS', 'delta', 'retail_insights.stage_manhattan_wms.inventory', 'retail_insights.bronze_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
-  (1, 'suppliers', 'SILVER', 'SAP_ARIBA', 'delta', 'retail_insights.bronze_sap_ariba.suppliers', 'retail_insights.silver_sap_ariba.suppliers', 'SUPPLIER_ID', 1, '_commit_version'),
-  (2, 'stores', 'SILVER', 'WORKDAY', 'delta', 'retail_insights.bronze_workday.stores', 'retail_insights.silver_workday.stores', 'STORE_ID', 2, '_commit_version'),
-  (3, 'promotions', 'SILVER', 'SALESFORCE_MC', 'delta', 'retail_insights.bronze_salesforce_mc.promotions', 'retail_insights.silver_salesforce_mc.promotions', 'PROMOTION_ID', 1, '_commit_version'),
-  (4, 'products', 'SILVER', 'SAP_S4HANA', 'delta', 'retail_insights.bronze_sap_s4hana.products', 'retail_insights.silver_sap_s4hana.products', 'PRODUCT_ID', 2, '_commit_version'),
-  (5, 'customers', 'SILVER', 'SALESFORCE', 'delta', 'retail_insights.bronze_salesforce.customers', 'retail_insights.silver_salesforce.customers', 'CUSTOMER_ID', 2, '_commit_version'),
-  (6, 'orders', 'SILVER', 'ORACLE_XSTORE', 'delta', 'retail_insights.bronze_oracle_xstore.orders', 'retail_insights.silver_oracle_xstore.orders', 'ORDER_ID', 1, '_commit_version'),
-  (7, 'order_items', 'SILVER', 'ORACLE_XSTORE', 'delta', 'retail_insights.bronze_oracle_xstore.order_items', 'retail_insights.silver_oracle_xstore.order_items', 'ORDER_ITEM_ID', 1, '_commit_version'),
-  (8, 'payments', 'SILVER', 'ADYEN', 'delta', 'retail_insights.bronze_adyen.payments', 'retail_insights.silver_adyen.payments', 'PAYMENT_ID', 1, '_commit_version'),
-  (9, 'returns', 'SILVER', 'ORACLE_XSTORE', 'delta', 'retail_insights.bronze_oracle_xstore.returns', 'retail_insights.silver_oracle_xstore.returns', 'RETURN_ID', 1, '_commit_version'),
-  (10, 'inventory', 'SILVER', 'MANHATTAN_WMS', 'delta', 'retail_insights.bronze_manhattan_wms.inventory', 'retail_insights.silver_manhattan_wms.inventory', 'STORE_ID,PRODUCT_ID', 1, '_commit_version'),
-  (101, 'dim_date', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'generated', 'retail_insights.gold.dim_date', 'DATE_KEY', NULL, 'LH_BATCH_ID'),
-  (102, 'dim_customer', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_salesforce.customers', 'retail_insights.gold.dim_customer', 'CUSTOMER_SK', 2, 'LH_BATCH_ID'),
-  (103, 'dim_product', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_sap_s4hana.products', 'retail_insights.gold.dim_product', 'PRODUCT_SK', 2, 'LH_BATCH_ID'),
-  (104, 'dim_store', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_workday.stores', 'retail_insights.gold.dim_store', 'STORE_SK', 2, 'LH_BATCH_ID'),
-  (105, 'dim_supplier', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_sap_ariba.suppliers', 'retail_insights.gold.dim_supplier', 'SUPPLIER_SK', 1, 'LH_BATCH_ID'),
-  (106, 'dim_promotion', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_salesforce_mc.promotions', 'retail_insights.gold.dim_promotion', 'PROMOTION_SK', 1, 'LH_BATCH_ID'),
-  (111, 'fact_sales', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_oracle_xstore.order_items', 'retail_insights.gold.fact_sales', 'ORDER_ITEM_ID', NULL, 'LH_BATCH_ID'),
-  (112, 'fact_payments', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_adyen.payments', 'retail_insights.gold.fact_payments', 'PAYMENT_ID', NULL, 'LH_BATCH_ID'),
-  (113, 'fact_returns', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_oracle_xstore.returns', 'retail_insights.gold.fact_returns', 'RETURN_ID', NULL, 'LH_BATCH_ID'),
-  (114, 'fact_inventory_snapshot', 'GOLD', 'RETAIL_INSIGHTS', 'delta', 'retail_insights.silver_manhattan_wms.inventory', 'retail_insights.gold.fact_inventory_snapshot', 'STORE_ID,PRODUCT_ID', NULL, 'LH_BATCH_ID')
-  AS s(object_id, object_name, layer, source_system, source_format, source_location, target_table, business_key, scd_type, delta_column)
+  -- OBJECT_ID, OBJECT_NAME, LAYER, SOURCE_SYSTEM, SOURCE_FORMAT, SOURCE_LOCATION, TARGET_TABLE, BUSINESS_KEY, SCD_TYPE, DELTA_COLUMN
+  -- names and codes in UPPER CASE; STAGE SOURCE_LOCATION is a landing folder path and stays lower case
+  (1, 'SUPPLIERS', 'STAGE', 'SAP_ARIBA', 'CSV', 'raw/sap_ariba', 'RETAIL_INSIGHTS.STAGE_SAP_ARIBA.SUPPLIERS', 'SUPPLIER_ID', NULL, 'LASTMODIFIEDDATE'),
+  (2, 'STORES', 'STAGE', 'WORKDAY', 'CSV', 'raw/workday', 'RETAIL_INSIGHTS.STAGE_WORKDAY.STORES', 'STORE_ID', NULL, 'LASTMODIFIEDDATE'),
+  (3, 'PROMOTIONS', 'STAGE', 'SALESFORCE_MC', 'JSON', 'raw/salesforce_mc', 'RETAIL_INSIGHTS.STAGE_SALESFORCE_MC.PROMOTIONS', 'PROMOTION_ID', NULL, 'LASTMODIFIEDDATE'),
+  (4, 'PRODUCTS', 'STAGE', 'SAP_S4HANA', 'JSON', 'raw/sap_s4hana', 'RETAIL_INSIGHTS.STAGE_SAP_S4HANA.PRODUCTS', 'PRODUCT_ID', NULL, 'LASTMODIFIEDDATE'),
+  (5, 'CUSTOMERS', 'STAGE', 'SALESFORCE', 'CSV', 'raw/salesforce', 'RETAIL_INSIGHTS.STAGE_SALESFORCE.CUSTOMERS', 'CUSTOMER_ID', NULL, 'SYSTEMMODIFIEDDATE'),
+  (6, 'ORDERS', 'STAGE', 'ORACLE_XSTORE', 'PARQUET', 'raw/oracle_xstore', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.ORDERS', 'ORDER_ID', NULL, 'LASTMODIFIEDDATE'),
+  (7, 'ORDER_ITEMS', 'STAGE', 'ORACLE_XSTORE', 'PARQUET', 'raw/oracle_xstore', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.ORDER_ITEMS', 'ORDER_ITEM_ID', NULL, 'LASTMODIFIEDDATE'),
+  (8, 'PAYMENTS', 'STAGE', 'ADYEN', 'CSV', 'raw/adyen', 'RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS', 'PAYMENT_ID', NULL, 'LASTMODIFIEDDATE'),
+  (9, 'RETURNS', 'STAGE', 'ORACLE_XSTORE', 'JSON', 'raw/oracle_xstore', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.RETURNS', 'RETURN_ID', NULL, 'LASTMODIFIEDDATE'),
+  (10, 'INVENTORY', 'STAGE', 'MANHATTAN_WMS', 'CSV', 'raw/manhattan_wms', 'RETAIL_INSIGHTS.STAGE_MANHATTAN_WMS.INVENTORY', 'STORE_ID,PRODUCT_ID', NULL, 'LASTMODIFIEDDATE'),
+  (1, 'SUPPLIERS', 'BRONZE', 'SAP_ARIBA', 'DELTA', 'RETAIL_INSIGHTS.STAGE_SAP_ARIBA.SUPPLIERS', 'RETAIL_INSIGHTS.BRONZE_SAP_ARIBA.SUPPLIERS', 'SUPPLIER_ID', NULL, 'LH_LOADED_DTS'),
+  (2, 'STORES', 'BRONZE', 'WORKDAY', 'DELTA', 'RETAIL_INSIGHTS.STAGE_WORKDAY.STORES', 'RETAIL_INSIGHTS.BRONZE_WORKDAY.STORES', 'STORE_ID', NULL, 'LH_LOADED_DTS'),
+  (3, 'PROMOTIONS', 'BRONZE', 'SALESFORCE_MC', 'DELTA', 'RETAIL_INSIGHTS.STAGE_SALESFORCE_MC.PROMOTIONS', 'RETAIL_INSIGHTS.BRONZE_SALESFORCE_MC.PROMOTIONS', 'PROMOTION_ID', NULL, 'LH_LOADED_DTS'),
+  (4, 'PRODUCTS', 'BRONZE', 'SAP_S4HANA', 'DELTA', 'RETAIL_INSIGHTS.STAGE_SAP_S4HANA.PRODUCTS', 'RETAIL_INSIGHTS.BRONZE_SAP_S4HANA.PRODUCTS', 'PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
+  (5, 'CUSTOMERS', 'BRONZE', 'SALESFORCE', 'DELTA', 'RETAIL_INSIGHTS.STAGE_SALESFORCE.CUSTOMERS', 'RETAIL_INSIGHTS.BRONZE_SALESFORCE.CUSTOMERS', 'CUSTOMER_ID', NULL, 'LH_LOADED_DTS'),
+  (6, 'ORDERS', 'BRONZE', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.ORDERS', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.ORDERS', 'ORDER_ID', NULL, 'LH_LOADED_DTS'),
+  (7, 'ORDER_ITEMS', 'BRONZE', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.ORDER_ITEMS', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.ORDER_ITEMS', 'ORDER_ITEM_ID', NULL, 'LH_LOADED_DTS'),
+  (8, 'PAYMENTS', 'BRONZE', 'ADYEN', 'DELTA', 'RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS', 'RETAIL_INSIGHTS.BRONZE_ADYEN.PAYMENTS', 'PAYMENT_ID', NULL, 'LH_LOADED_DTS'),
+  (9, 'RETURNS', 'BRONZE', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.STAGE_ORACLE_XSTORE.RETURNS', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.RETURNS', 'RETURN_ID', NULL, 'LH_LOADED_DTS'),
+  (10, 'INVENTORY', 'BRONZE', 'MANHATTAN_WMS', 'DELTA', 'RETAIL_INSIGHTS.STAGE_MANHATTAN_WMS.INVENTORY', 'RETAIL_INSIGHTS.BRONZE_MANHATTAN_WMS.INVENTORY', 'STORE_ID,PRODUCT_ID', NULL, 'LH_LOADED_DTS'),
+  (1, 'SUPPLIERS', 'SILVER', 'SAP_ARIBA', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_SAP_ARIBA.SUPPLIERS', 'RETAIL_INSIGHTS.SILVER_SAP_ARIBA.SUPPLIERS', 'SUPPLIER_ID', 1, '_COMMIT_VERSION'),
+  (2, 'STORES', 'SILVER', 'WORKDAY', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_WORKDAY.STORES', 'RETAIL_INSIGHTS.SILVER_WORKDAY.STORES', 'STORE_ID', 2, '_COMMIT_VERSION'),
+  (3, 'PROMOTIONS', 'SILVER', 'SALESFORCE_MC', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_SALESFORCE_MC.PROMOTIONS', 'RETAIL_INSIGHTS.SILVER_SALESFORCE_MC.PROMOTIONS', 'PROMOTION_ID', 1, '_COMMIT_VERSION'),
+  (4, 'PRODUCTS', 'SILVER', 'SAP_S4HANA', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_SAP_S4HANA.PRODUCTS', 'RETAIL_INSIGHTS.SILVER_SAP_S4HANA.PRODUCTS', 'PRODUCT_ID', 2, '_COMMIT_VERSION'),
+  (5, 'CUSTOMERS', 'SILVER', 'SALESFORCE', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_SALESFORCE.CUSTOMERS', 'RETAIL_INSIGHTS.SILVER_SALESFORCE.CUSTOMERS', 'CUSTOMER_ID', 2, '_COMMIT_VERSION'),
+  (6, 'ORDERS', 'SILVER', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.ORDERS', 'RETAIL_INSIGHTS.SILVER_ORACLE_XSTORE.ORDERS', 'ORDER_ID', 1, '_COMMIT_VERSION'),
+  (7, 'ORDER_ITEMS', 'SILVER', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.ORDER_ITEMS', 'RETAIL_INSIGHTS.SILVER_ORACLE_XSTORE.ORDER_ITEMS', 'ORDER_ITEM_ID', 1, '_COMMIT_VERSION'),
+  (8, 'PAYMENTS', 'SILVER', 'ADYEN', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_ADYEN.PAYMENTS', 'RETAIL_INSIGHTS.SILVER_ADYEN.PAYMENTS', 'PAYMENT_ID', 1, '_COMMIT_VERSION'),
+  (9, 'RETURNS', 'SILVER', 'ORACLE_XSTORE', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_ORACLE_XSTORE.RETURNS', 'RETAIL_INSIGHTS.SILVER_ORACLE_XSTORE.RETURNS', 'RETURN_ID', 1, '_COMMIT_VERSION'),
+  (10, 'INVENTORY', 'SILVER', 'MANHATTAN_WMS', 'DELTA', 'RETAIL_INSIGHTS.BRONZE_MANHATTAN_WMS.INVENTORY', 'RETAIL_INSIGHTS.SILVER_MANHATTAN_WMS.INVENTORY', 'STORE_ID,PRODUCT_ID', 1, '_COMMIT_VERSION'),
+  (101, 'DIM_DATE', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'GENERATED', 'RETAIL_INSIGHTS.GOLD.DIM_DATE', 'DATE_KEY', NULL, 'LH_BATCH_ID'),
+  (102, 'DIM_CUSTOMER', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_SALESFORCE.CUSTOMERS', 'RETAIL_INSIGHTS.GOLD.DIM_CUSTOMER', 'CUSTOMER_SK', 2, 'LH_BATCH_ID'),
+  (103, 'DIM_PRODUCT', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_SAP_S4HANA.PRODUCTS', 'RETAIL_INSIGHTS.GOLD.DIM_PRODUCT', 'PRODUCT_SK', 2, 'LH_BATCH_ID'),
+  (104, 'DIM_STORE', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_WORKDAY.STORES', 'RETAIL_INSIGHTS.GOLD.DIM_STORE', 'STORE_SK', 2, 'LH_BATCH_ID'),
+  (105, 'DIM_SUPPLIER', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_SAP_ARIBA.SUPPLIERS', 'RETAIL_INSIGHTS.GOLD.DIM_SUPPLIER', 'SUPPLIER_SK', 1, 'LH_BATCH_ID'),
+  (106, 'DIM_PROMOTION', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_SALESFORCE_MC.PROMOTIONS', 'RETAIL_INSIGHTS.GOLD.DIM_PROMOTION', 'PROMOTION_SK', 1, 'LH_BATCH_ID'),
+  (111, 'FACT_SALES', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_ORACLE_XSTORE.ORDER_ITEMS', 'RETAIL_INSIGHTS.GOLD.FACT_SALES', 'ORDER_ITEM_ID', NULL, 'LH_BATCH_ID'),
+  (112, 'FACT_PAYMENTS', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_ADYEN.PAYMENTS', 'RETAIL_INSIGHTS.GOLD.FACT_PAYMENTS', 'PAYMENT_ID', NULL, 'LH_BATCH_ID'),
+  (113, 'FACT_RETURNS', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_ORACLE_XSTORE.RETURNS', 'RETAIL_INSIGHTS.GOLD.FACT_RETURNS', 'RETURN_ID', NULL, 'LH_BATCH_ID'),
+  (114, 'FACT_INVENTORY_SNAPSHOT', 'GOLD', 'RETAIL_INSIGHTS', 'DELTA', 'RETAIL_INSIGHTS.SILVER_MANHATTAN_WMS.INVENTORY', 'RETAIL_INSIGHTS.GOLD.FACT_INVENTORY_SNAPSHOT', 'STORE_ID,PRODUCT_ID', NULL, 'LH_BATCH_ID')
+  AS s(OBJECT_ID, OBJECT_NAME, LAYER, SOURCE_SYSTEM, SOURCE_FORMAT, SOURCE_LOCATION, TARGET_TABLE, BUSINESS_KEY, SCD_TYPE, DELTA_COLUMN)
 ) AS s
-ON t.object_id = s.object_id AND t.layer = s.layer
+ON t.OBJECT_ID = s.OBJECT_ID AND t.LAYER = s.LAYER
 WHEN MATCHED THEN UPDATE SET
-  t.object_name = s.object_name, t.source_system = s.source_system, t.source_format = s.source_format,
-  t.source_location = s.source_location, t.target_table = s.target_table, t.business_key = s.business_key,
-  t.scd_type = s.scd_type, t.delta_column = s.delta_column, t.updated_at = current_timestamp()
-WHEN NOT MATCHED THEN INSERT (object_id, object_name, layer, source_system, source_format, source_location, target_table,
-  business_key, scd_type, delta_column, is_active, updated_at, delivery_mode, last_run_id, last_execution_status)
-VALUES (s.object_id, s.object_name, s.layer, s.source_system, s.source_format, s.source_location, s.target_table,
-  s.business_key, s.scd_type, s.delta_column, true, current_timestamp(), 'INCREMENTAL', NULL, NULL);
+  t.OBJECT_NAME = s.OBJECT_NAME, t.SOURCE_SYSTEM = s.SOURCE_SYSTEM, t.SOURCE_FORMAT = s.SOURCE_FORMAT,
+  t.SOURCE_LOCATION = s.SOURCE_LOCATION, t.TARGET_TABLE = s.TARGET_TABLE, t.BUSINESS_KEY = s.BUSINESS_KEY,
+  t.SCD_TYPE = s.SCD_TYPE, t.DELTA_COLUMN = s.DELTA_COLUMN, t.UPDATED_AT = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (OBJECT_ID, OBJECT_NAME, LAYER, SOURCE_SYSTEM, SOURCE_FORMAT, SOURCE_LOCATION, TARGET_TABLE,
+  BUSINESS_KEY, SCD_TYPE, DELTA_COLUMN, IS_ACTIVE, UPDATED_AT, DELIVERY_MODE, LAST_RUN_ID, LAST_EXECUTION_STATUS)
+VALUES (s.OBJECT_ID, s.OBJECT_NAME, s.LAYER, s.SOURCE_SYSTEM, s.SOURCE_FORMAT, s.SOURCE_LOCATION, s.TARGET_TABLE,
+  s.BUSINESS_KEY, s.SCD_TYPE, s.DELTA_COLUMN, true, current_timestamp(), 'INCREMENTAL', NULL, NULL);
 
 -- Initialise the state of every object and layer that has none yet (never overwrites progress)
 INSERT INTO retail_insights.metadata.object_state
-  (object_id, object_name, layer, delta_column, watermark, last_load_date,
-   last_loaded_run_id, last_success_at, consecutive_failures, updated_at)
-SELECT c.object_id, c.object_name, c.layer, c.delta_column, NULL, NULL, NULL, NULL, 0, current_timestamp()
+  (OBJECT_ID, OBJECT_NAME, LAYER, DELTA_COLUMN, WATERMARK, LAST_LOAD_DATE,
+   LAST_LOADED_RUN_ID, LAST_SUCCESS_AT, CONSECUTIVE_FAILURES, UPDATED_AT)
+SELECT c.OBJECT_ID, c.OBJECT_NAME, c.LAYER, c.DELTA_COLUMN, NULL, NULL, NULL, NULL, 0, current_timestamp()
 FROM retail_insights.metadata.object_config c
-LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.object_id = s.object_id AND c.layer = s.layer;
+LEFT ANTI JOIN retail_insights.metadata.object_state s ON c.OBJECT_ID = s.OBJECT_ID AND c.LAYER = s.LAYER;

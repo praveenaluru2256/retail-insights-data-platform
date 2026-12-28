@@ -41,10 +41,13 @@ TBLPROPERTIES ('retail_insights.layer' = 'gold', 'retail_insights.gold_type' = '
 -- =============================================================
 MERGE INTO retail_insights.metadata.dq_rules AS t
 USING (
-  SELECT rule_id, 'fact_inventory_snapshot' AS object_name, 'retail_insights.gold.fact_inventory_snapshot' AS target_table, rule_group, rule_type,
-         CAST(column_name AS STRING) AS column_name, CAST(accepted_values AS ARRAY<STRING>) AS accepted_values,
-         CAST(ref_table AS STRING) AS ref_table, CAST(ref_column AS STRING) AS ref_column,
-         CAST(expression AS STRING) AS expression, CAST(threshold AS DOUBLE) AS threshold, severity, description
+  -- dq_rules is UPPER CASE metadata: column names, rule ids, rule types, object and table names
+  SELECT upper(rule_id) AS RULE_ID, 'FACT_INVENTORY_SNAPSHOT' AS OBJECT_NAME, 'RETAIL_INSIGHTS.GOLD.FACT_INVENTORY_SNAPSHOT' AS TARGET_TABLE,
+         upper(rule_group) AS RULE_GROUP, upper(rule_type) AS RULE_TYPE,
+         upper(CAST(column_name AS STRING)) AS COLUMN_NAME, CAST(accepted_values AS ARRAY<STRING>) AS ACCEPTED_VALUES,
+         upper(CAST(ref_table AS STRING)) AS REF_TABLE, upper(CAST(ref_column AS STRING)) AS REF_COLUMN,
+         CAST(expression AS STRING) AS EXPRESSION, CAST(threshold AS DOUBLE) AS THRESHOLD, upper(severity) AS SEVERITY,
+         description AS DESCRIPTION
   FROM VALUES
     -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
     ('gold.fact_inventory_snapshot.not_null.STORE_ID_PRODUCT_ID', 'COLUMN', 'not_null', 'STORE_ID,PRODUCT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'grain key is filled'),
@@ -55,14 +58,14 @@ USING (
     ('gold.fact_inventory_snapshot.row_count_match', 'RECONCILIATION', 'row_count_match', NULL, NULL, NULL, NULL, 'SELECT count(*) FROM retail_insights.silver_manhattan_wms.inventory WHERE LH_IS_CURRENT', NULL, 'ERROR', 'one row per current silver row of the grain')
   AS v(rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description)
 ) AS s
-ON t.rule_id = s.rule_id
+ON t.RULE_ID = s.RULE_ID
 WHEN MATCHED THEN UPDATE SET
-  object_name = s.object_name, target_table = s.target_table, rule_group = s.rule_group, rule_type = s.rule_type,
-  column_name = s.column_name, accepted_values = s.accepted_values, ref_table = s.ref_table, ref_column = s.ref_column,
-  expression = s.expression, threshold = s.threshold, severity = s.severity, description = s.description,
-  updated_at = current_timestamp()
-WHEN NOT MATCHED THEN INSERT (rule_id, object_name, target_table, rule_group, rule_type, column_name, accepted_values,
-  ref_table, ref_column, expression, threshold, severity, is_active, description, created_at, updated_at)
-VALUES (s.rule_id, s.object_name, s.target_table, s.rule_group, s.rule_type, s.column_name, s.accepted_values,
-  s.ref_table, s.ref_column, s.expression, s.threshold, s.severity, true, s.description, current_timestamp(), current_timestamp())
-WHEN NOT MATCHED BY SOURCE AND t.object_name = 'fact_inventory_snapshot' AND t.target_table = 'retail_insights.gold.fact_inventory_snapshot' THEN DELETE;
+  OBJECT_NAME = s.OBJECT_NAME, TARGET_TABLE = s.TARGET_TABLE, RULE_GROUP = s.RULE_GROUP, RULE_TYPE = s.RULE_TYPE,
+  COLUMN_NAME = s.COLUMN_NAME, ACCEPTED_VALUES = s.ACCEPTED_VALUES, REF_TABLE = s.REF_TABLE, REF_COLUMN = s.REF_COLUMN,
+  EXPRESSION = s.EXPRESSION, THRESHOLD = s.THRESHOLD, SEVERITY = s.SEVERITY, DESCRIPTION = s.DESCRIPTION,
+  UPDATED_AT = current_timestamp()
+WHEN NOT MATCHED THEN INSERT (RULE_ID, OBJECT_NAME, TARGET_TABLE, RULE_GROUP, RULE_TYPE, COLUMN_NAME, ACCEPTED_VALUES,
+  REF_TABLE, REF_COLUMN, EXPRESSION, THRESHOLD, SEVERITY, IS_ACTIVE, DESCRIPTION, CREATED_AT, UPDATED_AT)
+VALUES (s.RULE_ID, s.OBJECT_NAME, s.TARGET_TABLE, s.RULE_GROUP, s.RULE_TYPE, s.COLUMN_NAME, s.ACCEPTED_VALUES,
+  s.REF_TABLE, s.REF_COLUMN, s.EXPRESSION, s.THRESHOLD, s.SEVERITY, true, s.DESCRIPTION, current_timestamp(), current_timestamp())
+WHEN NOT MATCHED BY SOURCE AND t.OBJECT_NAME = 'FACT_INVENTORY_SNAPSHOT' AND t.TARGET_TABLE = 'RETAIL_INSIGHTS.GOLD.FACT_INVENTORY_SNAPSHOT' THEN DELETE;

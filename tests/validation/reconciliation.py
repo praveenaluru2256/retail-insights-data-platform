@@ -125,7 +125,7 @@ def total_records(dq: "DQRun") -> Outcome:
              .agg(F.count(F.lit(1)).alias("stage_rows")))
     w = Window.partitionBy("b", "f").orderBy(F.desc("checked_at"))
     recon = (dq.read_table(dq.cfg.table("dq_results"))
-             .where((F.col("object_name") == dq.object_name) & (F.col("rule_type") == "source_to_stage")
+             .where((F.upper("OBJECT_NAME") == dq.object_name.upper()) & (F.lower("RULE_TYPE") == "source_to_stage")
                     & F.col("batch_id").isNotNull())
              .select(F.col("batch_id").alias("b"), F.col("source_file").alias("f"), "checked_at",
                      F.regexp_extract("expected_value", r"=\s*(\d+)", 1).cast("bigint").alias("source_rows"))

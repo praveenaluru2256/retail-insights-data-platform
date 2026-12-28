@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .naming import lower_keys
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
 
@@ -90,8 +92,14 @@ class ObjectConfig:
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ObjectConfig":
+        """From an object_config row. The table stores names in UPPER CASE (PAYMENTS, DELTA,
+        RETAIL_INSIGHTS.STAGE_ADYEN.PAYMENTS); the code uses the lower case names of notebooks, files and tables."""
+        row = lower_keys(row)
         names = cls.__dataclass_fields__.keys()
         data = {k: row[k] for k in names if k in row and row[k] is not None}
+        for k in ("object_name", "source_format", "source_location", "target_table"):
+            if isinstance(data.get(k), str):
+                data[k] = data[k].lower()
         return cls(**data)
 
     @property
@@ -115,12 +123,14 @@ def load_object_configs(
     layer: str | None = "STAGE",
 ) -> list[ObjectConfig]:
     """Read object_config rows of one layer (None = every layer), optionally filtered, ordered by object_id."""
+    from pyspark.sql import functions as F
+
     df = spark.table(cfg.table("object_config"))
     if layer:
-        df = df.where(df.layer == layer.upper())
+        df = df.where(F.upper("LAYER") == layer.upper())
     if only_active:
-        df = df.where("is_active")
+        df = df.where("IS_ACTIVE")
     if object_names:
-        df = df.where(df.object_name.isin([n.strip() for n in object_names]))
-    rows = df.orderBy("object_id").collect()
+        df = df.where(F.upper("OBJECT_NAME").isin([n.strip().upper() for n in object_names]))
+    rows = df.orderBy("OBJECT_ID").collect()
     return [ObjectConfig.from_row(r.asDict(recursive=True)) for r in rows]

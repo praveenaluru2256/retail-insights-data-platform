@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig
 from .run_context import RunContext
+from .naming import up
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -54,10 +55,10 @@ def log_error(
         """,
         args={
             "error_id": error_id, "execution_id": execution_id, "run_id": ctx.run_id,
-            "object_id": object_id, "object_name": object_name, "layer": layer,
-            "error_type": error_type, "error_code": error_code,
+            "object_id": object_id, "object_name": up(object_name), "layer": up(layer),
+            "error_type": up(error_type), "error_code": up(error_code),
             "error_message": (error_message or "")[:4000], "source_file": source_file,
-            "record_key": record_key, "record_payload": record_payload, "severity": severity,
+            "record_key": record_key, "record_payload": record_payload, "severity": up(severity),
         },
     )
     return error_id

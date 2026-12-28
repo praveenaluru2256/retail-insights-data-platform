@@ -154,7 +154,7 @@ instead; stage turns that into the same `IS_DELETED` / `LH_DELETE_FLAG`.
 
 ```sql
 UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD'
-WHERE object_name = 'customers' AND layer = 'BRONZE';
+WHERE object_name = 'CUSTOMERS' AND layer = 'BRONZE';
 ```
 
 The next bronze run empties the table and merges every stage row again. The STAGE row is not touched.

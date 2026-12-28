@@ -136,7 +136,7 @@ flowchart LR
 |---|---|
 | `ERROR` data-quality rule failed | Read `metadata.dq_results` / `dq_logs`, fix the data or the rule, **Repair run** |
 | Rejected file (`error/`) | Read `metadata.execution_error` (`FILE_VALIDATION`), fix the file, put it back in `raw/<system>/`, rerun |
-| Rebuild one table | `UPDATE metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = '<table>' AND layer = '<LAYER>'`, then run its job |
+| Rebuild one table | `UPDATE metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = '<TABLE>' AND layer = '<LAYER>'`, then run its job |
 | Concurrent-write conflict on metadata | Retried automatically (4 times); after that the task fails with `STATUS_NOT_WRITTEN` – rerun |
 | Silver rows rejected | They wait in `metadata.silver_quarantine` and load by themselves once valid (late parents, fixed values) |
 
