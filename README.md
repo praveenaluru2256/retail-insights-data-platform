@@ -84,7 +84,7 @@ flowchart LR
 |---|---|---|---|---|
 | 📁 Landing | `landing.raw_files` (volume) | Source files, same layout as S3 | `landing_load` | next delivery day |
 | 🟣 Stage | `stage_<system>` × 8 | Every delivered version, LH columns + business columns as delivered | `stage_load` | delta column, epoch ms |
-| 🟤 Bronze | `bronze_<system>` × 8 | One row per business key, INSERT / UPDATE / soft DELETE, md5 hashes | `bronze_load` | stage `LH_BATCH_ID` |
+| 🟤 Bronze | `bronze_<system>` × 8 | One row per business key, INSERT / UPDATE / soft DELETE, md5 hashes | `bronze_load` | stage `LH_LOADED_DTS` (epoch ms) |
 | ⚪ Silver | `silver_<system>` × 8 | Typed, cleaned, business columns, SCD1 / SCD2, quarantine | `silver_load` | bronze commit version (CDF) |
 | 🟡 Gold | `gold` | 6 dimensions, 4 facts, 8 KPI views | `gold_load` | silver `LH_BATCH_ID` |
 | 🟢 Metadata | `metadata` | config, state, batches, logs, errors, DQ rules and results, quarantine | every job | – |

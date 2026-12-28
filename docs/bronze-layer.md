@@ -5,7 +5,7 @@
 
 ```mermaid
 flowchart LR
-    S[("🟣 stage_&lt;system&gt;.&lt;object&gt;<br/>every version")] -- "LH_BATCH_ID &gt; watermark<br/>one batch at a time" --> V["latest version per key<br/>row_number()"]
+    S[("🟣 stage_&lt;system&gt;.&lt;object&gt;<br/>every version")] -- "LH_LOADED_DTS (epoch ms) &gt; watermark<br/>one batch at a time" --> V["latest version per key<br/>row_number()"]
     V --> H["md5 hashes<br/>LH_KEY_HASH · LH_ROW_HASH"]
     H --> MG{"MERGE on business key"}
     MG -- "new key" --> I["INSERT"]
@@ -30,7 +30,7 @@ flowchart LR
 |---|---|
 | Tables | 10, in 8 schemas `bronze_<system>` |
 | Grain | one row per business key (inventory: store + product) |
-| Watermark | last stage `LH_BATCH_ID` merged – `object_state` layer BRONZE |
+| Watermark | epoch ms of the stage `LH_LOADED_DTS` of the last batch merged – `object_state` layer BRONZE |
 | Function | `get_increment_bronze` (`src/retail_insights/macros/bronze.py`) |
 | Job | `bronze_load` 07:30 – see [lakeflow-jobs.md](lakeflow-jobs.md) |
 
@@ -42,7 +42,7 @@ which records the source deleted (soft deletes). Silver builds SCD Type 1 / Type
 
 ```
 stage_<system>.<table>   (every version; LH_BATCH_ID per run, LH_LOADED_DTS = when stage loaded the row)
-        │  stage batches not merged yet: LH_BATCH_ID > object_state.watermark (layer BRONZE)
+        │  stage batches not merged yet: unix_millis(LH_LOADED_DTS) > object_state.watermark (layer BRONZE)
         ▼  per stage batch, oldest first: newest version per key → MERGE (INSERT / UPDATE / soft DELETE)
 bronze_<system>.<table>  (one row per business key: LH columns + business columns as in stage)
 ```
@@ -58,7 +58,7 @@ seeded by `sql/metadata/02_seed_object_config.sql`). The bronze notebook reads e
 | `source_location` | `retail_insights.stage_salesforce.customers` (the stage table) |
 | `target_table` | `retail_insights.bronze_salesforce.customers` |
 | `business_key` | `CUSTOMER_ID` (inventory: `STORE_ID,PRODUCT_ID`) |
-| `delta_column` | `LH_BATCH_ID` – the watermark column (stage load batch) |
+| `delta_column` | `LH_LOADED_DTS` – the watermark column (when stage loaded the row; watermark in epoch ms) |
 | `last_run_id`, `last_execution_status` | written by each bronze run (SUCCESS / FAILED / ERROR); `RELOAD` set by hand |
 
 The record **version** compared by the MERGE is the stage delta column of the STAGE row (`SYSTEMMODIFIEDDATE` for
@@ -122,7 +122,8 @@ without comparing every column, and join on `LH_KEY_HASH`.
 ## Load (`get_increment_bronze` in `src/retail_insights/macros/bronze.py`)
 
 0. **Reload** – BRONZE row `last_execution_status = 'RELOAD'`: `TRUNCATE` the bronze table, watermark 0.
-1. **New stage batches** – stage `LH_BATCH_ID > object_state.watermark` (layer BRONZE), oldest first.
+1. **New stage batches** – stage rows with `unix_millis(LH_LOADED_DTS) > object_state.watermark` (layer BRONZE),
+   one stage `LH_BATCH_ID` at a time, oldest first.
 2. **Latest version per key** in the batch – delta column in epoch ms, then `LH_ROW_ID`; rows without a key skipped.
 3. **MERGE** on the business key:
 
@@ -136,12 +137,14 @@ without comparing every column, and join on `LH_KEY_HASH`.
 
 "Newer" = higher `LH_DELTA_MS`, or the same ms from a later stage batch with a different `LH_ROW_HASH`.
 
-4. **Watermark** – after each batch, `object_state` (BRONZE): `watermark` = that stage `LH_BATCH_ID` (e.g. 10022),
-   `delta_column = LH_BATCH_ID`. A failure stops at that batch; the next run starts from it again
+4. **Watermark** – after each batch, `object_state` (BRONZE): `watermark` = the batch's latest `LH_LOADED_DTS` in
+   epoch ms (e.g. `1798471200123`; read it with `timestamp_millis(watermark)`), `delta_column = LH_LOADED_DTS`.
+   An older watermark that still holds a stage batch id (`delta_column = LH_BATCH_ID`) is converted on the next run
+   to the load time of the last batch it had merged, so nothing is merged twice. A failure stops at that batch; the next run starts from it again
    (self-healing), and because step 3 ignores versions bronze already holds, replaying a batch changes nothing.
 
 One `execution_log` row per stage batch (rows inserted / updated / deleted by its MERGE). A stage RELOAD loads the rows
-again with a new `LH_BATCH_ID`, so bronze re-reads them automatically and changes nothing that is already current.
+again with a new `LH_BATCH_ID` and a new `LH_LOADED_DTS`, so bronze re-reads them automatically and changes nothing that is already current.
 
 **Deletes.** Sources deliver a deleted record once, as its last image with `IS_DELETED = true` and
 `LASTMODIFIEDDATE` = when it was deleted (stage sets `LH_DELETE_FLAG`). Older archived files carry `cdc_op = D`
@@ -169,11 +172,11 @@ The next bronze run empties the table and merges every stage row again. The STAG
 | `accepted_values` | `LH_OPERATION_CHANGE` in INSERT / UPDATE / DELETE |
 | `expression` (flags_consistent) | deleted ⇒ not active and `LH_DELETED_DTS` set; not deleted ⇒ no `LH_DELETED_DTS`; `LH_IS_CURRENT` |
 | `expression` (key_hash) | `LH_KEY_HASH = md5(concat_ws(chr(124), key))` (chr(124) = `\|`) |
-| `stage_to_bronze` | bronze rows = distinct business keys in the stage rows merged (`LH_BATCH_ID` ≤ watermark) |
+| `stage_to_bronze` | bronze rows = distinct business keys in the stage rows merged (`unix_millis(LH_LOADED_DTS)` ≤ watermark) |
 | `latest_version` | every key holds the newest stage version (same `LH_ROW_HASH`) |
 | `soft_deletes` | `LH_IS_DELETED` = the latest stage version's `LH_DELETE_FLAG` |
 
-Results go to `dq_results`, one summary per table and run to `dq_logs` (`delta_column = LH_BATCH_ID`,
+Results go to `dq_results`, one summary per table and run to `dq_logs` (`delta_column = LH_LOADED_DTS`,
 `files_checked` = stage batches merged). A failed rule fails the task and writes `execution_error` +
 `error_notification`, the same as stage.
 

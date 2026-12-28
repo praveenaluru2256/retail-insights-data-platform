@@ -86,7 +86,7 @@ flowchart LR
 | Principle | How it shows up |
 |---|---|
 | 🧩 **Metadata-driven** | One reusable function per layer (`get_increment_stage / bronze / silver / gold`), driven by `metadata.object_config` rows – a new table is a config row + DDL + a copied notebook |
-| 🔁 **Incremental everywhere** | Stage: epoch-ms watermark on the delta column · Bronze: stage `LH_BATCH_ID` · Silver: bronze Delta commit version (CDF) · Gold: silver `LH_BATCH_ID` |
+| 🔁 **Incremental everywhere** | Stage: epoch-ms watermark on the delta column · Bronze: epoch-ms watermark on stage `LH_LOADED_DTS` · Silver: bronze Delta commit version (CDF) · Gold: silver `LH_BATCH_ID` |
 | ♻️ **Idempotent & self-healing** | MERGE + hash change detection, watermarks move only after success, silver quarantine retried every run, gold unknown members (-1) re-resolved every run |
 | 🧾 **Lineage on every row** | `LH_*` columns: batch, source file, source row, commit version, hashes, effective dates |
 | ✅ **Quality gates in every layer** | Rules in `metadata.dq_rules`, results in `dq_results`; `ERROR` fails the task, `WARN` is logged |

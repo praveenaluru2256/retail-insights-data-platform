@@ -2,7 +2,7 @@
 
 Run by every bronze notebook after its MERGE (DQRun with layer="BRONZE"); rules come from the MERGE block at the
 end of sql/bronze/bronze_<system>/<table>.sql. Every check looks at the whole bronze table against the stage rows
-it has merged (stage LH_BATCH_ID <= the bronze watermark):
+it has merged (stage unix_millis(LH_LOADED_DTS) <= the bronze watermark, epoch ms):
 
     not_null          the business key column(s) are filled
     unique            one row per business key; one row per LH_ROW_ID
@@ -34,8 +34,8 @@ def _latest_stage(dq: "DQRun", stage_table: str, business_key: list[str], waterm
     from pyspark.sql import functions as F
 
     from retail_insights.framework.stage_load import epoch_millis
-    from retail_insights.macros import LH_BRONZE_COLUMN_NAMES, stage_versions
-    stage = dq.read_table(stage_table).where(F.col("LH_BATCH_ID") <= F.lit(watermark))
+    from retail_insights.macros import LH_BRONZE_COLUMN_NAMES, stage_load_millis, stage_versions
+    stage = dq.read_table(stage_table).where(stage_load_millis() <= F.lit(watermark))
     business = [c for c in dq.read_table(dq.target_table).columns if c not in LH_BRONZE_COLUMN_NAMES]
     w = Window.partitionBy(*[F.col(f"`{k}`") for k in business_key]).orderBy(
         F.coalesce(epoch_millis(delta_column), F.lit(-1)).desc(), F.col("LH_BATCH_ID").desc(),
@@ -48,7 +48,7 @@ def _latest_stage(dq: "DQRun", stage_table: str, business_key: list[str], waterm
 def run(dq: "DQRun", *, stage_table: str, business_key: list[str], watermark: int, delta_column: str) -> None:
     """Record every BRONZE rule of the table in dq (dq.results).
 
-    watermark = the bronze watermark (last stage LH_BATCH_ID merged); delta_column = the STAGE delta column."""
+    watermark = the bronze watermark (epoch ms of the stage LH_LOADED_DTS of the last batch merged); delta_column = the STAGE delta column."""
     from pyspark.sql import functions as F
 
     bronze = dq.read_table(dq.target_table)
@@ -107,7 +107,7 @@ def _check(rule: Rule, dq: "DQRun", bronze, latest_stage, joined, business_key: 
         keys = latest_stage().count()
         return Outcome.check(keys == total, checked=keys, failed=abs(keys - total),
                              expected=f"stage keys = {keys}", actual=f"bronze rows = {total}",
-                             message=f"{keys} distinct keys in stage batches <= {watermark}, {total} rows in bronze")
+                             message=f"{keys} distinct keys in stage rows loaded up to {watermark} (epoch ms), {total} rows in bronze")
     if t == "latest_version":
         j = joined()
         bad = j.where(F.col("b_hash").isNull() | F.col("s_hash").isNull() | (F.col("b_hash") != F.col("s_hash")))
