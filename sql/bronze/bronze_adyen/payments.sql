@@ -65,7 +65,7 @@ USING (
          upper(CAST(column_name AS STRING)) AS COLUMN_NAME, CAST(accepted_values AS ARRAY<STRING>) AS ACCEPTED_VALUES,
          upper(CAST(ref_table AS STRING)) AS REF_TABLE, upper(CAST(ref_column AS STRING)) AS REF_COLUMN,
          CAST(expression AS STRING) AS EXPRESSION, CAST(threshold AS DOUBLE) AS THRESHOLD, upper(severity) AS SEVERITY,
-         description AS DESCRIPTION
+         upper(description) AS DESCRIPTION
   FROM VALUES
     -- rule_id, rule_group, rule_type, column_name, accepted_values, ref_table, ref_column, expression, threshold, severity, description
     ('bronze.payments.not_null.PAYMENT_ID', 'COLUMN', 'not_null', 'PAYMENT_ID', NULL, NULL, NULL, NULL, NULL, 'ERROR', 'business key PAYMENT_ID is filled'),

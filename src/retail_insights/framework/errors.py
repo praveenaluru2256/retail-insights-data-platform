@@ -57,8 +57,8 @@ def log_error(
             "error_id": error_id, "execution_id": execution_id, "run_id": ctx.run_id,
             "object_id": object_id, "object_name": up(object_name), "layer": up(layer),
             "error_type": up(error_type), "error_code": up(error_code),
-            "error_message": (error_message or "")[:4000], "source_file": source_file,
-            "record_key": record_key, "record_payload": record_payload, "severity": up(severity),
+            "error_message": up((error_message or "")[:4000]), "source_file": up(source_file),
+            "record_key": up(record_key), "record_payload": up(record_payload), "severity": up(severity),
         },
     )
     return error_id
