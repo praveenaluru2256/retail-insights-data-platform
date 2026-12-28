@@ -6,9 +6,11 @@
 |---|---|---|
 | 1 | `notebooks/landing/put_delivery_s3` | applies the volume's `archive/` + `error/` moves to S3 (catch-up), then generates the next day → `s3://<bucket>/raw/<system>/<object>.<ext>` **and** volume `raw/<system>/<object>.<ext>` |
 | 2 | `notebooks/stage/<schema>/<table>` (one per table) | reads its volume `raw/` file; loads new rows (delta column > watermark); moves the file to `archive/` in the volume |
+| 3 | `notebooks/landing/sync_s3_archive` (last task of `stage_load`) | applies the volume's `archive/` + `error/` moves to S3 right away, then lists what still waits in S3 `raw/` and fails if a loaded file is stuck there |
 
-Stage never talks to S3: the volume already has the delivery, and S3 is brought in step by the next
-`put_delivery_s3` run, so S3 `raw/` only holds deliveries that are not loaded yet.
+The stage notebooks never talk to S3: the volume already has the delivery. The last task of `stage_load` brings S3
+in step as soon as the tables are loaded (ADR-039), so S3 `raw/` only holds deliveries that are not loaded yet;
+`put_delivery_s3` runs the same sync first as a safety net.
 
 `put_delivery_s3` uses `boto3` with an IAM access key read from the Databricks secret scope `aws`
 (`access_key_id`, `secret_access_key`) – code in `src/retail_insights/framework/s3_bridge.py`.

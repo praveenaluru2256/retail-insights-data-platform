@@ -5,7 +5,8 @@ from __future__ import annotations
 import getpass
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
 
 @dataclass(frozen=True)
@@ -48,3 +49,28 @@ class RunContext:
         from dataclasses import replace
 
         return replace(self, batch_id=int(batch_id))
+
+
+def processing_date(value: str | None, tz: str = "America/Chicago") -> date:
+    """The run's processing date (archive/<system>/YYYY/MM/DD folder and LH_LOAD_DATE) in the platform's time zone.
+
+    value is the notebook's run_date parameter:
+      ''                       -> today in tz (manual runs)
+      'YYYY-MM-DD'             -> that date, as given (to replay a day by hand)
+      ISO datetime (job start) -> converted from UTC to tz. Jobs pass {{job.start_time.iso_datetime}}, which Databricks
+                                  resolves in UTC: a run at 22:10 in Chicago starts at 04:10 UTC the next day, so the
+                                  UTC date alone would file the delivery under tomorrow.
+    An unresolved placeholder such as '{{job.start_time.iso_datetime}}' counts as empty.
+    """
+    zone = ZoneInfo(tz)
+    text = (value or "").strip()
+    if not text or text.startswith("{{"):
+        return datetime.now(zone).date()
+    if len(text) == 10:                                   # plain date
+        return date.fromisoformat(text)
+    if text.isdigit():                                    # epoch milliseconds
+        return datetime.fromtimestamp(int(text) / 1000, timezone.utc).astimezone(zone).date()
+    ts = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if ts.tzinfo is None:                                 # job times are UTC
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(zone).date()

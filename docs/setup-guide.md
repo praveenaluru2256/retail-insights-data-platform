@@ -109,7 +109,8 @@ All in Databricks:
 2. Run the stage notebook of each table in `notebooks/stage/<schema>/` → each loads its new rows and moves its
    file to `archive/<system>/YYYY/MM/DD/` in the volume. No S3 here.
 3. Check `metadata.object_state` (watermarks) and `metadata.batch_log`.
-4. The next `put_delivery_s3` first applies those archive/error moves to S3, then delivers the new day.
+4. The last task of `stage_load` (`sync_s3_archive`) applies those archive/error moves to S3 right away;
+   `put_delivery_s3` runs the same sync first as a safety net.
 
 ### Step 8 – Five Lakeflow jobs
 
@@ -132,7 +133,8 @@ orders ──► payments
 
 - **Create / update:** Jobs & Pipelines → the job (or *Create → Job*) → ⋮ → *Edit as YAML* → paste the file → Save.
 - **Parameters:** `run_id = {{job.run_id}}` (all 10 tables of a run share one 5-digit batch); stage also gets
-  `run_date = {{job.start_time.iso_date}}` (archive folder date).
+  `run_date = {{job.start_time.iso_datetime}}` (UTC; turned into the local date of `timezone` in `dev.yaml`
+  for the archive folder and `LH_LOAD_DATE`).
 - **Compute:** serverless **performance optimized** (`performance_target: PERFORMANCE_OPTIMIZED`) for faster runs.
   A SQL warehouse size does not change job speed (notebook tasks use serverless job compute), and Free Edition only
   offers a 2X-Small warehouse.

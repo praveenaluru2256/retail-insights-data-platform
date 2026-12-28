@@ -116,10 +116,11 @@ sequenceDiagram
     L->>S3: upload day N files to raw/
     L->>V: copy the same files to raw/
     L->>M: delivery_log
-    J->>ST: 06:30 stage_load (10 tasks)
+    J->>ST: 06:30 stage_load (10 tasks + S3 sync)
     ST->>V: read raw/, header checks
     ST->>M: watermark (epoch ms), batch_log, dq_results
     ST->>V: move file to archive/YYYY/MM/DD
+    ST->>S3: sync_s3_archive: same moves in S3 (raw/ emptied)
     J->>B: 07:30 bronze_load
     B->>ST: stage batches > watermark
     B->>M: watermark = last stage batch
@@ -177,7 +178,7 @@ flowchart LR
     D -->|"2 · copy"| VR["Volume raw/"]
     VR -->|"stage_load reads"| ST["Stage tables"]
     ST -->|"archive_file()"| VA["Volume archive/"]
-    VA -.->|"next landing_load<br/>moves the S3 copy"| A
+    VA -->|"sync_s3_archive<br/>(last stage_load task)"| A
     R -.-> A
 
     classDef s3 fill:#FFF3BF,stroke:#F59F00,color:#1b1b1b
@@ -190,8 +191,9 @@ flowchart LR
     class ST stage
 ```
 
-> Stage never touches S3. Right after `stage_load`, S3 `raw/` still holds that day's files; the next
-> `landing_load` moves them to S3 `archive/` before it delivers the next day.
+> The stage notebooks never touch S3. The last task of `stage_load`, `sync_s3_archive`, moves the loaded files from
+> S3 `raw/` to the same `archive/` path right after the load, so S3 `raw/` is empty once the day is loaded.
+> `landing_load` runs the same sync first, as a safety net.
 
 ### File routing: raw → archive or error
 
