@@ -45,7 +45,7 @@ flowchart LR
 | 9 | [⏰ Lakeflow Jobs](lakeflow-jobs.md) | 5 jobs, task graphs, schedule, settings, recovery |
 | 9a | [📧 Email alerts](alerts.md) | Job failure / duration emails, hourly SQL alerts with a CHECK_QUERY per problem |
 | 10 | [🧮 Semantic model](semantic-model.md) | Power Query rules, star relationships, 24 measures |
-| 11 | [📊 Power BI reports](power-bi-reports.md) | 8 business + 4 Pipeline Ops pages, layout, theme, design choices |
+| 11 | [📊 Power BI reports](power-bi-reports.md) | Executive Summary, 8 business + 4 Pipeline Ops pages, layout, colours, screenshots |
 | 12 | [🐙 GitHub & branching](branching-strategy.md) | Branches, PR flow, Git folder, what never goes in Git |
 
 ## 🛠️ Operations and reference

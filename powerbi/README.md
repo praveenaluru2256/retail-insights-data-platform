@@ -32,6 +32,7 @@ and four slicers (Year, Month, Region, Channel) that stay in sync across all pag
 
 | Page | What it shows |
 |---|---|
+| Executive Summary | Eight KPIs (sales, margin, returns, payments, run success, DQ pass rate), sales and margin trend, region, channel, category, data freshness by layer |
 | Sales Overview | KPIs, monthly net sales trend, sales by channel, orders by weekday, gross margin vs 40% target |
 | Product Performance | Sales by category and subcategory, top products, units by price band |
 | Store and Region | Sales by region, store ranking, store type and size |

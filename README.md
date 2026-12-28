@@ -18,12 +18,27 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Layers](https://img.shields.io/badge/layers-landing%20→%20stage%20→%20bronze%20→%20silver%20→%20gold-6f42c1?style=flat-square)
 ![Tables](https://img.shields.io/badge/tables-30%20layer%20+%2010%20gold-2ea44f?style=flat-square)
 ![Jobs](https://img.shields.io/badge/Lakeflow%20jobs-5-1f6feb?style=flat-square)
-![Report](https://img.shields.io/badge/Power%20BI-8%20pages%20·%2024%20measures-F2C811?style=flat-square)
+![Report](https://img.shields.io/badge/Power%20BI-13%20pages%20·%2046%20measures-F2C811?style=flat-square)
+![Alerts](https://img.shields.io/badge/alerts-email%20%2B%20check%20query-E03131?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
 
 [🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
 
+<br/>
+
+<img src="docs/images/powerbi-executive-summary.png" alt="Executive Summary page of the Power BI report" width="92%"/>
+
+<sub>Executive Summary – sales KPIs next to pipeline health and data quality, refreshed from the gold layer every hour</sub>
+
 </div>
+
+---
+
+## 📑 Contents
+
+[Highlights](#-highlights) · [By the numbers](#-by-the-numbers) · [Architecture](#️-architecture) · [Orchestration](#-orchestration--lakeflow-jobs) ·
+[Power BI](#-power-bi) · [Technology](#-technology-stack) · [Repository](#️-repository-structure) · [Quick start](#-quick-start) ·
+[Phases](#️-project-phases) · [Security](#-security)
 
 ---
 
@@ -38,7 +53,17 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 | ✅ **Quality gates** | Header checks, reconciliation and column / row / table rules in every layer – `ERROR` stops, `WARN` logs |
 | 🧾 **Full lineage** | `LH_*` columns on every row: batch, source file, source row, commit version, md5 key and row hashes |
 | 🌍 **Portable** | Jobs run from GitHub, DDL runs end to end, no user paths or secrets in code – works in any Databricks account |
-| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 24 measures, an 8-page report and 4 Pipeline Ops pages on the metadata |
+| 📊 **Analyst-ready** | Star schema, 8 KPI views, Power BI semantic model with 46 measures, an Executive Summary, 8 business pages and 4 Pipeline Ops pages |
+| 📧 **Observable** | Email on job failure or overrun, hourly SQL alerts with a ready query per problem, metadata NULLs all accounted for |
+
+---
+
+## 📈 By the numbers
+
+| 8 | 10 | 40 | 5 | 485 | 13 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| source systems | source objects | layer tables | hourly Lakeflow jobs | data-quality rules | Power BI pages |
+| Salesforce · Workday · SAP · Oracle Xstore · Adyen · … | customers → inventory | stage · bronze · silver · gold | landing → gold, CST | ERROR stops · WARN logs | 9 business · 4 pipeline ops |
 
 ---
 
@@ -53,7 +78,7 @@ flowchart LR
     BRZ["🟤 Bronze<br/>latest per key · CDC"]
     SLV["⚪ Silver<br/>typed · SCD1 / SCD2"]
     GLD["🟡 Gold<br/>star schema · KPI views"]
-    PBI["📊 Power BI<br/>8 business + 4 ops pages"]
+    PBI["📊 Power BI<br/>9 business + 4 ops pages"]
     META[("🟢 Metadata<br/>config · state · DQ · logs")]
 
     GEN --> S3 & VOL
@@ -123,13 +148,39 @@ warnings from the metadata, each row with a ready **CHECK_QUERY** to paste into 
 
 ## 📊 Power BI
 
-| Sales Overview · Product Performance · Store and Region · Customer Insights · Promotions · Returns · Payments · Inventory |
-|:---:|
-| **Pipeline Ops:** Pipeline Health · Data Quality Scorecard · Watermarks & Freshness · Errors & Quarantine |
+**Business pages** – Executive Summary · Sales Overview · Product Performance · Store and Region · Customer Insights ·
+Promotions · Returns · Payments · Inventory<br/>
+**Pipeline Ops pages** – Pipeline Health · Data Quality Scorecard · Watermarks & Freshness · Errors & Quarantine
 
-- **Semantic model:** Import mode on gold, 16 star relationships, marked date table, calendar hierarchy, 24 DAX measures
+<table>
+<tr>
+<td width="50%"><img src="docs/images/powerbi-sales-overview.png" alt="Sales Overview"/><br/><sub><b>Sales Overview</b> – KPIs, monthly trend, channel mix, margin vs target</sub></td>
+<td width="50%"><img src="docs/images/powerbi-store-and-region.png" alt="Store and Region"/><br/><sub><b>Store and Region</b> – regions, store ranking, store type and size</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/powerbi-pipeline-health.png" alt="Pipeline Health"/><br/><sub><b>Pipeline Health</b> – runs by layer and status, daily failures, latest loads</sub></td>
+<td width="50%"><img src="docs/images/powerbi-data-quality-scorecard.png" alt="Data Quality Scorecard"/><br/><sub><b>Data Quality Scorecard</b> – pass rate by layer and day, failed checks to review</sub></td>
+</tr>
+</table>
+
+<details>
+<summary>🖼️ All 13 pages</summary>
+
+| | |
+|---|---|
+| ![Executive Summary](docs/images/powerbi-executive-summary.png) | ![Sales Overview](docs/images/powerbi-sales-overview.png) |
+| ![Product Performance](docs/images/powerbi-product-performance.png) | ![Store and Region](docs/images/powerbi-store-and-region.png) |
+| ![Customer Insights](docs/images/powerbi-customer-insights.png) | ![Promotions](docs/images/powerbi-promotions.png) |
+| ![Returns](docs/images/powerbi-returns.png) | ![Payments](docs/images/powerbi-payments.png) |
+| ![Inventory](docs/images/powerbi-inventory.png) | ![Pipeline Health](docs/images/powerbi-pipeline-health.png) |
+| ![Data Quality Scorecard](docs/images/powerbi-data-quality-scorecard.png) | ![Watermarks & Freshness](docs/images/powerbi-watermarks-freshness.png) |
+| ![Errors & Quarantine](docs/images/powerbi-errors-quarantine.png) | |
+
+</details>
+
+- **Semantic model:** Import mode on gold + metadata, 16 star relationships, marked date table, 24 business and 22 ops DAX measures
 - **Report:** navy title bar, page navigation buttons, synced Year / Month / Region / Channel slicers, KPI cards, targets on gauges
-- **Pipeline Ops pages:** run success and duration, DQ pass rate, watermarks and hours since last success, errors and quarantined records – from `retail_insights.metadata`, times in CST
+- **Status colours:** green = succeeded / passed, red = failed, grey = skipped, amber / orange by severity
 - ➡️ [semantic-model.md](docs/semantic-model.md) · [power-bi-reports.md](docs/power-bi-reports.md) · [powerbi/](powerbi/README.md)
 
 ---
@@ -203,7 +254,7 @@ retail-insights-data-platform/
 | 6 | Silver: Change Data Feed, types, SCD1 / SCD2, self-healing quarantine | ✅ Done |
 | 7 | Gold: star schema, point-in-time keys, KPI views | ✅ Done |
 | 8 | Orchestration: 5 Lakeflow jobs from GitHub | ✅ Done |
-| 9 | Power BI semantic model, 8-page report and 4 Pipeline Ops pages | ✅ Done |
+| 9 | Power BI semantic model, 9 business pages (with an Executive Summary) and 4 Pipeline Ops pages | ✅ Done |
 | 10 | Design documentation | ✅ Done |
 
 ---
@@ -218,6 +269,8 @@ retail-insights-data-platform/
 
 <div align="center">
 
-Built by **Praveen Aluru** · Data Engineer · [Design docs](docs/README.md) · [Decisions log](docs/decisions.md)
+Designed and built by **Praveen Aluru** · Data Engineer · [GitHub](https://github.com/praveenaluru2256) · [Design docs](docs/README.md) · [Decisions log](docs/decisions.md)
+
+<sub>Databricks · Delta Lake · PySpark · AWS S3 · Power BI</sub>
 
 </div>

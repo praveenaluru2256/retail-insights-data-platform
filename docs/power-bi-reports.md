@@ -1,6 +1,6 @@
 # 📊 Power BI reports
 
-> Eight business pages on the [semantic model](semantic-model.md), one per business question, plus four
+> An Executive Summary and eight business pages on the [semantic model](semantic-model.md), one per business question, plus four
 > **Pipeline Ops** pages that track the platform itself from the [metadata tables](metadata-framework.md).
 > Every page shares the same theme, so it reads like one product.
 
@@ -35,6 +35,7 @@ flowchart TB
 
 | Page | Question it answers | KPI cards | Visuals |
 |---|---|---|---|
+| ⭐ Executive Summary | How is the business – and the platform behind it – doing right now? | Net Sales, Orders, GM %, AOV, Return Rate, Payment Success, Run Success %, DQ Pass % | Net sales and gross margin by month (line), sales by region (bar), sales by channel (donut), monthly orders by channel (stacked column), sales by category (treemap), data freshness by layer (table) |
 | 🏠 Sales Overview | How are we doing overall? | Net Sales, Orders, Customers, AOV, GM % | Monthly trend (area), sales by channel (donut), orders by weekday (column), gross margin vs **40 % target** (gauge) |
 | 🛍️ Product Performance | What sells, and at what margin? | Net Sales, Gross Margin, GM %, Units, Discount | Sales by category (bar), top products (table), subcategory (treemap), units by price band (column) |
 | 🏬 Store and Region | Which stores and regions lead? | Net Sales, GM %, Orders, AOV, Return Rate | Sales by region (bar), store ranking (table), store type (donut), store size (column), region funnel |
@@ -230,3 +231,22 @@ America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID
 - **Quarantine Exhausted** rows have used all their retries; they need a fix in the source or the bronze data,
   then they are picked up again.
 - The ops pages show what was in the metadata tables at the last **Refresh**.
+
+---
+
+## 7. Colours
+
+| Use | Colour |
+|---|---|
+| Title bars, navigation, headers, "Net Sales" series | navy `#1F3A68` |
+| Succeeded / passed / success | green `#2F9E44` |
+| Failed | red `#E03131` |
+| Error severity | orange `#F76707` |
+| Warning, reload, quarantine waiting | amber `#F59F00` |
+| Critical | dark red `#C92A2A` |
+| Skipped | grey `#ADB5BD` |
+| Channels: store / online / mobile | navy / pink `#D6336C` / amber |
+
+Status colours are bound to the values (not to their position), so a new status keeps its meaning in every chart.
+
+Screenshots of every page: [docs/images](images/).
