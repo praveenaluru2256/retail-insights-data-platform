@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Pipeline alerts: one row per problem the pipeline recorded in the metadata tables
 --

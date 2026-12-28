@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Silver table DDL: retail_insights.silver_manhattan_wms.inventory
 -- Loaded by: notebooks/silver/silver_manhattan_wms/inventory.py -> get_increment_silver(...) from retail_insights.bronze_manhattan_wms.inventory

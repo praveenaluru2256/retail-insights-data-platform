@@ -22,6 +22,8 @@
 # MAGIC
 # MAGIC The table is created once by running its DDL script in the SQL Editor (`sql/stage/stage_oracle_xstore/order_items.sql`).
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 # =============================================================
 # Lakeflow Job: bronze_load   (stage -> bronze_<system> tables, MERGE with CDC)
 #

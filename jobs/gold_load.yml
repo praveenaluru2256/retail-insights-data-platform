@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 # =============================================================
 # Lakeflow Job: gold_load   (silver -> gold star schema: dim_* and fact_* tables; vw_* KPI views need no load)
 #

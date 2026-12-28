@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Silver load macro: bronze -> silver_<system>.<table> (typed, cleaned, business columns, SCD1 / SCD2, self-healing).
 
     get_increment_silver(spark, object_name="customers", spec=SPEC, cfg=cfg, ctx=ctx)

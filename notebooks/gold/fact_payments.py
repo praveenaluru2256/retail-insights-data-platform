@@ -14,6 +14,8 @@
 # MAGIC Facts pointing to an unknown member (-1) are rebuilt by every run until the dimension has the key (**self-healing** for late-arriving dimensions).
 # MAGIC The table is created once by running `sql/gold/fact_payments.sql` in the SQL Editor.
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one

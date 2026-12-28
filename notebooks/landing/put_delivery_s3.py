@@ -30,6 +30,8 @@
 # MAGIC Then run the stage notebook of each table (`notebooks/stage/<schema>/<table>`) – each loads its new rows from the
 # MAGIC volume and moves its file to `archive/` in the volume.
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("day", "")                                   # empty = next day after the last delivery

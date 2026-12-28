@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Bronze table DDL: retail_insights.bronze_manhattan_wms.inventory
 -- Loaded by: notebooks/bronze/bronze_manhattan_wms/inventory.py -> get_increment_bronze(...) from retail_insights.stage_manhattan_wms.inventory

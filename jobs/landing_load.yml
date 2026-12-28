@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 # =============================================================
 # Lakeflow Job: landing_load   (deliver one simulated source day -> S3 raw/ + the landing volume)
 #

@@ -16,6 +16,8 @@
 # MAGIC
 # MAGIC Never paste the key into a notebook cell, a widget, a file or Git.
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 import getpass

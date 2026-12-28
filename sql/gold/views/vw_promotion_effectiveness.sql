@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_promotion_effectiveness
 -- Per promotion (and no promotion): orders, units, net sales, discount given, AOV, margin %, share of net sales

@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- 01_create_catalog_schemas.sql
 -- Purpose : Create Unity Catalog structure for Retail Insights

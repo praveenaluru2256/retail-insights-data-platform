@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Reusable metadata-driven framework (the building blocks every layer's notebooks use):
 
     config          FrameworkConfig, ObjectConfig, load_object_configs (metadata.object_config)

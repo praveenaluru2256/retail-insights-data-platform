@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_daily_sales
 -- Sales per day, store and channel: orders, units, gross / net sales, discount, cost, margin, AOV

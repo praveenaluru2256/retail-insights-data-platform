@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Gold load macro: silver -> gold.dim_* / gold.fact_* (star schema for Power BI), incremental MERGE.
 
     get_increment_gold(spark, object_name="fact_sales", build_sql=BUILD_SQL, cfg=cfg, ctx=ctx)

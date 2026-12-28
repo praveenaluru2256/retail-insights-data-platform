@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Bronze table DDL: retail_insights.bronze_workday.stores
 -- Loaded by: notebooks/bronze/bronze_workday/stores.py -> get_increment_bronze(...) from retail_insights.stage_workday.stores

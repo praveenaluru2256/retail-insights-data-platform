@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.dim_promotion  (dimension: promotion (SCD1: latest values; 0 = no promotion))
 -- Loaded by: notebooks/gold/dim_promotion.py -> get_increment_gold(...) from retail_insights.silver_salesforce_mc.promotions

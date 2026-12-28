@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """COLUMN rules - dbt-style column tests on the rows this run loaded into the stage table.
 
     not_null         column is not NULL or blank

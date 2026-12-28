@@ -76,3 +76,7 @@ cents per month. No NAT gateway, EC2, Glue or other billable services are used.
 | Bucket created in the wrong region | Region can't be changed; delete the empty bucket and recreate it in us-east-2. |
 | "Folder names can't contain /" | Create nested folders one level at a time. |
 | Console redirects to sign-in | The browser session expired; sign in again (IAM admin user preferred over root). |
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

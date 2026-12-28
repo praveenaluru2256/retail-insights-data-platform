@@ -199,3 +199,7 @@ Model and report design: [semantic-model.md](semantic-model.md) · [power-bi-rep
 ```bash
 pip install -r requirements-dev.txt
 ```
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

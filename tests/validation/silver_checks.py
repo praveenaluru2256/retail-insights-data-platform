@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Silver data-quality checks: is silver a correct, typed copy of bronze (with history), apart from the quarantine?
 
 Run by every silver notebook after its load (DQRun with layer="SILVER"); rules come from the MERGE block at the end

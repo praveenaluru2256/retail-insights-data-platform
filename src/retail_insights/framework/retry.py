@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Retry a write to a shared metadata table when Delta reports a concurrent-write conflict.
 
 Parallel job tasks (e.g. stage_suppliers, stage_stores, stage_promotions, stage_customers) update their own rows of

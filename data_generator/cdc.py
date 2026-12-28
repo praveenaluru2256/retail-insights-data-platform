@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Simulate daily source-system changes (CDC) on top of the historical state.
 
 Each simulated day returns, per entity, the rows that changed that day with:

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Environment settings and per-object configuration from metadata.object_config."""
 
 from __future__ import annotations

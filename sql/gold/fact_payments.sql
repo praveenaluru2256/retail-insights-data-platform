@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.fact_payments  (fact: one row per payment)
 -- Loaded by: notebooks/gold/fact_payments.py -> get_increment_gold(...) from retail_insights.silver_adyen.payments

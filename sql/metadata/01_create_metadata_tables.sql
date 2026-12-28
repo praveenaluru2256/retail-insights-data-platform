@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- 01_create_metadata_tables.sql
 -- Purpose : Metadata-driven framework metadata tables

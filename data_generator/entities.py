@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Generate the historical (full-load) state for every retail entity.
 
 All generators take a numpy Generator so output is reproducible for a given seed.

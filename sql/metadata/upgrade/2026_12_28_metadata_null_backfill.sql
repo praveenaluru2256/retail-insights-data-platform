@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- One-off backfill of metadata columns that older runs left NULL (2026-12-28)
 --

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Bronze data-quality checks: is bronze exactly the latest stage version of every key?
 
 Run by every bronze notebook after its MERGE (DQRun with layer="BRONZE"); rules come from the MERGE block at the

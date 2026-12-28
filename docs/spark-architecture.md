@@ -148,3 +148,7 @@ flowchart LR
 | Read / write single metadata values | Data-quality aggregations (counts, uniqueness, relationships) |
 
 See also: [architecture.md](architecture.md) · [lakeflow-jobs.md](lakeflow-jobs.md) · [metadata-framework.md](metadata-framework.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

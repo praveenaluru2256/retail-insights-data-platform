@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Bronze table DDL: retail_insights.bronze_salesforce_mc.promotions
 -- Loaded by: notebooks/bronze/bronze_salesforce_mc/promotions.py -> get_increment_bronze(...) from retail_insights.stage_salesforce_mc.promotions

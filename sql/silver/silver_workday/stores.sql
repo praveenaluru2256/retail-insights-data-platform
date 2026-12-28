@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Silver table DDL: retail_insights.silver_workday.stores
 -- Loaded by: notebooks/silver/silver_workday/stores.py -> get_increment_silver(...) from retail_insights.bronze_workday.stores

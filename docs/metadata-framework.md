@@ -253,3 +253,7 @@ One open entry per object and key: `QUARANTINE_ID`, `OBJECT_NAME`, `TARGET_TABLE
 row as JSON), `STATUS` (OPEN → RESOLVED, or EXHAUSTED after 3 tries – still retried), `ATTEMPTS`, `FIRST_SEEN_DTS`,
 `LAST_ATTEMPT_DTS`, `RESOLVED_DTS`, `LAST_RUN_ID`, `RESOLVED_RUN_ID`, `RESOLVED_BATCH_ID`. Every silver run retries
 the entries that are not RESOLVED before it loads the new bronze commits (Change Data Feed). See [silver-layer.md](silver-layer.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

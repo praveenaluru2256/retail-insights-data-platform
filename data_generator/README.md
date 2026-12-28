@@ -82,3 +82,6 @@ Files arrive one delivery at a time, as the source systems would send them (same
 
 See [`docs/s3-volume-sync.md`](../docs/s3-volume-sync.md).
 
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

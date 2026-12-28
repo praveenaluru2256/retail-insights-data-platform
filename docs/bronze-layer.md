@@ -206,3 +206,7 @@ ORDER BY c.object_id, c.layer;
 SELECT LH_OPERATION_CHANGE, LH_IS_DELETED, LH_IS_ACTIVE, count(*), max(LH_ROW_ID)
 FROM retail_insights.bronze_salesforce.customers GROUP BY ALL;
 ```
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

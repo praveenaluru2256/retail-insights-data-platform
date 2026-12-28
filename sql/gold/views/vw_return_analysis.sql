@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_return_analysis
 -- Returns per month, category and reason: returns, units, refunds, refunds flagged for review, avg days to return

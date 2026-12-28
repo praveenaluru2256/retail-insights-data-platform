@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Macros: reusable functions the per-table notebooks call.
 
     stage   get_increment_stage(spark, df, object_name=..., target_table=...)   delta column = object_config

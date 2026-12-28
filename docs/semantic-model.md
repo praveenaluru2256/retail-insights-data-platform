@@ -242,3 +242,7 @@ flowchart LR
 
 To point the model at another workspace: *Transform data → Data source settings → Change source* (hostname and
 HTTP path), sign in with your own token, *Refresh*. See [`powerbi/README.md`](../powerbi/README.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_product_performance
 -- Per product (current attributes): units, net sales, margin, returns, refund, return rate, sales rank in category

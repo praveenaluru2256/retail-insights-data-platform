@@ -194,3 +194,7 @@ and ERROR_RUNTIME rows also open the job run (RUN_ID) in Jobs &amp; Pipelines &g
   email, since nothing new is recorded).
 - **One job:** job → Job notifications → remove the address.
 - **Just warnings:** pause *Pipeline Warnings (last hour)*.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

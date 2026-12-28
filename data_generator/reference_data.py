@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Static reference lists used to make generated data look realistic."""
 
 FIRST_NAMES = [

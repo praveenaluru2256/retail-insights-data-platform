@@ -176,3 +176,7 @@ quarantine), `latest_version` (current rows hold that bronze version), and `quar
 
 10 tasks, parents before children (a child checks its parents in silver), serverless performance optimized, hourly
 schedule at :40 America/Chicago, after `bronze_load` (:20).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

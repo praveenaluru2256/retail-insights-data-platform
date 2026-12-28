@@ -14,6 +14,8 @@
 # MAGIC Includes the unknown member (-1) and 0 = no promotion.
 # MAGIC The table is created once by running `sql/gold/dim_promotion.sql` in the SQL Editor.
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one

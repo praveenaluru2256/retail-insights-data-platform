@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Generate the Retail Insights source dataset.
 
 Usage (from the repository root):

@@ -23,6 +23,8 @@
 # MAGIC   `archive/`), so a stuck file is never silent.
 # MAGIC * Needs the AWS key in the secret scope `aws` (one-time: `setup_aws_secret`).
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 import os

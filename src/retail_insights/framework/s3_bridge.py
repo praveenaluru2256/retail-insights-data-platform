@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """S3 bucket <-> landing volume, from Databricks (boto3, AWS key read from a Databricks secret scope).
 
 The S3 bucket is the system of record for the source files. Free Edition cannot read S3 through an external

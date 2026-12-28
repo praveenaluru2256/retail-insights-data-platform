@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 # =============================================================
 # Lakeflow Job: silver_load   (bronze -> silver_<system> tables: typed, cleaned, SCD1 / SCD2, self-healing)
 #

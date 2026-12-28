@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """HEADER rules - checks on a source file before it is loaded.
 
     file_name_pattern  the file name matches the rule's regex (e.g. ^stores(_[0-9]{8})?[.]csv$) and its date is real

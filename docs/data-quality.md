@@ -208,3 +208,7 @@ current row per key, unique `LH_SK`, one row per key and `LH_VERSION`, SCD colum
 `tests/validation/gold_checks.py`): key filled and unique, dimension keys filled, amounts sane,
 `no_unknown_members` (WARN) and `row_count_match` against silver. See [silver-layer.md](silver-layer.md) and
 [gold-layer.md](gold-layer.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

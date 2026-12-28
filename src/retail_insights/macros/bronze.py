@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Bronze load macro: stage batches -> bronze (one row per business key), MERGE with CDC.
 
     get_increment_bronze(spark, object_name="customers", cfg=cfg, ctx=ctx)

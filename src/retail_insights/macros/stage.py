@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Stage macros - reusable functions the per-table stage notebooks call.
 
 Each stage table has its own notebook (notebooks/stage/<schema>/<table>.py):

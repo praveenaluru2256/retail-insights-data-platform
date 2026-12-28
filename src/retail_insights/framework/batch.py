@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Batch ids: one 5-digit number per pipeline run that loads new records (10001, 10002, ...),
 stored in metadata.batch_log. A run with no new records gets no batch id (get_increment_stage allocates one only when it has rows).
 
