@@ -52,7 +52,7 @@ def _waiting(dq: "DQRun", quarantine_table: str):
     from pyspark.sql import functions as F
 
     return (dq.read_table(quarantine_table)
-            .where((F.col("object_name") == dq.object_name) & (F.col("status") != "RESOLVED")))
+            .where((F.upper("OBJECT_NAME") == dq.object_name.upper()) & (F.col("STATUS") != "RESOLVED")))
 
 
 def _check(rule: Rule, dq: "DQRun", silver, bronze_table: str, business_key: list[str], watermark: int,

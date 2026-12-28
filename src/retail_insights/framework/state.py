@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from .naming import lower_keys, up
 from .config import FrameworkConfig
 from .execution import Layer
 from .retry import with_conflict_retry
@@ -34,7 +35,7 @@ def get_state(spark: "SparkSession", cfg: FrameworkConfig, object_id: int, layer
         args={"object_id": object_id, "layer": _layer(layer)},
     ).collect()
     if rows:
-        return rows[0].asDict()
+        return lower_keys(rows[0].asDict())
     return {
         "object_id": object_id, "object_name": None, "layer": _layer(layer), "delta_column": None,
         "watermark": None, "last_load_date": None, "last_loaded_run_id": None, "last_success_at": None,
@@ -91,7 +92,7 @@ def mark_success(
             "run_id": str(run_id),
             "load_date": load_date.isoformat() if load_date else None,
             "watermark": int(watermark) if watermark is not None else None,
-            "delta_column": delta_column,
+            "delta_column": up(delta_column),
         },
     ), what=f"object_state watermark of object {object_id} ({_layer(layer)})")
 

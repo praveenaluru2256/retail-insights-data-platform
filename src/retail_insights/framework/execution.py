@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig, ObjectConfig
 from .run_context import RunContext
+from .naming import up
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -71,10 +72,10 @@ class ExecutionLogger:
             """,
             args={
                 "object_id": self.obj.object_id,
-                "object_name": self.obj.object_name,
+                "object_name": up(self.obj.object_name),
                 "execution_id": self.execution_id,
                 "run_id": self.ctx.run_id,
-                "layer": self.layer,
+                "layer": up(self.layer),
             },
         )
         return self
@@ -101,7 +102,7 @@ class ExecutionLogger:
             WHERE execution_id = :execution_id
             """,
             args={
-                "status": self.status,
+                "status": up(self.status),
                 "rows_inserted": c.inserted, "rows_updated": c.updated, "rows_deleted": c.deleted,
                 "execution_id": self.execution_id,
             },

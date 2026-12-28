@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from .config import FrameworkConfig
 from .run_context import RunContext
+from .naming import up
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import SparkSession
@@ -66,7 +67,7 @@ def allocate_batch(spark: "SparkSession", cfg: FrameworkConfig, ctx: RunContext,
                     ON t.run_id = s.run_id OR t.batch_id = s.batch_id
                     WHEN NOT MATCHED THEN INSERT (batch_id, run_id, job_id, task_key, executed_by, created_at)
                       VALUES (s.batch_id, s.run_id, :j, :t, :u, current_timestamp())""",
-                args={"b": batch_id, "r": ctx.run_id, "j": ctx.job_id, "t": ctx.task_key, "u": ctx.executed_by},
+                args={"b": batch_id, "r": ctx.run_id, "j": ctx.job_id, "t": up(ctx.task_key), "u": ctx.executed_by},
             )
         except Exception as exc:  # noqa: BLE001 - Delta write conflict between parallel tasks
             if "concurrent" not in str(exc).lower() or attempt == attempts:

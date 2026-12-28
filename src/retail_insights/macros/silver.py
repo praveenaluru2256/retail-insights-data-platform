@@ -53,13 +53,15 @@ from ..framework.config import FrameworkConfig, ObjectConfig
 from ..framework.errors import ErrorType, Severity, log_error
 from ..framework.execution import ExecutionLogger, Layer
 from ..framework.run_context import RunContext
+from ..framework.naming import up
 from ..framework.state import get_state, mark_failure, mark_success
 from .stage import get_object
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyspark.sql import DataFrame, SparkSession
 
-SILVER_DELTA_COLUMN = "_commit_version"   # object_config / object_state delta_column of the SILVER rows (bronze CDF)
+SILVER_DELTA_COLUMN = "_COMMIT_VERSION"   # object_config / object_state delta_column of the SILVER rows (bronze CDF
+                                          # _commit_version; metadata stores it in UPPER CASE)
 CDF_ROW_TYPES = ("insert", "update_postimage")   # change types read from the bronze feed (pre-images skipped)
 MAX_ATTEMPTS = 3                       # quarantine: attempts before a row is marked EXHAUSTED (it is still retried)
 LOW_DATE = "1900-01-01 00:00:00"       # LH_EFFECTIVE_FROM of version 1 (valid for all history)
@@ -312,7 +314,7 @@ def quarantine_merge_sql(quarantine_table: str, source_view: str) -> str:
     return f"""
         MERGE INTO {quarantine_table} AS t
         USING {source_view} AS s
-        ON t.object_name = s.object_name AND t.LH_KEY_HASH = s.LH_KEY_HASH AND t.status <> 'RESOLVED'
+        ON upper(t.object_name) = s.object_name AND t.LH_KEY_HASH = s.LH_KEY_HASH AND t.status <> 'RESOLVED'
         WHEN MATCHED THEN UPDATE SET
           t.attempts = {attempts},
           t.status = CASE WHEN {attempts} >= {MAX_ATTEMPTS} THEN 'EXHAUSTED' ELSE 'OPEN' END,
@@ -398,7 +400,7 @@ def bronze_commits(spark: "SparkSession", table: str, first: int, last: int) -> 
 def start_silver_reload(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig) -> None:
     """SILVER row last_execution_status = RELOAD: empty the table, drop its quarantine entries, watermark 0."""
     spark.sql(f"TRUNCATE TABLE {obj.target_table}")
-    spark.sql(f"DELETE FROM {cfg.table('silver_quarantine')} WHERE object_name = :o", args={"o": obj.object_name})
+    spark.sql(f"DELETE FROM {cfg.table('silver_quarantine')} WHERE upper(object_name) = :o", args={"o": up(obj.object_name)})
     spark.sql(f"""UPDATE {cfg.table('object_state')} SET watermark = 0, delta_column = :col,
                   updated_at = current_timestamp() WHERE object_id = :object_id AND layer = 'SILVER'""",
               args={"col": SILVER_DELTA_COLUMN, "object_id": obj.object_id})
@@ -425,7 +427,7 @@ def get_increment_silver(spark: "SparkSession", *, object_name: str, spec: Silve
     obj = get_object(spark, cfg, object_name, Layer.SILVER)
     bronze_table, target, key = obj.source_location, obj.target_table, obj.business_key_columns
     scd_type = int(obj.scd_type or 1)
-    if (obj.delta_column or "") != SILVER_DELTA_COLUMN:
+    if (obj.delta_column or "").upper() != SILVER_DELTA_COLUMN:
         raise ValueError(f"object_config SILVER delta_column for '{object_name}' must be {SILVER_DELTA_COLUMN} "
                          f"(run sql/metadata/02_seed_object_config.sql again)")
     if scd_type not in (1, 2):
@@ -443,7 +445,7 @@ def get_increment_silver(spark: "SparkSession", *, object_name: str, spec: Silve
     if obj.wants_reload:
         start_silver_reload(spark, cfg, obj)
     quarantine = spark.table(cfg.table("silver_quarantine"))
-    waiting = (quarantine.where((F.col("object_name") == object_name) & (F.col("status") != "RESOLVED"))
+    waiting = (quarantine.where((F.upper("OBJECT_NAME") == up(object_name)) & (F.col("STATUS") != "RESOLVED"))
                .select("LH_KEY_HASH").distinct())
     watermark = silver_watermark(spark, cfg, obj.object_id, target)
     latest = bronze_latest_version(spark, bronze_table)
@@ -533,7 +535,7 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
         raw_cols = [c for c in rows.columns if not c.startswith(("LH_", "_"))]
         bad_src = (bad.join(rows.select("LH_KEY_HASH", F.to_json(F.struct(*[F.col(_q(c)) for c in raw_cols]))
                                          .alias("record")), "LH_KEY_HASH")
-                   .select(F.lit(name).alias("object_name"), F.lit(target).alias("target_table"),
+                   .select(F.lit(up(name)).alias("object_name"), F.lit(up(target)).alias("target_table"),
                            F.concat_ws("|", *[F.col(_q(k)).cast("string") for k in key]).alias("business_key"),
                            "LH_KEY_HASH", F.col("LH_BRONZE_BATCH_ID").alias("bronze_batch_id"),
                            F.col("LH_BRONZE_ROW_ID").alias("bronze_row_id"),
@@ -558,18 +560,18 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
     # loaded keys fix their quarantine entries
     healed = 0
     if spark.table(cfg.table("silver_quarantine")).where(
-            (F.col("object_name") == name) & (F.col("status") != "RESOLVED")).limit(1).count():
+            (F.upper("OBJECT_NAME") == up(name)) & (F.col("STATUS") != "RESOLVED")).limit(1).count():
         q = spark.table(cfg.table("silver_quarantine"))
-        healed = (q.where((F.col("object_name") == name) & (F.col("status") != "RESOLVED"))
+        healed = (q.where((F.upper("OBJECT_NAME") == up(name)) & (F.col("STATUS") != "RESOLVED"))
                   .join(good.select("LH_KEY_HASH"), "LH_KEY_HASH", "left_semi").count())
         if healed:
             spark.sql(f"""
                 MERGE INTO {cfg.table('silver_quarantine')} AS t
                 USING (SELECT DISTINCT LH_KEY_HASH FROM {v_good}) AS s
-                ON t.object_name = :o AND t.status <> 'RESOLVED' AND t.LH_KEY_HASH = s.LH_KEY_HASH
+                ON upper(t.object_name) = :o AND t.status <> 'RESOLVED' AND t.LH_KEY_HASH = s.LH_KEY_HASH
                 WHEN MATCHED THEN UPDATE SET t.status = 'RESOLVED', t.resolved_dts = current_timestamp(),
                   t.resolved_run_id = :run_id, t.resolved_batch_id = :batch_id
-            """, args={"o": name, "run_id": run_id, "batch_id": int(batch_id)})
+            """, args={"o": up(name), "run_id": run_id, "batch_id": int(batch_id)})
     for v in (v_in, v_out, v_good, v_final, v_bad):
         spark.catalog.dropTempView(v)
     return {"rows": n_rows, "inserted": counts.get("inserted", 0), "updated": counts.get("updated", 0),

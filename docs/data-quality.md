@@ -45,7 +45,7 @@ Every stage notebook checks its files and the rows it loads, and writes one resu
 | Header, column, row, table checks | `tests/schema/` |
 | Reconciliation (source ↔ stage, totals) | `tests/validation/` |
 | Results | `metadata.dq_results` (one row per rule, per file or per run) |
-| Summary | `metadata.dq_logs` (one row per table per run: passed / failed ERROR / failed WARN / skipped, `dq_status`) |
+| Summary | `metadata.dq_logs` (one row per table per run: passed / failed ERROR / failed WARN / skipped, `DQ_STATUS`) |
 | Failures | `metadata.execution_error` (one row per failed ERROR rule, rejected file or load error) + `metadata.error_notification` (one per failed task) |
 
 ## When the checks run (inside each stage notebook)
@@ -93,22 +93,22 @@ bad file's rows.
 |---|---|
 | `not_null` | column is not NULL or blank |
 | `unique` | `<key> + LASTMODIFIEDDATE` is unique in the table for the keys this run loaded (stage is append-only: a changed record arrives again, but the same version must never be loaded twice) |
-| `accepted_values` | column is one of `accepted_values` (case-sensitive; NULL is left to `not_null`) |
+| `ACCEPTED_VALUES` | column is one of `ACCEPTED_VALUES` (case-sensitive; NULL is left to `not_null`) |
 | `relationships` | column exists in `ref_table.ref_column` (any version of the parent) |
 
 ### 3. Row level (`ROW`)
 
 | rule_type | Checks |
 |---|---|
-| `expression` | a SQL condition every row must meet, e.g. `try_cast(QUANTITY AS INT) > 0`, `TOTAL_AMOUNT = SUBTOTAL - DISCOUNT + TAX`, `SYSTEMMODIFIEDDATE <= LASTMODIFIEDDATE`, email format |
+| `EXPRESSION` | a SQL condition every row must meet, e.g. `try_cast(QUANTITY AS INT) > 0`, `TOTAL_AMOUNT = SUBTOTAL - DISCOUNT + TAX`, `SYSTEMMODIFIEDDATE <= LASTMODIFIEDDATE`, email format |
 
 ### 4. Table / batch level (`TABLE`)
 
 | rule_type | Checks |
 |---|---|
-| `row_count` | the run loaded at least `threshold` rows |
-| `row_count_change` | rows loaded within `threshold` (0.8 = 80%) of the average of the last 7 batches in the stage table, baseline batch left out (skipped until 3 exist) |
-| `freshness` | newest LASTMODIFIEDDATE at most `threshold` hours older than the end of the date in the file name |
+| `row_count` | the run loaded at least `THRESHOLD` rows |
+| `row_count_change` | rows loaded within `THRESHOLD` (0.8 = 80%) of the average of the last 7 batches in the stage table, baseline batch left out (skipped until 3 exist) |
+| `freshness` | newest LASTMODIFIEDDATE at most `THRESHOLD` hours older than the end of the date in the file name |
 
 ### 5. Reconciliation (`RECONCILIATION`)
 
@@ -175,7 +175,7 @@ WHERE rule_group = 'RECONCILIATION' ORDER BY checked_at DESC;
 
 -- rules of one table
 SELECT rule_id, rule_group, rule_type, column_name, severity, is_active, description
-FROM retail_insights.metadata.dq_rules WHERE object_name = 'orders' ORDER BY rule_group, rule_id;
+FROM retail_insights.metadata.dq_rules WHERE object_name = 'ORDERS' ORDER BY rule_group, rule_id;
 ```
 
 ## Common errors
@@ -195,7 +195,7 @@ Each bronze table has 9 ERROR rules of its own (`rule_id = bronze.<table>.<check
 retail_insights.bronze_<system>.<table>`), written by the MERGE at the end of `sql/bronze/bronze_<system>/<table>.sql` and checked by
 `tests/validation/bronze_checks.py` with the same `DQRun` (`layer = "BRONZE"`): key filled and unique, `LH_ROW_ID`
 unique, `LH_OPERATION_CHANGE` values, flags consistent, `LH_KEY_HASH` = md5 of the key, and stage → bronze reconciliation (row count, latest version, soft
-deletes). Rules are loaded per `target_table`, so the stage and bronze rule sets of a table never mix. See
+deletes). Rules are loaded per `TARGET_TABLE`, so the stage and bronze rule sets of a table never mix. See
 [bronze-layer.md](bronze-layer.md).
 
 Stage also checks the new `IS_DELETED` column (`<table>.accepted_values.IS_DELETED`: `true` or `false`, ERROR).
