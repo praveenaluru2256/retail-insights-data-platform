@@ -2,7 +2,8 @@
 
 > An Executive Summary and eight business pages on the [semantic model](semantic-model.md), one per business question, plus four
 > **Pipeline Ops** pages that track the platform itself from the [metadata tables](metadata-framework.md).
-> Every page shares the same theme, so it reads like one product.
+> Every page shares the same layout and theme, so it reads like one product, and each business page has its own colour
+> family, so the pages are easy to tell apart at a glance.
 
 ---
 
@@ -106,7 +107,9 @@ flowchart TB
 | Wallpaper | Navy `#1F3A68` |
 | Visuals | White background, border on, 10 px rounded corners |
 | KPI tiles | Blue, purple, orange, teal, red (pale) |
-| Bar charts | Category on axis and legend → one colour per bar; legend off, data labels on |
+| Bar and column charts | One colour per chart from the page's colour family; legend off, data labels on |
+| Donut, pie, treemap, ribbon | Theme palette: indigo `#4C6EF5`, orange `#F76707`, teal `#12B886`, pink `#E64980`, violet `#7950F2`, yellow `#FAB005`, cyan `#15AABF`, lime `#82C91E` |
+| Table and matrix headers | Page colour, white text |
 
 ---
 
@@ -257,6 +260,22 @@ rights reserved · view only**. The page screenshots in `docs/images/` carry the
 | Critical | dark red `#C92A2A` |
 | Skipped | grey `#ADB5BD` |
 | Channels: store / online / mobile | navy / pink `#D6336C` / amber |
+
+### Page colour families
+
+| Page | Family | Charts |
+|---|---|---|
+| Sales Overview | Blue / cyan | area `#1C7ED6`, column `#15AABF`, gauge `#1864AB` |
+| Product Performance | Green / lime | bar `#2F9E44`, column `#82C91E`, table header `#2B8A3E` |
+| Store and Region | Orange / amber | bar `#E8590C`, column `#FAB005`, funnel `#FD7E14`, table header `#D9480F` |
+| Customer Insights | Purple + pink | bar `#7048E8`, combo columns `#9775FA` and line `#F06595`, table header `#5F3DC4` |
+| Promotions | Rose | bar `#D6336C`, table header `#A61E4D` |
+| Returns | Red | bar `#E03131`; waterfall up `#FA5252`, down `#40C057`, total `#5C7CFA`; table header `#C92A2A` |
+| Payments | Teal | bar `#0C8599`, gauge `#099268`, matrix header `#0B7285` |
+| Inventory | Gold | bar `#F08C00`, table header `#E67700` |
+
+The Executive Summary keeps navy with the channel colours above, and the four Pipeline Ops pages keep the status
+colours.
 
 Status colours are bound to the values (not to their position), so a new status keeps its meaning in every chart.
 
