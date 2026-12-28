@@ -212,7 +212,7 @@ America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID
 | | Run Success % | `DIVIDE([Succeeded Runs], [Succeeded Runs] + [Failed Runs])` (skipped runs left out) |
 | | Avg Run Duration (sec) | `ROUND(AVERAGE('Ops Runs'[DURATION_SEC]), 1)` |
 | | Rows Inserted / Rows Updated | `SUM(...) + 0` |
-| | Last Run (CST) | `MAX('Ops Runs'[START_CST])` |
+| | Last Run (CST) | `MAX('Ops Runs'[START_CST])`, format `m/d HH:mm` so the card shows the full time |
 | Ops DQ Results | DQ Checks / DQ Passed | `COUNTROWS`, `STATUS = "PASSED"` |
 | | DQ Pass % | `DIVIDE([DQ Passed], [DQ Checks] - skipped checks)` |
 | | DQ Errors Failed / DQ Warnings Failed | `STATUS = "FAILED"` and `SEVERITY = "ERROR"` / `"WARN"` |
