@@ -71,7 +71,7 @@ BUILD_SQL = """
 # COMMAND ----------
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
-ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"), default_task_key=f"gold_{OBJECT_NAME}")
 OBJ = get_object(spark, cfg, OBJECT_NAME, "GOLD")                    # object_config row, layer GOLD
 GOLD_TABLE, KEY = OBJ.target_table, OBJ.business_key_columns
 print(f"-> {GOLD_TABLE}  key={KEY}  run_id={ctx.run_id}")

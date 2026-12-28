@@ -87,7 +87,7 @@ SPEC = SilverSpec(
 # COMMAND ----------
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
-ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"), default_task_key=f"silver_{OBJECT_NAME}")
 OBJ = get_object(spark, cfg, OBJECT_NAME, "SILVER")                  # object_config row, layer SILVER
 BRONZE_TABLE, SILVER_TABLE, BUSINESS_KEY = OBJ.source_location, OBJ.target_table, OBJ.business_key_columns
 print(f"{BRONZE_TABLE} -> {SILVER_TABLE}  key={BUSINESS_KEY}  SCD{OBJ.scd_type}  run_id={ctx.run_id}")

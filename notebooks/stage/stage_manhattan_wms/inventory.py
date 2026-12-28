@@ -59,7 +59,7 @@ from retail_insights.macros import (archive_file, archive_path, delta_column_of,
 from tests.dq import DQRun                                                              # noqa: E402
 
 cfg = FrameworkConfig.from_yaml(os.path.join(REPO_ROOT, "config", "environments", "dev.yaml"))
-ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"))
+ctx = RunContext.from_params(run_id=dbutils.widgets.get("run_id"), default_task_key=f"stage_{OBJECT_NAME}")
 RUN_DATE = processing_date(dbutils.widgets.get("run_date"), cfg.timezone)   # local date, not the UTC date
 OBJ = get_object(spark, cfg, OBJECT_NAME)
 DELTA_COLUMN = delta_column_of(OBJ)      # object_config.delta_column: SYSTEMMODIFIEDDATE or LASTMODIFIEDDATE

@@ -234,9 +234,14 @@ America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID
 
 ---
 
-## 7. Ownership mark
+## 7. Footer: last refresh and ownership
 
-Every page carries a small footer at the bottom right: **© 2026 Praveen Aluru · Retail Insights Data Platform · All
+Bottom left of every page: **Last refresh: MM/DD/YYYY HH:MM AM/PM CST** – the card reads the measure
+`Last Refresh (CST)` from the calculated table `Refresh Info`, which Power BI rebuilds on each refresh, so it always
+shows when the data was last pulled from gold. (The *Last Run (CST)* card on Pipeline Health is different: it is
+the last pipeline run in Databricks.)
+
+Bottom right of every page, a small footer: **© 2026 Praveen Aluru · Retail Insights Data Platform · All
 rights reserved · view only**. The page screenshots in `docs/images/` carry the same notice plus a light
 "© Praveen Aluru" watermark.
 
