@@ -6,6 +6,22 @@
 
 ---
 
+## ✅ Status – live since 28 Dec 2026
+
+| Item | State |
+|---|---|
+| CI | Green on every pull request into `dev` and `main` (ruff, compile, 25 unit tests) |
+| CD | First production deploy on 28 Dec 2026 (manual run with `bind_existing_jobs`), green in about 2.5 minutes |
+| Jobs bound to the bundle | `landing_load`, `stage_load`, `bronze_load`, `silver_load`, `gold_load` – same job ids, schedules and run history |
+| Branch the jobs run from | `main` (checked by the last CD step on every deploy) |
+| Alert email | Set by CD from the `NOTIFICATION_EMAIL` secret on all five jobs |
+| GitHub secrets | `DATABRICKS_HOST`, `DATABRICKS_TOKEN`, `NOTIFICATION_EMAIL` |
+| GitHub variables | `JOB_ID_LANDING`, `JOB_ID_STAGE`, `JOB_ID_BRONZE`, `JOB_ID_SILVER`, `JOB_ID_GOLD` |
+
+From now on a merge from `dev` into `main` is the only way job settings change in production.
+
+---
+
 ## 1. The flow
 
 ```mermaid
@@ -78,7 +94,7 @@ What CD does **not** do, on purpose:
 
 ---
 
-## 4. One-time setup (step by step)
+## 4. One-time setup (step by step – done 28 Dec 2026)
 
 1. **Databricks token** – in Databricks: avatar → *Settings* → *Developer* → *Access tokens* → *Generate new token*
    (comment `github-cd`, lifetime 90 days). Copy it once; it is never written to the repository.
@@ -97,7 +113,45 @@ What CD does **not** do, on purpose:
 
 ---
 
-## 5. Rollback
+## 5. Day-to-day rules
+
+1. **Change jobs in Git, not in the UI.** Edit `jobs/<layer>_load.yml` on a feature branch and merge it through `dev`
+   into `main`. A change made by hand in the Jobs UI is overwritten by the next deploy.
+2. **Pausing is the one UI change that is fine for a short time** (*Schedules & Triggers → Pause*), but the next
+   deploy turns the schedule back on. To pause for longer, set `pause_status: PAUSED` in the job file and merge it.
+3. **DDL first, merge second.** If a change needs a new column or table, run the reviewed DDL in the SQL Editor
+   before the pull request into `main` is merged, so the first run after the deploy finds the table ready.
+4. **Do not tick `bind_existing_jobs` again.** Binding is needed once per workspace; later runs just deploy.
+5. **Watch the CD run** after each merge: *Actions → CD*. A red run deploys nothing; the jobs keep the last good
+   version.
+
+---
+
+## 6. Rotating the Databricks token (every 90 days)
+
+1. In Databricks: avatar → *Settings* → *Developer* → *Access tokens* → *Generate new token* (comment `github-cd`,
+   90 days). Copy it.
+2. In GitHub: *Settings* → *Secrets and variables* → *Actions* → `DATABRICKS_TOKEN` → pencil icon → paste → *Update
+   secret*.
+3. *Actions* → *CD* → *Run workflow* on `main` (leave `bind_existing_jobs` unticked) and check that it is green.
+4. Back in Databricks, revoke the old token.
+
+---
+
+## 7. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| CD fails at *Check the secrets are set* | A secret is missing or misspelled | Add it under *Settings → Secrets and variables → Actions* (names in section 4) |
+| CD fails at *Validate the bundle* with 401 / 403 | Token expired or revoked | Rotate it (section 6) |
+| CD creates new jobs instead of updating the old ones | The jobs were never bound in this workspace | Delete the new copies, then run CD once with `bind_existing_jobs` |
+| *Verify the deployed jobs run from main* fails | A job file was added or renamed without the bundle override | Add the job to the `prod` target in `databricks.yml` |
+| Warning: bundle root is writable by all workspace users | The bundle lives under `/Workspace/Shared` | Harmless in a one-person workspace; move `root_path` under the user folder or add `permissions` for a shared one |
+| Warning: Node.js 20 / `setup-java@v4` deprecated | GitHub runner notice | Still works; bump the action versions in a small pull request |
+
+---
+
+## 8. Rollback
 
 1. Revert the faulty merge on `main` (GitHub → the pull request → *Revert* → merge the revert pull request).
 2. CD redeploys the previous job definitions; the next run uses the previous code.
@@ -106,7 +160,7 @@ What CD does **not** do, on purpose:
 
 ---
 
-## 6. Security of the pipeline
+## 9. Security of the pipeline
 
 | Item | Rule |
 |---|---|

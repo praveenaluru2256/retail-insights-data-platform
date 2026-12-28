@@ -1,7 +1,10 @@
 # ⏰ Lakeflow Jobs – orchestration
 
 > Five Databricks Lakeflow jobs run the pipeline **every hour**, one per layer. Each job file in [`jobs/`](../jobs) is
-> plain YAML that you paste into the Jobs UI (*Edit as YAML*); the tasks run the notebooks straight from GitHub.
+> plain YAML; the tasks run the notebooks straight from GitHub. In production the jobs are deployed by CD: every merge
+> into `main` updates them through a Databricks Asset Bundle and points them at branch `main`
+> ([ci-cd.md](ci-cd.md)). Pasting a file into the Jobs UI (*Edit as YAML*) is still the way to set them up in a new
+> workspace by hand.
 
 ---
 
@@ -123,10 +126,10 @@ flowchart LR
 | Parameter `run_id` | `{{job.run_id}}` | All tasks of one run share one 5-digit batch (`metadata.batch_log`) |
 | Parameter `run_date` (stage) | `{{job.start_time.iso_datetime}}` (UTC) | Turned into the local date (`timezone` in `dev.yaml`, America/Chicago) for the archive folder and `LH_LOAD_DATE` – the UTC date is a day ahead in the evening |
 | `schedule` | hourly cron (above), `timezone_id: America/Chicago`, `pause_status: UNPAUSED` | Pause in *Schedules & Triggers* to stop |
-| `git_source` | GitHub, branch `dev` | No user name, workspace path or email in the file; works in any workspace |
+| `git_source` | GitHub, branch `dev` in the file, `main` in production (bundle override) | No user name, workspace path or email in the file; works in any workspace |
 | Task retries | `max_retries: 0`, `disable_auto_optimization: true` | Failures are looked at, fixed, then *Repair run* |
 | Tags | `project: retail-insights`, `layer: <layer>` | Filter jobs and cost by layer |
-| Notifications | added in the UI (*Job notifications*): On failure + On duration warning, skipped / canceled muted | Emails are personal, so they are not in Git ([alerts.md](alerts.md)) |
+| Notifications | On failure + On duration warning, skipped / canceled muted – set by CD from the `NOTIFICATION_EMAIL` secret | Emails are personal, so they are not in Git ([alerts.md](alerts.md), [ci-cd.md](ci-cd.md)) |
 | `health` | `RUN_DURATION_SECONDS` > 5 / 15 / 20 / 20 / 30 min (landing / stage / bronze / silver / gold) | Warns when a run overruns the slot before the next layer starts |
 
 ---
