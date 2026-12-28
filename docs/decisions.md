@@ -67,8 +67,9 @@ case names (`object_name = payments`, `rule_type = not_null`).
 - Every column of the 11 metadata tables is UPPER CASE (`sql/metadata/01_create_metadata_tables.sql`).
 - Names and codes are stored UPPER CASE: object and table names, rule ids / groups / types, column names, task
   keys, error types and codes, layers, statuses, severities, delta columns (`_COMMIT_VERSION`).
-- Kept as they are: file paths (S3 and the volume are case-sensitive), emails, messages, record payloads and keys,
-  SQL expressions and accepted values (compared with the data).
+- Also UPPER CASE: file paths, emails, messages, descriptions, reasons, samples (paths are read back in lower case,
+  S3 and the volume are case-sensitive). Kept as they are: dq_rules EXPRESSION and ACCEPTED_VALUES (compared with
+  the data and with file names) and silver_quarantine RECORD (exact copy of the rejected row).
 - The code converts at the boundary (`framework/naming.py`): `up()` on every write and lookup (lookups compare
   `upper(...)`), `lower_keys()` on rows read back, `upper_names()` for DataFrames appended to dq_results /
   dq_logs. Inside the code, object and table names stay lower case (notebooks, files, folders).

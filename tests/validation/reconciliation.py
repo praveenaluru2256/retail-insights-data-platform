@@ -127,7 +127,7 @@ def total_records(dq: "DQRun") -> Outcome:
     recon = (dq.read_table(dq.cfg.table("dq_results"))
              .where((F.upper("OBJECT_NAME") == dq.object_name.upper()) & (F.lower("RULE_TYPE") == "source_to_stage")
                     & F.col("batch_id").isNotNull())
-             .select(F.col("batch_id").alias("b"), F.col("source_file").alias("f"), "checked_at",
+             .select(F.col("batch_id").alias("b"), F.lower("SOURCE_FILE").alias("f"), "checked_at",   # stored UPPER
                      F.regexp_extract("expected_value", r"=\s*(\d+)", 1).cast("bigint").alias("source_rows"))
              .withColumn("_n", F.row_number().over(w)).where("_n = 1").drop("_n", "checked_at"))
     # results written by this run are not saved yet: add them from memory

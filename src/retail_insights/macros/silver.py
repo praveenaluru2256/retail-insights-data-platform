@@ -536,10 +536,10 @@ def _load_pass(spark: "SparkSession", cfg: FrameworkConfig, obj: ObjectConfig, s
         bad_src = (bad.join(rows.select("LH_KEY_HASH", F.to_json(F.struct(*[F.col(_q(c)) for c in raw_cols]))
                                          .alias("record")), "LH_KEY_HASH")
                    .select(F.lit(up(name)).alias("object_name"), F.lit(up(target)).alias("target_table"),
-                           F.concat_ws("|", *[F.col(_q(k)).cast("string") for k in key]).alias("business_key"),
+                           F.upper(F.concat_ws("|", *[F.col(_q(k)).cast("string") for k in key])).alias("business_key"),
                            "LH_KEY_HASH", F.col("LH_BRONZE_BATCH_ID").alias("bronze_batch_id"),
                            F.col("LH_BRONZE_ROW_ID").alias("bronze_row_id"),
-                           F.array_join("_reasons", "; ").alias("reasons"), "record",
+                           F.upper(F.array_join("_reasons", "; ")).alias("reasons"), "record",
                            F.lit(run_id).alias("run_id")))
         bad_src.createOrReplaceTempView(v_bad)
         spark.sql(quarantine_merge_sql(cfg.table("silver_quarantine"), v_bad))
