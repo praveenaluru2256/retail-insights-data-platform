@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Bronze table DDL: retail_insights.bronze_oracle_xstore.order_items
 -- Loaded by: notebooks/bronze/bronze_oracle_xstore/order_items.py -> get_increment_bronze(...) from retail_insights.stage_oracle_xstore.order_items

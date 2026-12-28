@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.fact_inventory_snapshot  (fact: current stock per store and product)
 -- Loaded by: notebooks/gold/fact_inventory_snapshot.py -> get_increment_gold(...) from retail_insights.silver_manhattan_wms.inventory

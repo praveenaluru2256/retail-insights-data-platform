@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Bronze table DDL: retail_insights.bronze_sap_s4hana.products
 -- Loaded by: notebooks/bronze/bronze_sap_s4hana/products.py -> get_increment_bronze(...) from retail_insights.stage_sap_s4hana.products

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Execution logging: one metadata.execution_log row per object, layer and execution (stage: per file).
 
 execution_log columns: object_id, object_name, execution_id, run_id, layer, status, start_ts, end_ts,

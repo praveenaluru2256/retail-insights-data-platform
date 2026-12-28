@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Retail Insights source data generator.
 
 Produces realistic retail source files (historical full load + daily CDC incrementals)

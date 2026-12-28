@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Stage row helpers used by get_increment_stage (src/retail_insights/macros/stage.py).
 
     add_lh_columns      source DataFrame -> 11 LH columns first + business columns (UPPER CASE, STRING)

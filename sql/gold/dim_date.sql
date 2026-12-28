@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.dim_date  (dimension: calendar 2020-01-01 to 2030-12-31 (+ -1 unknown))
 -- Loaded by: notebooks/gold/dim_date.py -> get_increment_gold(...) from generated

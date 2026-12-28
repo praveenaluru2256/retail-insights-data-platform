@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- Databricks SQL alert "Pipeline Warnings (last hour)"
 --   Alerts -> Create alert -> paste this query -> Run
 --   Condition: COUNT(ISSUE_TYPE) > 0      Schedule: every hour at :58, America/Chicago (cron 0 58 * * * ?)

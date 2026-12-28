@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- upgrade/2026_12_28_upper_case_3_text.sql
 -- One-time follow-up to the UPPER CASE metadata upgrade (after 1_backup, 01, 2_restore): the remaining text values

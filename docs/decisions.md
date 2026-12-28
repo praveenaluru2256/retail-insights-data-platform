@@ -857,3 +857,7 @@ See [`branching-strategy.md`](branching-strategy.md).
 **Note.** The foundation was first pushed directly to `main`. It was removed from `main`, which now
 holds only an empty `Initial commit`; `dev` and feature branches are built on that commit so pull
 requests into `main` share history. Code reaches `main` only by pull request from `dev`.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

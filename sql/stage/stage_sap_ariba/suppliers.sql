@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Stage table DDL: retail_insights.stage_sap_ariba.suppliers
 -- Loaded by: notebooks/stage/stage_sap_ariba/suppliers.py -> get_increment_stage(df, 'suppliers')

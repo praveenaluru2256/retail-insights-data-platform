@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """UPPER CASE metadata: column names and the names / codes stored in the metadata tables.
 
 Every metadata table (retail_insights.metadata.*) has UPPER CASE column names, and stores names and codes in

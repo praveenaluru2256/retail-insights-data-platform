@@ -91,3 +91,7 @@ CREATE EXTERNAL VOLUME IF NOT EXISTS retail_insights.landing.raw_files_s3
 Then set `storage.landing_root` in `config/environments/<env>.yaml` to
 `/Volumes/retail_insights/landing/raw_files_s3`; the file moves of the Stage models happen in S3 directly and
 no copy or mirror is needed.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

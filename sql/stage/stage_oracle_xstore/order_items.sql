@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Stage table DDL: retail_insights.stage_oracle_xstore.order_items
 -- Loaded by: notebooks/stage/stage_oracle_xstore/order_items.py -> get_increment_stage(df, 'order_items')

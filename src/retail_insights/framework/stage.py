@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Stage layer definitions: LH columns, delivery modes and the business column standard.
 
 Stage = one table per object in a schema per system of record (stage_salesforce.customers,

@@ -19,6 +19,8 @@
 # MAGIC Rebuild: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'INVENTORY' AND layer = 'SILVER'`.
 # MAGIC The table is created once by running `sql/silver/silver_manhattan_wms/inventory.sql` in the SQL Editor (change it together with the `SPEC`).
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one

@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_payment_summary
 -- Payments per month and method: payments, amount, success rate, refunds

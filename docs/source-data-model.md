@@ -89,3 +89,7 @@ Timestamps are `YYYY-MM-DD HH:MM:SS` (no time zone; source system local time). D
 
 The full inventory of generated files, row counts and I/U/D counts is written to
 `_metadata/files.csv` each time the generator runs.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

@@ -448,3 +448,6 @@ See [s3-volume-sync.md](s3-volume-sync.md) for how S3 and the volume stay in ste
 | `New source column(s) [...] are not in ...` | The source sent a column the stage table does not have | Add it to the table's DDL script and run the `ALTER TABLE ... ADD COLUMNS` from the message |
 | `'x' is not an active object in ...object_config` | `OBJECT_NAME` in the notebook does not match `object_config.object_name`, or the object is inactive | Fix the name in the notebook or the seed |
 
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

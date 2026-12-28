@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold KPI view: retail_insights.gold.vw_monthly_kpis
 -- One row per month: net sales, orders, active customers, AOV, margin %, returns, refund and return rate

@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Stage table DDL: retail_insights.stage_workday.stores
 -- Loaded by: notebooks/stage/stage_workday/stores.py -> get_increment_stage(df, 'stores')

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Write entity frames to the landing layout in CSV, JSON Lines or Parquet."""
 
 from __future__ import annotations

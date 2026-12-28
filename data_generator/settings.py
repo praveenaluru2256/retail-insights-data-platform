@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Generator settings: volumes, dates, formats and landing layout."""
 
 from __future__ import annotations

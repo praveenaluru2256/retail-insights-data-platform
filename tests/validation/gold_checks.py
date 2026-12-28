@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Gold data-quality checks: is every dimension and fact complete, unique and linked?
 
 Run by every gold notebook after its load (DQRun with layer="GOLD"); rules come from the MERGE block at the end of

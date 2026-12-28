@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.dim_store  (dimension: store (SCD2: a new version per manager / region change))
 -- Loaded by: notebooks/gold/dim_store.py -> get_increment_gold(...) from retail_insights.silver_workday.stores

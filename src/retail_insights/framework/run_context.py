@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Identify the current run so every log row can be tied back to a job run."""
 
 from __future__ import annotations

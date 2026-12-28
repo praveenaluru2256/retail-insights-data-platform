@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Failure alerts recorded in metadata.error_notification.
 
 Free Edition serverless has restricted outbound network access, so the framework does not

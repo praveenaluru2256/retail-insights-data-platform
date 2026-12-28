@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Convert a generated file to the delivered source layout = the stage table's business columns.
 
 The simulator works with its internal columns (lower case, updated_at, cdc_op, cdc_ts). What the source systems

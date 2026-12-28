@@ -32,6 +32,8 @@ flowchart LR
 
 ## 🧭 Reading order
 
+First time here? Start with [🧭 How to explore this project](how-to-explore.md) – a click-by-click tour.
+
 | # | Document | What you learn |
 |---|---|---|
 | 1 | [🏗️ Architecture](architecture.md) | End-to-end flow, S3 design, Unity Catalog, naming, security |
@@ -72,3 +74,7 @@ flowchart LR
 | 🟢 green | metadata, data quality, success |
 | 🩷 pink | Power BI |
 | 🔴 red | errors, rejected rows |
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

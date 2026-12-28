@@ -18,6 +18,8 @@
 # MAGIC Rebuild bronze from stage: `UPDATE retail_insights.metadata.object_config SET last_execution_status = 'RELOAD' WHERE object_name = 'PROMOTIONS' AND layer = 'BRONZE'`.
 # MAGIC The table is created once by running `sql/bronze/bronze_salesforce_mc/promotions.sql` in the SQL Editor.
 
+# MAGIC
+# MAGIC <sub>© 2026 Praveen Aluru · All rights reserved · view only, see LICENSE</sub>
 # COMMAND ----------
 
 dbutils.widgets.text("run_id", "{{job.run_id}}")   # a job passes its run id; manual runs get a new one

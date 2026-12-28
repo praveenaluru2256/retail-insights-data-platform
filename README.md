@@ -5,6 +5,8 @@
 **An end-to-end, enterprise-style retail data platform – from raw source files in AWS S3 to a Power BI
 dashboard – built on Databricks with a metadata-driven medallion architecture.**
 
+*Designed and built by **Praveen Aluru**, Data Engineer*
+
 ![AWS S3](https://img.shields.io/badge/AWS-S3-FF9900?style=for-the-badge&logo=amazons3&logoColor=white)
 ![Databricks](https://img.shields.io/badge/Databricks-Serverless-FF3621?style=for-the-badge&logo=databricks&logoColor=white)
 ![Apache Spark](https://img.shields.io/badge/Apache-Spark-E25A1C?style=for-the-badge&logo=apachespark&logoColor=white)
@@ -22,7 +24,7 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 ![Alerts](https://img.shields.io/badge/alerts-email%20%2B%20check%20query-E03131?style=flat-square)
 ![Status](https://img.shields.io/badge/status-end%20to%20end%20✓-brightgreen?style=flat-square)
 
-[🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
+[🧭 How to explore](docs/how-to-explore.md) · [🏗️ Architecture](docs/architecture.md) · [📚 Design docs](docs/README.md) · [🚀 Setup guide](docs/setup-guide.md) · [📊 Power BI](docs/power-bi-reports.md) · [📧 Alerts](docs/alerts.md) · [📝 Decisions](docs/decisions.md)
 
 <br/>
 
@@ -34,11 +36,27 @@ dashboard – built on Databricks with a metadata-driven medallion architecture.
 
 ---
 
+## 👋 About this project
+
+I built this platform to show how I approach data engineering end to end – not one notebook, but the whole chain a
+real retail team depends on: eight source systems dropping files every day, a lakehouse that loads only what changed,
+keeps history, catches bad data before it reaches a report, and tells me by email when something needs a look.
+
+Everything runs on Databricks Free Edition with AWS S3 as the landing zone. Source data comes from a generator I wrote
+that behaves like real feeds – duplicates, changed and deleted records, bad dates and formats, misnamed or empty
+files and lines whose parent has not arrived yet – so every layer has real problems to handle. The pipeline runs every hour and the Power BI report on top of it covers both the
+business and the health of the pipeline itself.
+
+**New here?** [🧭 How to explore this project](docs/how-to-explore.md) walks you through it step by step – where to
+click on GitHub, how to open the report and how to run it in Databricks.
+
+---
+
 ## 📑 Contents
 
-[Highlights](#-highlights) · [By the numbers](#-by-the-numbers) · [Architecture](#️-architecture) · [Orchestration](#-orchestration--lakeflow-jobs) ·
+[About](#-about-this-project) · [Highlights](#-highlights) · [By the numbers](#-by-the-numbers) · [Architecture](#️-architecture) · [Orchestration](#-orchestration--lakeflow-jobs) ·
 [Power BI](#-power-bi) · [Technology](#-technology-stack) · [Repository](#️-repository-structure) · [Quick start](#-quick-start) ·
-[Phases](#️-project-phases) · [Security](#-security)
+[Phases](#️-project-phases) · [Security](#-security) · [License](#-license)
 
 ---
 
@@ -267,9 +285,17 @@ retail-insights-data-platform/
 
 ---
 
+## 📜 License
+
+© 2026 **Praveen Aluru**. All rights reserved. This repository is shared **for viewing only** as part of my
+portfolio. Copying, cloning, forking, reusing or presenting any part of it – code, SQL, documentation, diagrams,
+screenshots or the Power BI report – requires my written permission. See [LICENSE](LICENSE).
+
+---
+
 <div align="center">
 
-Designed and built by **Praveen Aluru** · Data Engineer · [GitHub](https://github.com/praveenaluru2256) · [Design docs](docs/README.md) · [Decisions log](docs/decisions.md)
+© 2026 Praveen Aluru · Designed and built by **Praveen Aluru**, Data Engineer · [GitHub](https://github.com/praveenaluru2256) · [Design docs](docs/README.md) · [Decisions log](docs/decisions.md)
 
 <sub>Databricks · Delta Lake · PySpark · AWS S3 · Power BI</sub>
 

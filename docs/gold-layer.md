@@ -101,3 +101,7 @@ Per table in `metadata.dq_rules` (`gold.<table>.<check>`): key filled and unique
 
 Dimensions first, then facts (see the job file for the graph), serverless performance optimized, hourly schedule
 at :00 America/Chicago, loading the silver of the hour before (`silver_load` runs at :40).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

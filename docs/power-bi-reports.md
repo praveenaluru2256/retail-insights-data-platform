@@ -234,7 +234,13 @@ America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID
 
 ---
 
-## 7. Colours
+## 7. Ownership mark
+
+Every page carries a small footer at the bottom right: **© 2026 Praveen Aluru · Retail Insights Data Platform · All
+rights reserved · view only**. The page screenshots in `docs/images/` carry the same notice plus a light
+"© Praveen Aluru" watermark.
+
+## 8. Colours
 
 | Use | Colour |
 |---|---|
@@ -250,3 +256,7 @@ America/Chicago job schedules. The only relationship is `Ops Errors[EXECUTION_ID
 Status colours are bound to the values (not to their position), so a new status keeps its meaning in every chart.
 
 Screenshots of every page: [docs/images](images/).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

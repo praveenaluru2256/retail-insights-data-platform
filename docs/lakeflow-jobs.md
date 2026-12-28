@@ -181,3 +181,7 @@ SELECT object_name, status, count(*) FROM retail_insights.metadata.silver_quaran
 ```
 
 See also: [spark-architecture.md](spark-architecture.md) · [metadata-framework.md](metadata-framework.md) · [data-quality.md](data-quality.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

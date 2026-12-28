@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """RECONCILIATION rules - do the rows in stage add up to the source files?
 
 Per loaded file (after it is archived; the source side is re-read from archive/<system>/YYYY/MM/DD/<file>):

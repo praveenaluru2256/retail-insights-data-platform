@@ -280,3 +280,7 @@ flowchart TB
 | GitHub access | Databricks linked account (OAuth) | in code or job files |
 
 See also: [decisions.md](decisions.md) (ADR log) · [metadata-framework.md](metadata-framework.md) · [data-quality.md](data-quality.md).
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

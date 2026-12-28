@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Landing paths (identical in the S3 bucket and the Unity Catalog volume, FrameworkConfig.landing_root):
 
     raw/<system>/<object>_<YYYYMMDD>.<ext>                 incoming files, e.g. raw/salesforce/customers_20260101.csv

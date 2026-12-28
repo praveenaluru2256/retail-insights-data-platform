@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- upgrade/2026_12_28_upper_case_1_backup.sql
 -- One-time upgrade of an EXISTING workspace to UPPER CASE metadata (column names and names / codes).

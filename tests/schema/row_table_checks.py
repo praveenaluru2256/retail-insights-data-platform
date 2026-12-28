@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """ROW and TABLE rules on the rows this run loaded into the stage table.
 
 ROW

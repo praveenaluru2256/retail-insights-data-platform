@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- 02_seed_object_config.sql
 -- Purpose : Register the retail objects per layer (STAGE, BRONZE, SILVER: 10 source objects; GOLD: 10 gold tables)

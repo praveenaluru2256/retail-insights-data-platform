@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Watermark and progress management in metadata.object_state: one row per object and layer.
 
 Columns: object_id, object_name, layer, delta_column, watermark, last_load_date, last_loaded_run_id,

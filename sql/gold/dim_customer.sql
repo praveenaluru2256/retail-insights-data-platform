@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.dim_customer  (dimension: customer (SCD2: a new version per address / profile change))
 -- Loaded by: notebooks/gold/dim_customer.py -> get_increment_gold(...) from retail_insights.silver_salesforce.customers

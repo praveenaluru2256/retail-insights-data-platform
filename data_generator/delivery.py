@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Build a single day's delivery (new incremental files), consistent with the history.
 
 The generator simulates day after day from one seed, so generating N incremental days reproduces

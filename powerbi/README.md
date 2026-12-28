@@ -64,3 +64,7 @@ Details: [Pipeline Ops pages](../docs/power-bi-reports.md#6-pipeline-ops-pages-m
 - Payments (all statuses) includes completed, pending and refunded payments, so it is
   higher than Net Sales.
 - Items To Reorder uses the latest inventory snapshot only.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

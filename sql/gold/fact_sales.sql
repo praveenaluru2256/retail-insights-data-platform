@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Gold table DDL: retail_insights.gold.fact_sales  (fact: one row per order line (sales, discount, cost, margin))
 -- Loaded by: notebooks/gold/fact_sales.py -> get_increment_gold(...) from retail_insights.silver_oracle_xstore.order_items

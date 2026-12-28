@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Deliberate data-quality problems, so later phases have something real to catch.
 
 Two kinds:

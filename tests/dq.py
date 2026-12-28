@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 """Data-quality runner used by every stage and bronze notebook (layer = STAGE | BRONZE).
 
 Rules live in metadata.dq_rules (written by the MERGE block of each stage DDL script, sql/stage/<schema>/<table>.sql).

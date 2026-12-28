@@ -143,3 +143,7 @@ If a secret is committed by mistake, **rotate it immediately** – deleting the 
 - The repository owner reviews and merges pull requests; delete the feature branch after merge (older ones can be pruned).
 - `main` stays empty until a phase is validated end to end, then receives `dev` through one PR.
 - Databricks Git folders point at a feature branch during development; jobs always run `dev`.
+
+---
+
+<sub>© 2026 Praveen Aluru · Retail Insights Data Platform · All rights reserved · view only, see [LICENSE](../LICENSE)</sub>

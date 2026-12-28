@@ -1,3 +1,4 @@
+-- Copyright (c) 2026 Praveen Aluru. All rights reserved. View only – see LICENSE.
 -- =============================================================
 -- Silver table DDL: retail_insights.silver_sap_ariba.suppliers
 -- Loaded by: notebooks/silver/silver_sap_ariba/suppliers.py -> get_increment_silver(...) from retail_insights.bronze_sap_ariba.suppliers
